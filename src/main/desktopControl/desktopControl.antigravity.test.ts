@@ -440,5 +440,7 @@ describe('the computer tools of an Antigravity chat, from agy to the desktop hel
 
     await turn(d, `[computer server=${second}]`)
     expect(items().slice(1)).toMatchObject([{ kind: 'tool_call', name: 'computer_screenshot', status: 'completed' }, { kind: 'approval_request' }, { kind: 'approval_decision', decidedBy: 'desktop_control' }])
+    // The live name stays between main and agy.
+    expect(JSON.stringify([items(), reply(d), d.r.pushes.filter(event => event.type !== 'item' || event.item.kind !== 'user_message')])).not.toContain(second)
   })
 })

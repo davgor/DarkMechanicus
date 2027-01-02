@@ -3,6 +3,7 @@ import type { FormFieldAnswer } from './pendingPrompts'
 import type { ChatItem } from '../../shared/agents/chat'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 import { taskCreateResult, taskCreateStarted, taskPhases, taskUpdate, todoWritePhases, type TaskList } from './todoLists'
+import { approvalRequest, fieldLines, type ApprovalRequest } from './approvalRequest'
 import { liftToolImages, type ToolResultBlob, type TurnImage } from './toolResultImages'
 import { threadClaim, type ThreadClaimEvent } from './translatorEvents'
 
@@ -359,14 +360,21 @@ function requestBase(state: ClaudeProtocolState, body: JsonObject, tool: { id: s
     attributed: threadId !== null || ![...state.threads.values()].some(thread => thread.state === 'running'),
     tool: { name: tool.name, input: tool.input } }
 }
+const FILE_EDITS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']
+function requestKind(name: string): ApprovalRequest['kind'] {
+  if (name === 'Bash') return 'command'
+  if (FILE_EDITS.includes(name)) return 'file_edit'
+  return name.startsWith('mcp__') ? 'mcp' : 'tool'
+}
 function recordPrompt(context: Reduction, prompt: PendingPrompt): void {
   const name = string(prompt.tool?.name)
   item(context.events, { kind: 'approval_request', id: `approval:${prompt.id}`, at: context.at, ...scope(prompt.threadId), requestId: prompt.id,
-    category: name === 'Bash' ? 'command' : ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(name) ? 'file_edit' : 'other',
+    category: name === 'Bash' ? 'command' : FILE_EDITS.includes(name) ? 'file_edit' : 'other',
     tool: name, summary: prompt.title, input: prompt.tool?.input, ...(prompt.kind === 'question' ? { question: true } : {}) })
 }
-function approvalPrompt(base: Omit<PendingPrompt, 'kind' | 'options'>, suggestions: JsonObject[]): PendingPrompt {
-  return { ...base, kind: 'approval', options: [{ id: 'allow_once', label: 'Allow once' },
+function approvalPrompt(base: Omit<PendingPrompt, 'kind' | 'options'>, { name, input, suggestions }: { name: string; input: JsonObject; suggestions: JsonObject[] }): PendingPrompt {
+  return { ...base, kind: 'approval', request: approvalRequest(requestKind(name), fieldLines(input), name === 'Bash' && input.dangerouslyDisableSandbox === true),
+    options: [{ id: 'allow_once', label: 'Allow once' },
     ...(suggestions.length ? [{ id: 'allow_chat' as const, label: 'Allow for this chat' }] : []), { id: 'deny', label: 'Deny' }] }
 }
 function request(context: Reduction, frame: JsonObject): void {
@@ -385,7 +393,7 @@ function request(context: Reduction, frame: JsonObject): void {
   const summary = summaryInput(input)
   const base = requestBase(state, body, { id, name, input: summary.input })
   const prompt = name === 'AskUserQuestion' ? questionPrompt(base, objects(input.questions))
-    : approvalPrompt(base, suggestions)
+    : approvalPrompt(base, { name, input, suggestions })
   state.pending.set(mask(id), { requestId: id, prompt: mask(prompt), input, inputClipped: summary.clipped, suggestions })
   recordPrompt(context, prompt)
   events.push({ type: 'pending', prompt: mask(prompt) })

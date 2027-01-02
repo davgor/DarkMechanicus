@@ -262,7 +262,7 @@ function seedSkitariiEpic(context: Seeded): void {
 
 // ---------------------------------------------------------------------------------------------- seeds
 
-/** An Antigravity Magos on Gemini 4 Neon · High whose session offers Auto, with the Changes card of agy's write and edit. */
+/** An Antigravity Magos on Gemini Neon · High whose session offers Auto, with the Changes card of agy's write and edit. */
 function antigravityChat(context: Seeded, patch: Pick<AgentChatSnapshot, 'status' | 'mode'>): void {
   snapshot(context, {
     ...scenarios.empty.snapshot, items: ANTIGRAVITY_ITEMS, model: 'gemini-4-neon', thinking: 'high',
@@ -326,13 +326,13 @@ function movedChat(context: Seeded): void {
   context.agents = [agentView({ kind: 'antigravity' })]
 }
 
-/** The Antigravity chat is open on its Agent tab with the mode chip reading `mode` and the model chip on Gemini 4 Neon · High. */
+/** The Antigravity chat is open on its Agent tab with the mode chip reading `mode` and the model chip on Gemini Neon · High. */
 async function antigravityReady(mode: string): Promise<void> {
   await openAgentTab()
   await chatLoaded()
   await until(() => $('.mode-chip-button .model-picker-label')?.textContent === mode ? $('.mode-chip-button') : null, `the mode chip reading ${mode}`)
-  await until(() => $('.model-picker > .model-picker-chip .model-picker-label')?.textContent === 'Gemini 4 Neon · High' ? $('.model-picker-chip') : null,
-    'the model chip reading Gemini 4 Neon · High')
+  await until(() => $('.model-picker > .model-picker-chip .model-picker-label')?.textContent === 'Gemini Neon · High' ? $('.model-picker-chip') : null,
+    'the model chip reading Gemini Neon · High')
   // The stage scrolls: bring the composer's chips into the capture.
   $('.mode-chip-button')?.scrollIntoView({ block: 'end' })
 }
@@ -400,7 +400,7 @@ function namedApproval(): AgentChatSnapshot {
     pending: {
       ...prompt, id: 'approval-442', title: 'Run npm test?', detail: 'Run the targeted tests for DM-442.', threadId: 'th-442', callsign: DM442,
       attributed: true, arbitration: { state: 'escalated', reason: 'npm test is on your always-ask list.' },
-      tool: { name: 'Bash', input: { command: 'npm test' } }
+      request: { kind: 'command', outsideSandbox: false, text: 'command: "npm test"', missing: 0 }, tool: { name: 'Bash', input: { command: 'npm test' } }
     }
   }
 }
@@ -427,7 +427,7 @@ function summonedChild(): AgentChatSnapshot {
       { id: 'child-say', at: AT, kind: 'assistant_text', text: 'Starting with the renderer sources. The lint run needs your approval first.' }
     ],
     pending: { ...prompt, id: 'approval-dm9', title: 'Run npm run lint?', detail: 'Lint src/renderer for DM-9.', threadId: null, callsign: null,
-      tool: { name: 'Bash', input: { command: 'npm run lint' } } }
+      request: { kind: 'command', outsideSandbox: false, text: 'command: "npm run lint"', missing: 0 }, tool: { name: 'Bash', input: { command: 'npm run lint' } } }
   }
 }
 
@@ -484,7 +484,7 @@ function techmarineApproval(): AgentChatSnapshot {
     pending: {
       ...prompt, id: 'approval-techmarine', title: 'Run the typecheck?', detail: 'Verify the get_ticket repair before review.', threadId: null,
       callsign: TECHMARINE_CALLSIGN, attributed: true, arbitration: { state: 'off', reason: null },
-      tool: { name: 'Bash', input: { command: 'npm run typecheck' } }
+      request: { kind: 'command', outsideSandbox: false, text: 'command: "npm run typecheck"', missing: 0 }, tool: { name: 'Bash', input: { command: 'npm run typecheck' } }
     }
   }
 }
@@ -645,7 +645,7 @@ function codexApproval(): AgentChatSnapshot {
     { id: `approval:${id}`, at: AT, kind: 'approval_request', requestId: id, category: 'command', tool: 'shell', summary: 'Run a command',
       input: { command: CODEX_COMMAND, cwd: CODEX_CWD } }
   ], {
-    id, kind: 'approval', title: 'Run a command', detail: CODEX_COMMAND, threadId: null, callsign: null, attributed: true,
+    id, kind: 'approval', title: 'Run a command', detail: '', request: { kind: 'command', outsideSandbox: false, text: `command: ${JSON.stringify(CODEX_COMMAND)}\ncwd: ${JSON.stringify(CODEX_CWD)}`, missing: 0 }, threadId: null, callsign: null, attributed: true,
     arbitration: { state: 'off', reason: null }, tool: { name: 'shell', input: { command: CODEX_COMMAND, cwd: CODEX_CWD } },
     options: [{ id: 'allow_once', label: 'Allow' }, { id: 'allow_chat', label: 'Allow for this chat' }, { id: 'deny', label: 'Deny' }]
   })
@@ -2655,7 +2655,7 @@ const STATES: Record<string, StateDef> = {
       await until(() => text($('.agent-prompt-form-card .agent-prompt-count')) === '3 of 3 answered', '3 of 3 answered')
     }
   },
-  // The run's Magos as an Antigravity chat in the epic Agent tab (DM-1224): Gemini 4 Neon · High and the Auto mode chip in the
+  // The run's Magos as an Antigravity chat in the epic Agent tab (DM-1224): Gemini Neon · High and the Auto mode chip in the
   // composer and its Changes card (an agy write and edit).
   'antigravity-chat': {
     mount: 'epic',
@@ -3860,6 +3860,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     ...todoObservations(),
     changesHeader: text($('.acc-header')),
     cardHeading: text($('.agent-prompt h3')),
+    cardRequest: text($('.agent-prompt .agent-prompt-request')),
     cardArbitration: text($('.agent-prompt .agent-prompt-arbitration')),
     questionCard: questionObservations(), formCard: formObservations(), singleCard: singleObservations(), dockedCard: dockedCardObservations(),
     approvalRecord: text($('.chat-approval-card')),

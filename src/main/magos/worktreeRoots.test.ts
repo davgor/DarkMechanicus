@@ -32,7 +32,7 @@ function layout() {
 }
 
 function write(path: string): PendingPrompt {
-  return { id: 'p1', kind: 'approval', title: 'Write', detail: '', threadId: null, callsign: null, attributed: true,
+  return { id: 'p1', kind: 'approval', title: 'Write', detail: '', request: { kind: 'file_edit', outsideSandbox: false, text: path, missing: 0 }, threadId: null, callsign: null, attributed: true,
     arbitration: { state: 'off', reason: null }, options: [{ id: 'allow_once', label: 'Allow once' }],
     tool: { name: 'Write', input: { file_path: path, content: 'x' } } }
 }

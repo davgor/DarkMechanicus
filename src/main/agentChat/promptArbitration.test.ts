@@ -40,7 +40,7 @@ function chatOf(overrides: { role?: ChatRecord['role']; runId?: string; folder?:
 }
 
 function approval(id: string, input: Record<string, string> | null = { command: 'npm test' }, name = 'Bash'): PendingPrompt {
-  return { id, kind: 'approval', title: `${name} ${id}`, detail: '', threadId: null, callsign: null, attributed: true,
+  return { id, kind: 'approval', title: `${name} ${id}`, detail: '', request: { kind: 'tool', outsideSandbox: false, text: '', missing: 0 }, threadId: null, callsign: null, attributed: true,
     arbitration: { state: 'off', reason: null }, options: [{ id: 'allow_once', label: 'Allow once' }, { id: 'deny', label: 'Deny' }],
     ...(input === null ? {} : { tool: { name, input } }) }
 }

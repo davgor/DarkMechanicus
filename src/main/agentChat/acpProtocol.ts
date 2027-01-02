@@ -5,15 +5,14 @@
  * This module approves nothing: a request from agy it does not handle is refused with -32601, one that cannot be shown
  * too, and every approval and question is held until an answer is encoded (or Stop cancels it). The person answers; only
  * while a chat controls the desktop does main answer for them, for the computer tools (`DesktopControl.allowsTool`).
- * The permission, elicitation, plan, native subagent and model behaviour rests on SYNTHETIC goldens (the signed-in account
- * cannot run a model turn: docs/reports/antigravity-acp.md D1, D2, D6 are UNVERIFIED), so it is what the ACP schema says.
+ * The shapes are those of the live agy 1.6.7 recordings (`__fixtures__/antigravity`); only `auth_required` is synthetic.
  */
 import { pendingPromptSchema, type AgentChatAnswer, type AgentTodoPhase, type ChatEvent, type PendingPrompt } from '../../shared/agents/agentChat'
 import { thinkingLevelSchema, type ChatItem, type ThinkingLevel } from '../../shared/agents/chat'
 import { antigravityModelId, antigravityModelOptions, type ChatModelOption } from '../../shared/agents/models'
 import type { AgentId } from '../../shared/desktop/api'
-import { isComputerOperation } from '../../shared/desktop/desktopActions'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
+import { approvalRequest, fieldLines, type ApprovalRequest } from './approvalRequest'
 import { liftToolImages, type ToolResultBlob, type TurnImage } from './toolResultImages'
 import { offloadedFileName, offloadSafeEnd, withoutOffload } from './offloadedImages'
 import { threadClaim, type ThreadClaimEvent } from './translatorEvents'
@@ -153,7 +152,11 @@ function objects(value: unknown): JsonObject[] {
   return Array.isArray(value) ? value.map(object).filter(entry => entry !== null) : []
 }
 function string(value: unknown): string { return typeof value === 'string' ? value : '' }
-function clip(value: string, limit: number): string { return mask(value).slice(0, limit) }
+/** Masked, without the computer server's name, and only then at most `limit` long; a cut ends in `…`. */
+function clip(state: AcpProtocolState, value: string, limit: number): string {
+  const text = withoutComputerServer(state, mask(value))
+  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text
+}
 function item(events: AcpProtocolEvent[], value: ChatItem): void { events.push({ type: 'item', item: mask(value) }) }
 function nextItemId({ state }: Reduction, kind: string): string { return `${state.namespace}${kind}:${++state.sequence}` }
 function errorItem(context: Reduction, message: string): void {
@@ -169,19 +172,29 @@ function notification(method: string, params: JsonObject): string { return JSON.
 function safeEnd(text: string): number {
   return /(?:at_\S*|ka_\S*|dmg_\S*|at?|ka?|dm?g?)$/i.exec(text)?.index ?? text.length
 }
-function summaryValue(key: string, value: unknown): JsonObject[string] {
+/** What stands for the live computer server's name in everything shown or stored. */
+const COMPUTER_SERVER_SHOWN = 'dm_computer'
+/** `value` without the name of this launch's computer server, which only main and agy may know; agy's model can repeat it anywhere. */
+export function withoutComputerServer<T>({ session }: AcpProtocolState, value: T): T {
+  const name = session?.computerServer
+  if (name === undefined) return value
+  const text = JSON.stringify(value)
+  return text.includes(name) ? JSON.parse(text.replaceAll(name, COMPUTER_SERVER_SHOWN)) as T : value
+}
+function summaryValue(state: AcpProtocolState, key: string, value: unknown): JsonObject[string] {
   if (typeof value === 'number' || typeof value === 'boolean' || value === null) return value
   const text = typeof value === 'string' ? value : JSON.stringify(value) ?? ''
-  return clip(text, key === 'path' || key === 'cwd' ? 4096 : 1000)
+  return clip(state, text, key === 'path' || key === 'cwd' ? 4096 : 1000)
 }
-function summaryInput(input: JsonObject): Tool['input'] {
-  return Object.fromEntries(Object.entries(input).map(([key, value]) => [key, summaryValue(key, value)])) as Tool['input']
+function summaryInput(state: AcpProtocolState, input: JsonObject): Tool['input'] {
+  return Object.fromEntries(Object.entries(input).map(([key, value]) => [key, summaryValue(state, key, value)])) as Tool['input']
 }
 
 // ---- Streams -------------------------------------------------------------------------------------------------
 
 function flush({ events }: Reduction, id: string, stream: Stream, final: boolean): void {
   const held = stream.text.slice(stream.emitted)
+  // `offloadSafeEnd` holds back the last word, so the computer server's name split over two chunks is whole when it is removed.
   const end = final ? held.length : offloadSafeEnd(held.slice(0, safeEnd(held)))
   stream.emitted += end
   const text = withoutOffload(held.slice(0, end))
@@ -232,22 +245,13 @@ function diffs(call: JsonObject): { path: string; old_string: string; new_string
     .map(entry => ({ path: string(entry.path), old_string: string(entry.oldText), new_string: string(entry.newText) }))
 }
 const BRIDGE_SERVER = 'darkmechanicus'
-const MCP_SERVER_KEYS = ['ServerName', 'server', 'server_name', 'serverName', 'mcp_server']
-const BRIDGE_TOOL = /^mcp__?darkmechanicus__?(.+)$/
-function firstString(source: JsonObject, keys: string[]): string { return keys.reduce((found, key) => found || string(source[key]), '') }
 /**
- * A call to the bridge MCP server, or to this launch's own computer server, is the bare tool; null for anything else. agy
- * sends `{ServerName, ToolName, Arguments}` as an `execute` call titled `MCP Tool <tool>`
- * (docs/reports/antigravity-desktop-backend.md, K3); the other spellings are `call_mcp_tool` and
- * `mcp_darkmechanicus_<tool>`.
+ * An MCP call as agy sends it: an `execute` call titled `MCP Tool <tool>` whose input is `{ServerName, ToolName, Arguments}`.
+ * `whole` is those three alone, so neither an argument nor a further field reads as a command.
  */
-function bridgeTool(name: string, raw: JsonObject, computerServer: string | undefined): { name: string; input: JsonObject } | null {
-  const direct = BRIDGE_TOOL.exec(name)
-  if (direct) return { name: direct[1], input: raw }
-  const server = firstString(raw, MCP_SERVER_KEYS)
-  if ((name !== 'call_mcp_tool' && !raw.ServerName) || (server !== BRIDGE_SERVER && server !== computerServer)) return null
-  const tool = firstString(raw, ['ToolName', 'tool', 'tool_name', 'toolName', 'name'])
-  return tool ? { name: tool, input: object(raw.Arguments) ?? object(raw.arguments) ?? {} } : null
+function mcpCall(raw: JsonObject): { server: string; tool: string; input: JsonObject; whole: JsonObject } | null {
+  const server = string(raw.ServerName), tool = string(raw.ToolName) || 'unnamed tool'
+  return server ? { server, tool, input: object(raw.Arguments) ?? {}, whole: { ServerName: server, ToolName: tool, Arguments: raw.Arguments ?? {} } } : null
 }
 function diffShape(changed: ReturnType<typeof diffs>): { name: string; input: JsonObject } {
   const [first, ...rest] = changed
@@ -255,7 +259,7 @@ function diffShape(changed: ReturnType<typeof diffs>): { name: string; input: Js
 }
 function plainShape(call: JsonObject, raw: JsonObject): { name: string; input: JsonObject } {
   const kind = string(call.kind), title = string(call.title)
-  const name = kind && kind !== 'other' ? kind : title || 'tool'
+  const name = kind && kind !== 'other' ? kind : string(call.name) || title || 'tool'
   const fallback = title ? { title } : {}
   return { name, input: Object.keys(raw).length ? raw : fallback }
 }
@@ -270,17 +274,50 @@ function shownCall(call: JsonObject): JsonObject {
   return { ...call, title: short(call.title), rawInput: Object.fromEntries(Object.entries(raw).map(([key, value]) => [key, short(value)])) }
 }
 /**
- * The card's name and input: a command is `shell`, a diff is an `edit` (or a `write` for a new file) the Changes card reads.
- * An MCP call to any other server is no command: it is shown whole, its server's name included.
+ * The card's name and input: a call to the bridge or to this launch's own computer server is its bare tool, a command is
+ * `shell`, a diff is an `edit` (or a `write` for a new file) the Changes card reads. Another server's call is
+ * `<server>.<tool>` and shown whole, so none of its arguments reads as a command.
  */
 function toolShape(call: JsonObject, { session }: AcpProtocolState): { name: string; input: JsonObject } {
   const raw = object(call.rawInput) ?? {}, changed = diffs(call)
   if (changed.length) return diffShape(changed)
-  const bridged = bridgeTool(string(call.title), raw, session?.computerServer)
-  if (bridged) return bridged
-  if (raw.ServerName) return { name: string(call.title) || 'call_mcp_tool', input: raw }
+  if (call.name === SUBAGENT_TOOL) return { name: SUBAGENT_TOOL, input: raw }
+  const mcp = mcpCall(raw)
+  if (mcp) return mcp.server === BRIDGE_SERVER || mcp.server === session?.computerServer ? { name: mcp.tool, input: mcp.input } : { name: `${mcp.server}.${mcp.tool}`, input: mcp.whole }
   if (string(call.kind) !== 'execute') return plainShape(call, raw)
-  return { name: 'shell', input: { command: string(raw.command) || string(call.title), ...(raw.cwd ? { cwd: raw.cwd } : {}) } }
+  return shellShape(call, raw)
+}
+function shellShape(call: JsonObject, raw: JsonObject): { name: string; input: JsonObject } {
+  const cwd = raw.cwd ?? raw.Cwd, command = string(raw.CommandLine) || string(raw.command) || string(call.title)
+  return { name: 'shell', input: { command, ...(cwd ? { cwd } : {}), ...(raw.BypassSandbox ? { BypassSandbox: raw.BypassSandbox } : {}) } }
+}
+interface ApprovalShape { kind: ApprovalRequest['kind']; name: string; input: JsonObject; text: string; outsideSandbox: boolean }
+/**
+ * An MCP call names its server, the bridge's too, since a configured server can hold that name; only this launch's own
+ * computer server goes unnamed. The arguments stay below `Arguments`, so none of them reads as the command.
+ */
+function mcpApproval(raw: JsonObject, mcp: NonNullable<ReturnType<typeof mcpCall>>, own: boolean): ApprovalShape {
+  const { ServerName: _call, ...input } = mcp.whole, { ServerName: _raw, ...fields } = raw
+  const shown = own ? { name: mcp.tool, input, text: fieldLines(fields) } : { name: `${mcp.server}.${mcp.tool}`, input: mcp.whole, text: fieldLines(raw) }
+  return { kind: 'mcp', outsideSandbox: false, ...shown }
+}
+/** The input of a call to approve. One that is no object names no field, but the person still reads it. */
+function askedInput({ rawInput }: JsonObject): JsonObject {
+  return object(rawInput) ?? (rawInput === undefined || rawInput === null ? {} : { rawInput })
+}
+/** Whether the input itself says what the call does; one that names no command, or that is missing or no object, leaves that to the title. */
+function inputTells(call: JsonObject, name: string): boolean {
+  const raw = object(call.rawInput) ?? {}
+  return name === 'shell' ? Boolean(string(raw.CommandLine) || string(raw.command)) : Object.keys(raw).length > 0
+}
+/** What an approval shows: the tool, its input, and as `text` every field agy sent. */
+function approvalShape(call: JsonObject, state: AcpProtocolState): ApprovalShape {
+  const raw = askedInput(call), mcp = mcpCall(raw)
+  if (mcp) return mcpApproval(raw, mcp, mcp.server === state.session?.computerServer)
+  const { name, input } = toolShape(call, state), asked = category(call, name)
+  const fields = inputTells(call, name) ? [raw] : [{ title: string(call.title) || name }, raw]
+  return { kind: asked === 'other' ? 'tool' : asked, name, input: { ...raw, ...input }, text: [...fields, ...diffs(call)].map(fieldLines).filter(Boolean).join('\n'),
+    outsideSandbox: name === 'shell' && Boolean(raw.BypassSandbox) }
 }
 function liftImages(context: Reduction, id: string, status: Tool['status'], merged: JsonObject): ReturnType<typeof liftToolImages> {
   const { state } = context
@@ -296,18 +333,18 @@ function toolCall(context: Reduction, update: JsonObject, created: boolean): voi
   const merged = mask({ ...state.tools.get(id), ...Object.fromEntries(Object.entries(update).filter(([, value]) => value !== undefined && value !== null)) })
   state.tools.set(id, merged)
   const status = TOOL_STATUS[string(merged.status)] ?? 'running'
-  const output = outputText(merged), { name, input } = toolShape(shownCall(merged), state)
+  // Before any cut, so none leaves part of the computer server's name.
+  const { output, name, input } = withoutComputerServer(state, { output: outputText(merged), ...toolShape(shownCall(merged), state) })
   const images = liftImages(context, id, status, merged)
   const summary = [output.slice(0, OUTPUT_KEEP), ...images.notes].filter(Boolean).join('\n')
   const previous = state.toolItems.get(id)
   const next: Tool = { kind: 'tool_call', id: `${state.namespace}tool:${id}`, at: previous?.at ?? context.at, name, status,
-    input: summaryInput(input), resultSummary: summary ? clip(summary, OUTPUT_LIMIT) : null }
+    input: summaryInput(state, input), resultSummary: summary ? clip(state, summary, OUTPUT_LIMIT) : null }
   state.toolItems.set(id, mask(next))
   item(context.events, next)
-  if (name === SUBAGENT_TOOL) subagents(context, { toolId: id, parentItemId: next.id, input: object(merged.rawInput) ?? {}, raw: object(update.rawInput), status })
+  if (name === SUBAGENT_TOOL) subagent(context, { toolId: id, parentItemId: next.id, input: object(merged.rawInput) ?? {}, raw: object(update.rawInput), status })
 }
-const THREAD_STATE: Record<Tool['status'], Thread['state']> = { running: 'running', completed: 'done', failed: 'failed', cancelled: 'failed', denied: 'failed' }
-/** A turn that ended without finishing leaves no tool call running. */
+/** A turn that ended without finishing leaves no tool call and no subagent running. */
 function cancelRunningTools(context: Reduction): void {
   for (const [id, tool] of context.state.toolItems) {
     if (tool.status !== 'running') continue
@@ -315,50 +352,45 @@ function cancelRunningTools(context: Reduction): void {
     context.state.toolItems.set(id, next)
     item(context.events, next)
   }
+  endThreads(context, 'failed')
+}
+
+// ---- Native subagents (D2) -----------------------------------------------------------------------------------
+
+const SUBAGENT_TOOL = 'invoke_subagent'
+function subagentLabel(state: AcpProtocolState, input: JsonObject): string {
+  const candidates = [input.Role, input.Prompt].map(value =>
+    [...withoutComputerServer(state, mask(withoutOffload(string(value))))].filter(char => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127).join('').trim())
+  return (candidates.find(value => value.length > 0) ?? 'Subagent').slice(0, 120)
+}
+/** `raw` is the update's unmasked input: a claim is read from it, since the stored copy has its tokens masked. */
+interface Spawn { toolId: string; parentItemId: string; input: JsonObject; raw: JsonObject | null; status: Tool['status'] }
+/**
+ * The thread of a spawned agent. Its call completes as soon as the agent has started, and no recorded frame says when the
+ * agent ends: that it works until the turn ends (`endThreads`) is an inference. A prompt with zero or two tokens claims nothing.
+ */
+function subagent(context: Reduction, { toolId, parentItemId, input, raw, status }: Spawn): void {
+  const { state } = context, id = `${state.namespace}thread:${toolId}`, label = subagentLabel(state, input)
+  const previous = state.threads.get(id) ?? { at: context.at, label: null, state: 'running' as const }
+  const next: Thread = { kind: 'thread', id, at: previous.at, parentItemId, label, state: status === 'running' || status === 'completed' ? previous.state : 'failed' }
+  if (previous.state !== next.state || previous.label !== label) {
+    state.threads.set(id, next)
+    item(context.events, next)
+  }
+  const claim = state.claimed.has(id) ? null : threadClaim(id, string(raw?.Prompt))
+  if (claim) {
+    state.claimed.add(id)
+    context.internalEvents.push(claim)
+  }
+}
+/** Every end of a turn ends its subagents' threads. */
+function endThreads(context: Reduction, ended: 'done' | 'failed'): void {
   for (const [id, thread] of context.state.threads) {
     if (thread.state !== 'running') continue
-    const next: Thread = { ...thread, state: 'failed' }
+    const next: Thread = { ...thread, state: ended }
     context.state.threads.set(id, next)
     item(context.events, next)
   }
-}
-
-// ---- Native subagents (D2, synthetic) ------------------------------------------------------------------------
-
-const SUBAGENT_TOOL = 'invoke_subagent'
-/** One entry per spawned agent: a list under `subagents`, `agents` or `tasks`, else the call's input is the one. */
-function subagentEntries(input: JsonObject): JsonObject[] {
-  for (const key of ['subagents', 'agents', 'tasks']) {
-    const entries = objects(input[key])
-    if (entries.length) return entries
-  }
-  return [input]
-}
-function subagentLabel(entry: JsonObject): string {
-  const candidates = [entry.description, entry.name, entry.subagent_type, entry.prompt].map(value =>
-    [...mask(withoutOffload(string(value)))].filter(char => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127).join('').trim())
-  return (candidates.find(value => value.length > 0) ?? 'Subagent').slice(0, 120)
-}
-/**
- * A thread item per spawned agent, updated when the call finishes. `raw` is the update's unmasked input: a claim is read
- * from it, since the stored copy has its tokens masked. A prompt with zero or two tokens claims nothing.
- */
-interface Spawn { toolId: string; parentItemId: string; input: JsonObject; raw: JsonObject | null; status: Tool['status'] }
-function subagents(context: Reduction, { toolId, parentItemId, input, raw, status }: Spawn): void {
-  const { state } = context, entries = subagentEntries(input), rawEntries = raw ? subagentEntries(raw) : []
-  entries.forEach((entry, index) => {
-    const id = `${state.namespace}thread:${toolId}${entries.length > 1 ? `:${index + 1}` : ''}`, previous = state.threads.get(id)
-    const next: Thread = { kind: 'thread', id, at: previous?.at ?? context.at, parentItemId, label: subagentLabel(entry), state: THREAD_STATE[status] }
-    if (previous?.state !== next.state || previous.label !== next.label) {
-      state.threads.set(id, next)
-      item(context.events, next)
-    }
-    const claim = !state.claimed.has(id) && rawEntries[index] ? threadClaim(id, string(rawEntries[index].prompt)) : null
-    if (claim) {
-      state.claimed.add(id)
-      context.internalEvents.push(claim)
-    }
-  })
 }
 
 // ---- Plans, models and modes ---------------------------------------------------------------------------------
@@ -366,7 +398,7 @@ function subagents(context: Reduction, { toolId, parentItemId, input, raw, statu
 const PLAN_STATUS: Record<string, AgentTodoPhase['tasks'][number]['status']> = { pending: 'pending', in_progress: 'in_progress', completed: 'completed' }
 function plan(context: Reduction, update: JsonObject): void {
   const tasks = objects(update.entries).filter(entry => string(entry.content).trim()).slice(0, 100)
-    .map(entry => ({ id: null, content: clip(withoutOffload(string(entry.content)), 500), status: PLAN_STATUS[string(entry.status)] ?? 'pending' }))
+    .map(entry => ({ id: null, content: clip(context.state, withoutOffload(string(entry.content)), 500), status: PLAN_STATUS[string(entry.status)] ?? 'pending' }))
   context.events.push({ type: 'todos', threadId: null, phases: [{ name: '', tasks }] })
 }
 /** The `configOptions` of a session result or `config_option_update`: each one present replaces what the state knew. */
@@ -432,36 +464,35 @@ function hold(context: Reduction, held: HeldPrompt, { category, tool, input }: S
     ...(input ? { input: input as Tool['input'] } : {}), ...(prompt.kind === 'question' ? { question: true } : {}) })
   pendingEvent(context)
 }
+/**
+ * The call id of a subagent's own call: `<uuid>:call_<n>`. No recorded frame ties that uuid to a spawned thread, so such a
+ * request names nobody: not the thread, and not the chat itself.
+ */
+const SUBAGENT_CALL = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}:/i
 function promptBase(context: Reduction, id: RequestId, toolCallId: string) {
-  return { id: `${context.state.namespace}request:${String(id)}`, detail: '', threadId: null, callsign: null, attributed: context.state.tools.has(toolCallId),
-    arbitration: { state: 'off' as const, reason: null } }
+  return { id: `${context.state.namespace}request:${String(id)}`, detail: '', threadId: null, callsign: null,
+    attributed: context.state.tools.has(toolCallId) && !SUBAGENT_CALL.test(toolCallId), arbitration: { state: 'off' as const, reason: null } }
 }
 function category(call: JsonObject, name: string): ApprovalCategory {
+  if (mcpCall(object(call.rawInput) ?? {})) return 'other'
   if (name === 'shell') return 'command'
   return name === 'edit' || name === 'write' || ['edit', 'delete', 'move'].includes(string(call.kind)) ? 'file_edit' : 'other'
 }
-/**
- * The call as its approval shows it. The chat bridge serves no computer tool, so one on a server of its name is someone
- * else's: the person reads which server it names.
- */
-function askedShape(call: JsonObject, state: AcpProtocolState): { name: string; input: JsonObject } {
-  const shape = toolShape(call, state), raw = object(call.rawInput) ?? {}
-  return raw.ServerName === BRIDGE_SERVER && isComputerOperation({ op: shape.name }) ? { ...shape, input: raw } : shape
-}
-/** `session/request_permission` (D6, synthetic): held until answered. Without an allow-once option nothing could be allowed: refused. */
+/** `session/request_permission` (D6): held until answered. Without an allow-once option nothing could be allowed: refused. */
 function permissionRequest(context: Reduction, id: RequestId, params: JsonObject): void {
   const call = object(params.toolCall) ?? {}, offered = objects(params.options)
   const pick = (...kinds: string[]) => offered.filter(option => kinds.includes(string(option.kind))).map(option => string(option.optionId)).find(Boolean)
   const choices: HeldPrompt['choices'] = { allow_once: pick('allow_once'), allow_chat: pick('allow_always'), deny: pick('reject_once', 'reject_always') }
   if (!choices.allow_once) { unsupported(context, id, 'session/request_permission'); return }
-  const { name, input } = askedShape(call, context.state), shown = summaryInput(input)
+  const { kind, name, input, text, outsideSandbox } = withoutComputerServer(context.state, approvalShape(call, context.state)), shown = summaryInput(context.state, input)
   const options: Extract<PendingPrompt, { kind: 'approval' }>['options'] = [{ id: 'allow_once', label: 'Allow' },
     ...(choices.allow_chat ? [{ id: 'allow_chat' as const, label: 'Allow for this chat' }] : []), { id: 'deny', label: 'Deny' }]
-  const prompt: PendingPrompt = { ...promptBase(context, id, string(call.toolCallId)), kind: 'approval', title: clip(string(call.title) || name, 200), tool: { name, input: shown }, options }
+  const prompt: PendingPrompt = { ...promptBase(context, id, string(call.toolCallId)), kind: 'approval', title: clip(context.state, string(call.title) || name, 200),
+    request: approvalRequest(kind, text, outsideSandbox), tool: { name, input: shown }, options }
   hold(context, { requestId: id, prompt, choices, fields: [], rawInput: call.rawInput }, { category: category(call, name), tool: name, input: shown })
 }
 
-// ---- Questions (D1, synthetic) -------------------------------------------------------------------------------
+// ---- Questions (D1) ------------------------------------------------------------------------------------------
 
 /** The enum of a field (or of an array field's items): wire values and the labels shown. */
 function enumChoices(property: JsonObject): { values: string[]; labels: string[] } {
@@ -481,18 +512,18 @@ function questionField(key: string, raw: unknown, required: boolean): QuestionFi
   const scalar = SCALARS[type]
   return scalar ? { key, title, type: scalar, values, labels, text: values.length ? 'none' : 'only', required } : null
 }
-function formOptions(field: QuestionField): { id: string; label: string }[] {
-  return field.values.map((_, index) => ({ id: `option_${index}`, label: clip(field.labels[index], 500) }))
+function formOptions(state: AcpProtocolState, field: QuestionField): { id: string; label: string }[] {
+  return field.values.map((_, index) => ({ id: `option_${index}`, label: clip(state, field.labels[index], 500) }))
 }
 function elicitationPrompt(context: Reduction, id: RequestId, params: JsonObject, fields: QuestionField[]): PendingPrompt | null {
-  const message = clip(string(params.message), 200)
+  const { state } = context, message = clip(state, string(params.message), 200)
   const base = { ...promptBase(context, id, string(params.toolCallId)), kind: 'question' as const }
   const [only] = fields
   const prompt = fields.length === 1
-    ? { ...base, title: message || clip(only.title, 200), options: [...formOptions(only), ...(only.text === 'none' ? [] : [{ id: 'text', label: only.values.length ? 'Other' : 'Answer' }])],
+    ? { ...base, title: message || clip(state, only.title, 200), options: [...formOptions(state, only), ...(only.text === 'none' ? [] : [{ id: 'text', label: only.values.length ? 'Other' : 'Answer' }])],
       ...(only.type === 'array' ? { multi: true } : {}) }
     : { ...base, title: message || `Answer ${fields.length} questions`, options: [], form: { fields: fields.map((field, index) => ({
-      id: `field_${index}`, title: clip(field.title, 2000), multi: field.type === 'array', options: formOptions(field), text: field.text, required: field.required })) } }
+      id: `field_${index}`, title: clip(state, field.title, 2000), multi: field.type === 'array', options: formOptions(state, field), text: field.text, required: field.required })) } }
   const parsed = pendingPromptSchema.safeParse(prompt)
   return parsed.success ? parsed.data : null
 }
@@ -546,7 +577,14 @@ function answerContent(held: HeldPrompt, command: Extract<AcpCommand, { type: 'a
   if (values.includes(null)) return null
   return Object.fromEntries(held.fields.flatMap((field, index) => values[index] === undefined ? [] : [[field.key, values[index]]]))
 }
-function answerText(content: JsonObject): string { return Object.values(content).map(value => Array.isArray(value) ? value.join(', ') : String(value)).join('\n') }
+/** The answer as the person chose it: an option by its label, whatever value agy gave it. */
+function answerText(fields: QuestionField[], content: JsonObject): string {
+  return fields.filter(field => field.key in content).map(({ key, type, values, labels }) => {
+    const label = (value: unknown) => type === 'boolean' ? String(value) : labels[values.indexOf(String(value))] ?? String(value)
+    const value = content[key]
+    return Array.isArray(value) ? value.map(label).join(', ') : label(value)
+  }).join('\n')
+}
 
 /** Anything the translator does not handle is refused so no turn hangs and nothing is approved by default. */
 function unsupported(context: Reduction, id: RequestId, method: string): void {
@@ -585,13 +623,14 @@ function signedOut(context: Reduction, message: string): void {
   const cutShort = state.turnActive
   Object.assign(state, { turnActive: false })
   closeStreams(context)
+  cancelRunningTools(context)
   dropPending(context)
-  if (state.agent) item(context.events, { kind: 'auth_required', id: nextItemId(context, 'auth'), at: context.at, agent: state.agent, message: clip(message, 2048), cutShort })
-  context.events.push({ type: 'status', status: 'signed_out', detail: clip(message, 2048) })
+  if (state.agent) item(context.events, { kind: 'auth_required', id: nextItemId(context, 'auth'), at: context.at, agent: state.agent, message: clip(state, message, 2048), cutShort })
+  context.events.push({ type: 'status', status: 'signed_out', detail: clip(state, message, 2048) })
 }
 function failStart(context: Reduction, message: string): void {
   errorItem(context, message)
-  context.events.push({ type: 'status', status: 'failed', detail: clip(message, 2048) })
+  context.events.push({ type: 'status', status: 'failed', detail: clip(context.state, message, 2048) })
 }
 function sessionReady(context: Reduction, result: JsonObject): void {
   const { state } = context
@@ -613,11 +652,14 @@ function promptDone(context: Reduction, result: JsonObject): void {
   if (reason === 'cancelled') {
     cancelRunningTools(context)
     item(context.events, { kind: 'turn_stopped', id: nextItemId(context, 'stopped'), at: context.at })
-  } else if (STOP_REASON_ERRORS[reason]) errorItem(context, STOP_REASON_ERRORS[reason])
+  } else {
+    endThreads(context, reason === 'end_turn' ? 'done' : 'failed')
+    if (STOP_REASON_ERRORS[reason]) errorItem(context, STOP_REASON_ERRORS[reason])
+  }
   nextTurn(context)
 }
 function requestFailed(context: Reduction, method: string, error: JsonObject): void {
-  const { state } = context, message = clip(withoutOffload(string(error.message)) || 'Antigravity reported an error.', 2048)
+  const { state } = context, message = clip(state, withoutOffload(string(error.message)) || 'Antigravity reported an error.', 2048)
   if (error.code === AUTH_REQUIRED) { signedOut(context, message); return }
   if (method === 'session/resume' && error.code === -32603 && message.startsWith(MISSING_SESSION)) {
     item(context.events, { kind: 'context_reset', id: nextItemId(context, 'context_reset'), at: context.at, reason: 'session_lost', message: ACP_SESSION_LOST_MESSAGE })
@@ -629,6 +671,7 @@ function requestFailed(context: Reduction, method: string, error: JsonObject): v
     errorItem(context, message)
     state.turnActive = false
     closeStreams(context)
+    cancelRunningTools(context)
     dropPending(context)
     nextTurn(context)
   }
@@ -658,6 +701,11 @@ function dispatch(context: Reduction, frame: JsonObject): void {
   else context.state.skipped++
 }
 
+/** What the caller gets: the events masked, without the live computer server's name. */
+function translated(context: Reduction): AcpTranslation {
+  return { ...context, events: withoutComputerServer(context.state, mask(context.events)) }
+}
+
 /** Translate one stdout line. An unknown notification or malformed line is skipped without throwing. */
 export function translateAcpLine(line: string, previous: AcpProtocolState, at: string): AcpTranslation {
   const context: Reduction = { state: structuredClone(previous), events: [], lines: [], internalEvents: [], blobs: [], at }
@@ -665,7 +713,14 @@ export function translateAcpLine(line: string, previous: AcpProtocolState, at: s
   try { frame = object(JSON.parse(line)) } catch { frame = null }
   if (frame) dispatch(context, frame)
   else context.state.skipped++
-  return { ...context, events: mask(context.events) }
+  return translated(context)
+}
+
+/** The process ended: nothing it was running goes on, so its open tool calls and subagent threads end. */
+export function acpProcessEnded(previous: AcpProtocolState, at: string): AcpTranslation {
+  const context: Reduction = { state: structuredClone(previous), events: [], lines: [], internalEvents: [], blobs: [], at }
+  cancelRunningTools(context)
+  return translated(context)
 }
 
 /**
@@ -696,7 +751,7 @@ function encodeAnswer(context: Reduction, command: Extract<AcpCommand, { type: '
   } else {
     const content = answerContent(held, command)
     if (!content) return
-    item(events, { kind: 'user_message', id: `answer:${command.promptId}`, at, text: answerText(content) })
+    item(events, { kind: 'user_message', id: `answer:${command.promptId}`, at, text: answerText(held.fields, content) })
     result = { action: 'accept', content }
   }
   state.pending.delete(command.promptId)
@@ -760,5 +815,5 @@ export function encodeAcpCommand(command: AcpCommand, previous: AcpProtocolState
     cancelHeld(context)
     if (state.turnActive && state.sessionId) context.lines.push(notification('session/cancel', { sessionId: state.sessionId }))
   }
-  return { ...context, events: mask(context.events) }
+  return translated(context)
 }

@@ -303,13 +303,13 @@ describe('StartRunDialog: an Antigravity agent picks from its catalog', () => {
   const antigravity = agentView({ kind: 'antigravity', executablePath: '/bin/agy' })
   const catalog = antigravityModelOptions((JSON.parse(antigravityInit.split(/\r?\n/)[1]) as { result: unknown }).result)
 
-  it('carries the bare base id and the effort chosen: Gemini 4 Carbon, High', async () => {
+  it('carries the bare base id and the effort chosen: Gemini Carbon, High', async () => {
     (dm.agentChat as FakeAgentChat).modelsResult = { ok: true, data: { current: catalog } }
     const calls = await open({ agents: [antigravity], statuses: { antigravity: SIGNED_IN } })
     expect((dm.agentChat as FakeAgentChat).callsOf('models')).toEqual([[{ folder: '/a', agentId: 'antigravity' }]])
     fireEvent.click(dialog().getByRole('button', { name: 'Model: Default' }))
     const menu = within(dialog().getByRole('menu', { name: 'Model and effort' }))
-    fireEvent.click(menu.getAllByRole('menuitemradio').find((entry: HTMLElement) => entry.querySelector('.model-picker-name')?.textContent === 'Gemini 4 Carbon')!)
+    fireEvent.click(menu.getAllByRole('menuitemradio').find((entry: HTMLElement) => entry.querySelector('.model-picker-name')?.textContent === 'Gemini Carbon')!)
     fireEvent.click(within(menu.getByRole('group', { name: 'Effort' })).getByRole('menuitemradio', { name: 'High' }))
     await settle()
     fireEvent.click(runWithAgent())

@@ -31,7 +31,7 @@ import { hostSessionsKindOf, launchHasMailbox, removeDmClientDescriptor, writeLa
 import type { TerminalSessionsDeps } from '../terminals/terminalSessions'
 import { agentChatLaunch, type AgentChatLaunchSpec } from './agentChatLaunch'
 import { startAgentProcess, type AgentProcess, type AgentProcessExit } from './agentProcess'
-import { acpInitLines, createAcpState, encodeAcpCommand, translateAcpLine, type AcpProtocolState } from './acpProtocol'
+import { acpInitLines, acpProcessEnded, createAcpState, encodeAcpCommand, translateAcpLine, withoutComputerServer, type AcpProtocolState } from './acpProtocol'
 import { claudeInitLines, claudeInputClipped, createClaudeProtocolState, encodeClaudeCommand, translateClaudeLine, type ClaudeProtocolState } from './claudeProtocol'
 import { codexInitLines, codexStderrDetail, createCodexProtocolState, encodeCodexCommand, translateCodexLine, type CodexProtocolState } from './codexProtocol'
 import { createOmpState, encodeOmpCommand, initLines, translateOmpLine, type OmpEvent, type OmpRequest, type OmpState } from './ompProtocol'
@@ -1314,6 +1314,11 @@ class SessionManager {
     this.clearInterrupt(entry)
     this.clearPrompts(entry)
     this.failRequests(entry)
+    if (entry.protocol === 'antigravity') {
+      const ended = acpProcessEnded(entry.acp, this.now())
+      entry.acp = ended.state
+      for (const event of ended.events) this.emit(entry, event)
+    }
     this.resetStall(entry)
     entry.release?.()
     entry.release = undefined
@@ -1335,12 +1340,13 @@ class SessionManager {
   }
   /**
    * The status an exit leaves: an interrupt that timed out fails, agy's sign-in refusal is `signed_out`, otherwise by
-   * exit code with the stderr tail (masked, at most 2 KiB, agy's without an offloaded image's path; Codex's own detail rule).
+   * exit code with the stderr tail (masked, at most 2 KiB, agy's without an offloaded image's path or the live computer
+   * server's name; Codex's own detail rule).
    */
   private exitStatus(entry: Entry, exit: AgentProcessExit): { status: AgentChatSnapshot['status']; detail?: string } {
     if (entry.interruptFailure) return { status: 'failed', detail: entry.interruptFailure }
     if (entry.signedOut !== undefined) return { status: 'signed_out', detail: entry.signedOut.detail }
-    const stderr = entry.protocol === 'antigravity' ? withoutOffload(exit.stderr) : exit.stderr
+    const stderr = entry.protocol === 'antigravity' ? withoutComputerServer(entry.acp, withoutOffload(exit.stderr)) : exit.stderr
     const detail = entry.protocol === 'codex' ? codexStderrDetail(stderr) : Buffer.from(mask(stderr)).subarray(-2048).toString('utf8')
     return { status: exit.code === 0 || entry.cancelled ? 'exited' : 'failed', detail }
   }

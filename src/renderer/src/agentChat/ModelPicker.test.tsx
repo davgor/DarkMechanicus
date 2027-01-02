@@ -484,21 +484,21 @@ describe('an Antigravity chat (catalog antigravity, fed by session/new)', () => 
 
   it('renders the catalog flat in catalog order with the bare id checked', async () => {
     await mountAntigravity()
-    expect(chipText()).toBe('Gemini 4 Neon · High')
+    expect(chipText()).toBe('Gemini Neon · High')
     fireEvent.click(chip())
     expect(names('Antigravity')).toEqual(options.map((option) => option.name))
     expect(within(menu()).queryByRole('menuitem', { name: 'More models' })).toBe(null)
-    expect(model('Gemini 4 Neon').getAttribute('aria-checked')).toBe('true')
+    expect(model('Gemini Neon').getAttribute('aria-checked')).toBe('true')
   })
 
   it('applies a model with an effort as one setModel with the base id', async () => {
     const api = await mountAntigravity({ ...NEON_HIGH, model: 'claude-sonnet-5-5', thinking: 'low' })
     fireEvent.click(chip())
-    fireEvent.click(model('Gemini 4 Neon'))
+    fireEvent.click(model('Gemini Neon'))
     fireEvent.click(effort('High'))
     await settle()
     expect(api.callsOf('setModel')).toEqual([[{ ...ref, provider: 'antigravity', modelId: 'gemini-4-neon', effort: 'high' }]])
-    expect(chipText()).toBe('Gemini 4 Neon · High')
+    expect(chipText()).toBe('Gemini Neon · High')
   })
 
   it('names the agent in the Default item of a start form', () => {
@@ -537,7 +537,7 @@ describe('a Skitarii chat that may move to Antigravity', () => {
   it('moves the chat with the agent, model and effort picked, and never calls setModel', async () => {
     const api = await mountTwo({ snapshot: { ...OPUS_HIGH, transfer: MOVABLE }, view: { current: CATALOG, other: ANTIGRAVITY } })
     fireEvent.click(chip())
-    fireEvent.click(within(host('Antigravity')).getByRole('menuitemradio', { name: /^Gemini 4 Neon/ }))
+    fireEvent.click(within(host('Antigravity')).getByRole('menuitemradio', { name: /^Gemini Neon/ }))
     fireEvent.click(effort('High'))
     await settle()
     expect(api.callsOf('transfer')).toEqual([[{ ...ref, agent: 'antigravity', model: 'gemini-4-neon', thinking: 'high' }]])

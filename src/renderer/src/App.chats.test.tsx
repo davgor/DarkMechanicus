@@ -216,7 +216,7 @@ describe('App new chat: a Skitarii model and effort', () => {
 })
 
 describe('App new chat: an Antigravity model and effort', () => {
-  it('creates an Antigravity Magos on the bare base id and effort chosen: Gemini 4 Neon, XHigh', async () => {
+  it('creates an Antigravity Magos on the bare base id and effort chosen: Gemini Neon, XHigh', async () => {
     h.dm.agents = [agentView({ kind: 'antigravity' })]
     h.dm.agentStatuses.antigravity = { state: 'signed_in', reason: 'x' }
     const api = h.dm.agentChat as FakeAgentChat
@@ -227,7 +227,7 @@ describe('App new chat: an Antigravity model and effort', () => {
     fireEvent.click(dialog.getByRole('radio', { name: 'Magos' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Model: Default' }))
     const menu = within(dialog.getByRole('menu', { name: 'Model and effort' }))
-    fireEvent.click(menu.getAllByRole('menuitemradio').find((entry) => entry.querySelector('.model-picker-name')?.textContent === 'Gemini 4 Neon')!)
+    fireEvent.click(menu.getAllByRole('menuitemradio').find((entry) => entry.querySelector('.model-picker-name')?.textContent === 'Gemini Neon')!)
     fireEvent.click(within(menu.getByRole('group', { name: 'Effort' })).getByRole('menuitemradio', { name: 'XHigh' }))
     await settle()
     await submitFirstPrompt()

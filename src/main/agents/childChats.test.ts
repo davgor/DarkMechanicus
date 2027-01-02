@@ -27,7 +27,7 @@ const CLAIM = 'at_01j0000000000000000000000a.fixtureSecretAAAAAAAAAAAAAAAAAAA'
 const OTHER_CLAIM = 'at_01j0000000000000000000000b.fixtureSecretBBBBBBBBBBBBBBBBBBB'
 const ATTEMPT = 'at_01j0000000000000000000000a'
 /** The fake agy's `turn_text` reply and the fake OMP's text and approval replies. */
-const AGY_REPLY = 'Seven is the only prime number that is one less than a power of two.'
+const AGY_REPLY = 'Seven is the fourth prime number and the smallest number of sides of a regular polygon that cannot be constructed with a compass and straightedge.'
 const OMP_REPLY = 'Hello world'
 /** The one Skitarii catalog model the tests' model checks know, with the efforts it takes. */
 const FABLE: ChatModelOption = { provider: 'anthropic', id: 'claude-fable-5', name: 'Claude Fable 5', line: 'fable', revision: '5.0.0', efforts: ['low', 'high'],

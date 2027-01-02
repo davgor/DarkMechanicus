@@ -33,7 +33,7 @@ function attention(threadId: string | null): AttentionItem {
 
 function pending(threadId: string | null): PendingPrompt {
   return { id: 'pp_1', title: 'Run tests?', detail: '', threadId, callsign: null, attributed: threadId !== null,
-    arbitration: { state: 'off', reason: null }, kind: 'approval', options: [] }
+    arbitration: { state: 'off', reason: null }, kind: 'approval', request: { kind: 'other', outsideSandbox: false, text: 'Run tests?', missing: 0 }, options: [] }
 }
 
 function repair(startup: OpenRepair['startup'], available: OpenRepair['available'] = null, incidentId = 'ti_1'): OpenRepair {

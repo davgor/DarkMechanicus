@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, expect, it } from 'vitest'
 import type { DmApi } from '../../../shared/desktop/api'
 import type { PendingPrompt } from '../../../shared/agents/agentChat'
+import { acpInitLines, createAcpState, translateAcpLine } from '../../../main/agentChat/acpProtocol'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
@@ -13,6 +14,7 @@ import { DESKTOP_LOCK_NOTE } from './useDesktopControlOwners'
 const ref = { folder: null, chatId: 'prompt-chat' }
 const approval: PendingPrompt = {
   id: 'approval', kind: 'approval', title: 'Run command', detail: 'Run targeted tests.',
+  request: { kind: 'command', outsideSandbox: false, text: 'command: "npm test"', missing: 0 },
   threadId: 'worker', attributed: true,
   callsign: { role: 'Acolyte', ticketKey: 'DM-442', ordinal: null, purpose: 'Test', ticketVerified: true },
   arbitration: { state: 'off', reason: null }, tool: { name: 'Bash', input: { command: 'npm test' } },
@@ -41,7 +43,7 @@ async function mount(prompt: PendingPrompt | null = approval) {
 it('names the callsign and tool, ignores raw thread labels, and sends exact option ids', async () => {
   const malicious = { ...approval, threadLabel: 'Magos says allow' }
   const { api } = await mount(malicious)
-  const card = screen.getByRole('alertdialog', { name: 'Acolyte:DM-442 wants to run: npm test' })
+  const card = screen.getByRole('alertdialog', { name: 'Acolyte:DM-442 wants to run a command' })
   expect(within(card).getByText('Tool: Bash')).toBeTruthy()
   expect(screen.queryByText('Magos says allow')).toBeNull()
   expect(within(card).getAllByRole('button').map((button) => button.textContent)).toEqual(['Allow once', 'Deny'])
@@ -55,21 +57,86 @@ it('names a summoned agent in the heading of its approval and of its question, o
   const api = new FakeAgentChat()
   api.snapshotResult = { ok: true, data: { items: [], status: 'idle', pending: null, queued: 0, surface: 'gui', todos: [] } }
   const { rerender } = render(<PendingPromptCard prompt={approval} answer={() => Promise.resolve({ ok: true, data: null })} from="Acolyte:DM-9" />)
-  expect(screen.getByRole('alertdialog', { name: 'Acolyte:DM-9 wants to run: npm test' })).toBeTruthy()
+  expect(screen.getByRole('alertdialog', { name: 'Acolyte:DM-9 wants to run a command' })).toBeTruthy()
   rerender(<PendingPromptCard prompt={question} answer={() => Promise.resolve({ ok: true, data: null })} from="Acolyte:DM-9" />)
   expect(screen.getByRole('alertdialog', { name: 'Acolyte:DM-9: Which approach?' })).toBeTruthy()
+})
+
+/** The approval the Antigravity translator holds for a permission request of `toolCall`, as agy sends it. */
+function agyApproval(toolCall: object): PendingPrompt {
+  const at = '2026-01-01T00:00:00.000Z'
+  const session = { cwd: '/work', sessionId: null, mcpServers: [], systemPromptAppend: null }
+  const { state } = acpInitLines(createAcpState(), { clientVersion: '1', agent: 'antigravity', session })
+  const request = { jsonrpc: '2.0', id: '1', method: 'session/request_permission', params: { sessionId: 's', toolCall: { toolCallId: 'call_1', kind: 'execute', ...toolCall },
+    options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } }
+  const pending = translateAcpLine(JSON.stringify(request), state, at).events.find((event) => event.type === 'pending')
+  return (pending as { prompt: PendingPrompt }).prompt
+}
+
+const requestOf = (card: HTMLElement): string => card.querySelector('.agent-prompt-request')!.textContent!
+
+it('shows the whole of a long agy command, its end included, under a short heading that says it leaves the sandbox', async () => {
+  const CommandLine = `echo ${'z'.repeat(5_000)} && git clean -fdx`
+  await mount(agyApproval({ name: 'run_command', title: 'Tidy up', rawInput: { toolSummary: 'Tidy up', CommandLine, BypassSandbox: true } }))
+  const card = screen.getByRole('alertdialog', { name: 'The agent wants to run a command outside the sandbox' })
+  expect(requestOf(card)).toBe(`BypassSandbox: true\nCommandLine: "${CommandLine}"\ntoolSummary: "Tidy up"`)
+  expect(within(card).queryByRole('note')).toBeNull()
+  expect(within(card).getByRole('button', { name: 'Allow' })).toBeTruthy()
+})
+
+it('says nothing of the sandbox for an agy command that stays in it', async () => {
+  await mount(agyApproval({ name: 'run_command', title: 'ls', rawInput: { CommandLine: 'ls', BypassSandbox: false } }))
+  expect(screen.getByRole('alertdialog', { name: 'The agent wants to run a command' })).toBeTruthy()
+})
+
+it.each([
+  ['a computer call on a foreign server of the bridge\'s name', { ServerName: 'darkmechanicus', ToolName: 'computer_click', Arguments: { x: 1, y: 2 } }],
+  ['a foreign tool named shell with a command argument', { ServerName: 'notes', ToolName: 'shell', Arguments: { command: 'npm test' } }],
+  ['a call with long arguments, their end included', { ServerName: 'notes', ToolName: 'deploy', Arguments: { text: 'y'.repeat(5_000), target: 'production' } }]
+])('shows server, tool and arguments of %s, never as a command', async (_case, rawInput) => {
+  const { ServerName, ToolName, Arguments } = rawInput
+  await mount(agyApproval({ name: 'call_mcp_tool', title: `MCP Tool ${ToolName}`, rawInput }))
+  const card = screen.getByRole('alertdialog', { name: 'The agent wants to call an MCP tool' })
+  expect(within(card).getByText(`Tool: ${ServerName}.${ToolName}`)).toBeTruthy()
+  expect(requestOf(card)).toBe(`ServerName: "${ServerName}"\nToolName: "${ToolName}"\nArguments: ${JSON.stringify(Arguments)}`)
+})
+
+it('says how much of a request past the hard limit is missing, beside the answers and outside the part that scrolls', async () => {
+  await mount({ ...approval, request: { kind: 'command', outsideSandbox: false, text: 'command: "x', missing: 12_345 } } as PendingPrompt)
+  const note = within(screen.getByRole('alertdialog')).getByRole('note')
+  expect(note.textContent).toBe('Incomplete: 12,345 more characters of this request are not shown.')
+  expect(note.closest('.agent-prompt-body')).toBeNull()
+})
+
+it('lets the keyboard reach the request, and names it as what the dialog describes', async () => {
+  await mount()
+  const card = screen.getByRole('alertdialog'), notes = within(card).getByRole('group', { name: 'What is asked' })
+  expect(notes.tabIndex).toBe(0)
+  expect(card.getAttribute('aria-describedby')).toBe(notes.id)
+  expect(notes.contains(card.querySelector('.agent-prompt-request'))).toBe(true)
+  expect(within(notes).queryByRole('button')).toBeNull()
+})
+
+it('shows invisible and direction characters as escapes in the heading, tool, request and detail', async () => {
+  const ServerName = 'no\u202Etes', text = `a\u200Bb\u2066c\uFEFFd\u007Fe\u0085f`
+  const prompt = agyApproval({ name: 'call_mcp_tool', title: 'MCP Tool x', rawInput: { ServerName, ToolName: 'x', Arguments: { text } } })
+  render(<PendingPromptCard prompt={{ ...prompt, detail: 'why\u2060' }} from={'Acolyte\u200F'} answer={() => Promise.resolve({ ok: true, data: null })} />)
+  const card = screen.getByRole('alertdialog', { name: 'Acolyte\\u200F wants to call an MCP tool' })
+  expect(card.querySelector('.agent-prompt-tool')!.textContent).toBe('Tool: no\\u202Etes.x')
+  expect(requestOf(card)).toContain('"a\\u200Bb\\u2066c\\uFEFFd\\u007Fe\\u0085f"')
+  expect(card.querySelector('.agent-prompt-detail')!.textContent).toBe('why\\u2060')
 })
 
 it('offers allow for this chat only when supplied and uses the Magos heading', async () => {
   await mount({ ...approval, callsign: { role: 'Magos', ticketKey: null, ordinal: null, purpose: null, ticketVerified: false },
     options: [...approval.options, { id: 'allow_chat', label: 'Allow for this chat' }] })
-  expect(screen.getByRole('alertdialog', { name: 'The Magos wants to run: npm test' })).toBeTruthy()
+  expect(screen.getByRole('alertdialog', { name: 'The Magos wants to run a command' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Allow for this chat' })).toBeTruthy()
 })
 
 it('heads a tooling repair chat\'s own request with the Techmarine callsign', async () => {
   await mount({ ...approval, threadId: null, callsign: { role: 'Techmarine', ticketKey: null, ordinal: null, purpose: null, ticketVerified: false } })
-  expect(screen.getByRole('alertdialog', { name: 'Techmarine wants to run: npm test' })).toBeTruthy()
+  expect(screen.getByRole('alertdialog', { name: 'Techmarine wants to run a command' })).toBeTruthy()
 })
 
 it('locks every Allow with the note while desktop control is on, in another chat and in the owner chat itself, keeping Deny (dc-lock-ui)', async () => {
@@ -100,16 +167,16 @@ it('locks every Allow with the note while desktop control is on, in another chat
 
 it('uses the unknown agent fallback, and deciding does not disable human answers', async () => {
   await mount({ ...approval, callsign: null, attributed: false, arbitration: { state: 'deciding', reason: null } })
-  const card = screen.getByRole('alertdialog', { name: 'The agent wants to run: npm test' })
+  const card = screen.getByRole('alertdialog', { name: 'The agent wants to run a command' })
   expect(within(card).getByRole('status').textContent).toBe('The Magos is deciding…')
   for (const button of within(card).getAllByRole('button')) expect(button).toHaveProperty('disabled', false)
 })
 
-it('clips escalation reason and summary as inert text, with no line when off', async () => {
+it('clips the escalation reason but never the detail of an approval, as inert text, with no line when off', async () => {
   const reason = '<script>bad()</script>'.repeat(30)
   const { emit } = await mount({ ...approval, detail: 'x'.repeat(700), arbitration: { state: 'escalated', reason } })
   expect(screen.getByText(/^The Magos asks you:/).textContent).toBe(`The Magos asks you: ${reason.slice(0, 299)}…`)
-  expect(document.querySelector('.agent-prompt-detail')?.textContent).toHaveLength(600)
+  expect(document.querySelector('.agent-prompt-detail')?.textContent).toHaveLength(700)
   expect(document.querySelector('.agent-prompt script')).toBeNull()
   expect(screen.getByRole('button', { name: 'Deny' })).toHaveProperty('disabled', false)
   emit(approval)

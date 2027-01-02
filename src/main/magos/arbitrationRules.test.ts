@@ -72,7 +72,7 @@ function magosChat(fields: Partial<ChatRecord> = {}): ChatRecord {
 
 function approval(tool: Tool | undefined, fields: Partial<Pick<PendingPrompt, 'title' | 'detail'>> = {}): PendingPrompt {
   return {
-    id: 'prompt-1', kind: 'approval', title: 'Approve tool use', detail: 'The worker asks to run a tool.',
+    id: 'prompt-1', kind: 'approval', title: 'Approve tool use', detail: 'The worker asks to run a tool.', request: { kind: 'tool', outsideSandbox: false, text: '', missing: 0 },
     threadId: 'thread-1', callsign: null, attributed: true, arbitration: { state: 'off', reason: null },
     options: [{ id: 'allow_once', label: 'Allow' }, { id: 'deny', label: 'Deny' }],
     ...(tool === undefined ? {} : { tool }), ...fields

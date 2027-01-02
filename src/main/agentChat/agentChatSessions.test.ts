@@ -26,6 +26,7 @@ import type { Callsign } from '../../shared/agents/callsign'
 import type { ChatItem, ChatRecord } from '../../shared/agents/chat'
 import { antigravityModelOptions, chatModelOptions, codexModelOptions } from '../../shared/agents/models'
 import { removeScratch } from '../../test/removeScratch'
+import { isComputerToolCall } from '../desktopControl/computerToolCall'
 import type { ToolPermissionRequest } from '../desktopControl/desktopControl'
 import { DM_CLIENT_DESCRIPTOR_ENV, parseDmClientDescriptor } from '../../../resources/skitarii/extension/dmClient'
 import { skitariiMailGuidance } from '../agents/cliInstructions'
@@ -1932,7 +1933,7 @@ it('takes one AttentionEvent notifier for both the prompt gate and the session m
     platform: process.platform, env: r.env, arbiterRoot: join(r.root, 'arbiter'), log
   })
   cleanups.unshift(async () => arbitration.dispose())
-  const prompt: PendingPrompt = { id: 'p1', kind: 'approval', title: 'Bash p1', detail: '', threadId: null, callsign: null, attributed: true,
+  const prompt: PendingPrompt = { id: 'p1', kind: 'approval', title: 'Bash p1', detail: '', request: { kind: 'command', outsideSandbox: false, text: 'command: "npm test"', missing: 0 }, threadId: null, callsign: null, attributed: true,
     arbitration: { state: 'off', reason: null }, options: [{ id: 'allow_once', label: 'Allow once' }, { id: 'deny', label: 'Deny' }],
     tool: { name: 'Bash', input: { command: 'npm test' } } }
   const ref = { folder: chat.folder, id: chat.id }
@@ -2938,7 +2939,7 @@ describe('codex native GUI disposal ends the process tree', () => {
   })
 })
 
-type AcpFrame = { jsonrpc?: string; id?: number; method?: string; params?: Record<string, unknown>; result?: unknown }
+type AcpFrame = { jsonrpc?: string; id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown }
 const acpFrames = (r: Rig): AcpFrame[] => r.writes.map(line => JSON.parse(line) as AcpFrame)
 const sentAcp = (r: Rig, method: string) => acpFrames(r).filter(frame => frame.method === method)
 const acpKinds = (r: Rig, chat: ChatRef) => r.store.readTranscript(chat)!.items.map(item => item.kind)
@@ -2971,7 +2972,7 @@ describe('antigravity native GUI start and resume', () => {
     await eventually(() => r.sessions.snapshot(chat).status === 'idle' && acpKinds(r, chat).includes('assistant_text'))
     expect(acpStatuses(r, chat)).toEqual(['starting', 'idle', 'busy', 'idle'])
     expect(r.store.readTranscript(chat)!.items.flatMap(item => item.kind === 'user_message' || item.kind === 'assistant_text' ? [item.text] : []))
-      .toEqual(['Think briefly about turn_text', 'Seven is the only prime number that is one less than a power of two.'])
+      .toEqual(['Think briefly about turn_text', 'Seven is the fourth prime number and the smallest number of sides of a regular polygon that cannot be constructed with a compass and straightedge.'])
     expect(r.store.getChat(chat)).toMatchObject({ sessionId: 'session-0001', sessionStarted: true, kickoffSent: true })
     // Antigravity gets no Claude settings or Skitarii files: its instructions go over the protocol.
     expect(existsSync(join(r.userData, 'agents', 'settings', `${chat.id}.json`))).toBe(false)
@@ -3092,13 +3093,13 @@ describe('antigravity native GUI approvals and Stop', () => {
     await r.sessions.start(chat, { firstMessage: APPROVAL_TURN })
     await eventually(() => r.sessions.snapshot(chat).pending !== null)
     const pending = r.sessions.snapshot(chat).pending!
-    expect(pending).toMatchObject({ kind: 'approval', title: 'echo yes > approved.txt', arbitration: { state: 'off', reason: null } })
+    expect(pending).toMatchObject({ kind: 'approval', title: 'echo "yes" > approved.txt', arbitration: { state: 'off', reason: null } })
     // A renderer that attaches later reads the same prompt from a fresh snapshot and the attention list.
     expect(r.sessions.snapshot(chat).pending).toEqual(pending)
     expect(r.sessions.attention(r.repo)).toEqual([expect.objectContaining({ chatId: chat.id, promptId: pending.id, kind: 'approval', shown: true })])
     await r.sessions.answer(chat, { promptId: pending.id, optionId: 'allow_once' })
     await expect(r.sessions.answer(chat, { promptId: pending.id, optionId: 'allow_once' })).rejects.toMatchObject({ code: 'stale_prompt' })
-    expect(acpFrames(r).filter(frame => frame.id === 102 && frame.method === undefined)).toEqual([{ jsonrpc: '2.0', id: 102, result: { outcome: { outcome: 'selected', optionId: 'allow_once' } } }])
+    expect(acpFrames(r).filter(frame => frame.id === '1' && frame.method === undefined)).toEqual([{ jsonrpc: '2.0', id: '1', result: { outcome: { outcome: 'selected', optionId: 'allow' } } }])
     await eventually(() => r.sessions.snapshot(chat).status === 'idle')
     expect(r.store.readTranscript(chat)!.items.filter(item => item.kind === 'approval_request' || item.kind === 'approval_decision')).toEqual([
       expect.objectContaining({ kind: 'approval_request', requestId: pending.id, category: 'command' }),
@@ -3115,7 +3116,7 @@ describe('antigravity native GUI approvals and Stop', () => {
     await r.sessions.interrupt(chat)
     expect(r.sessions.snapshot(chat).pending).toBeNull()
     expect(acpFrames(r).slice(-2)).toEqual([
-      { jsonrpc: '2.0', id: 102, result: { outcome: { outcome: 'cancelled' } } },
+      { jsonrpc: '2.0', id: '1', result: { outcome: { outcome: 'cancelled' } } },
       { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 'session-0001' } }
     ])
     await eventually(() => r.sessions.snapshot(chat).status === 'idle')
@@ -3201,13 +3202,13 @@ describe('antigravity native GUI images, threads and tool images', () => {
     await eventually(() => r.sessions.snapshot(chat).status === 'idle')
     const tool = r.sessions.snapshot(chat).items.find(item => item.kind === 'tool_call')!
     expect(tool).toMatchObject({ name: 'computer_screenshot', status: 'completed', images: [expect.objectContaining({ mime: 'image/png' })],
-      resultSummary: 'Image size: 824x503 pixels. It shows the window in front.' })
+      resultSummary: 'Image size: 32x32 pixels.' })
   })
 
   it('binds a native subagent to the attempt its prompt claims once the project verifies it', async () => {
     const fixture = editedFixtures(directory => {
-      const file = join(directory, 'antigravity', 'subagent.synthetic.out.jsonl')
-      writeFileSync(file, readFileSync(file, 'utf8').replaceAll('Read README.md and report its first line.', `Read README.md. Claim ${CLAIM}`))
+      const file = join(directory, 'antigravity', 'subagent.out.jsonl')
+      writeFileSync(file, readFileSync(file, 'utf8').replaceAll('"Prompt":"Run the shell command', `"Prompt":"Claim ${CLAIM}. Run the shell command`))
     })
     const r = rig('antigravity', {}, fixture)
     verifiedClaim(r, 'DM-442')
@@ -3216,8 +3217,15 @@ describe('antigravity native GUI images, threads and tool images', () => {
     await settled(r)
     await eventually(() => r.deps.bindings.threadsOf(chat).length === 1)
     expect(r.claims.verified).toEqual([ATTEMPT])
-    expect(r.deps.bindings.threadsOf(chat)).toEqual([expect.objectContaining({ kind: 'attempt', attemptId: ATTEMPT, threadId: expect.stringContaining('thread:tc-1') })])
-    expect(readFileSync(r.bindingsFile, 'utf8')).not.toContain(CLAIM.split('.')[1])
+    expect(r.deps.bindings.threadsOf(chat)).toEqual([expect.objectContaining({ kind: 'attempt', attemptId: ATTEMPT, threadId: expect.stringContaining('thread:call_') })])
+    const stored = () => r.store.readTranscript(chat)!.items.filter(item => item.kind === 'thread')
+    await eventually(() => r.sessions.snapshot(chat).pending !== null && stored()[0]?.callsign?.ticketKey === 'DM-442')
+    expect(stored()).toMatchObject([{ state: 'running', callsign: { role: 'Acolyte', ticketKey: 'DM-442', ticketVerified: true } }])
+    // The subagent's own command asks: nothing ties its call to the thread, so the request names nobody.
+    expect(r.sessions.snapshot(chat).pending).toMatchObject({ title: 'git log --oneline', threadId: null, callsign: null })
+    for (const text of [readFileSync(r.bindingsFile, 'utf8'), JSON.stringify(r.pushes), JSON.stringify(r.store.readTranscript(chat))]) expect(text).not.toContain(CLAIM.split('.')[1])
+    await r.sessions.stop(chat)
+    expect(stored()).toMatchObject([{ state: 'failed' }])
   })
 })
 
@@ -3638,7 +3646,7 @@ describe('the chat bridge of a summoned Antigravity chat', () => {
 /** A desktop-control launch whose helper is ready, the golden turn that asks for a screenshot, and main's answers to it. */
 const computer = { serverName: COMPUTER_SERVER, helperReady: Promise.resolve() }
 const SCREENSHOT_TURN = 'Take a screenshot, image_result'
-const answers = (r: Rig) => acpFrames(r).filter(frame => frame.id === 105 && frame.method === undefined).map(frame => frame.result)
+const answers = (r: Rig) => acpFrames(r).filter(frame => frame.id === '1' && frame.method === undefined).map(frame => frame.result)
 
 describe('a computer tool agy asks permission for (DM-1249)', () => {
   it('is allowed once by desktop control, which the transcript names; nothing is pending, notified or flagged', async () => {
@@ -3649,7 +3657,7 @@ describe('a computer tool agy asks permission for (DM-1249)', () => {
     await r.sessions.send(chat, { text: SCREENSHOT_TURN })
     await eventually(() => r.sessions.snapshot(chat).status === 'idle')
     expect(asked).toEqual([{ folder: r.repo, chatId: chat.id, generation, rawInput: { ServerName: 'darkmechanicus', ToolName: 'computer_screenshot', Arguments: {} } }])
-    expect(answers(r)).toEqual([{ outcome: { outcome: 'selected', optionId: 'allow_once' } }])
+    expect(answers(r)).toEqual([{ outcome: { outcome: 'selected', optionId: 'allow' } }])
     const items = r.store.readTranscript(chat)!.items
     const request = items.find(item => item.kind === 'approval_request')!
     expect(items.filter(item => item.kind === 'approval_decision')).toEqual([expect.objectContaining({ requestId: request.requestId, decision: 'allow_once', decidedBy: 'desktop_control' })])
@@ -3672,17 +3680,75 @@ describe('a computer tool agy asks permission for (DM-1249)', () => {
   })
 })
 
+/** A screenshot turn of agy, as recorded, whose call names `server`. */
+const askedOf = (server: string) => editedFixtures(directory => {
+  const file = join(directory, 'antigravity', 'image_result.out.jsonl')
+  writeFileSync(file, readFileSync(file, 'utf8').replaceAll('"ServerName":"darkmechanicus"', `"ServerName":"${server}"`))
+})
+
+describe('the computer server of a launch with control (DM-1249, DM-1414)', () => {
+  it('has the recorded call allowed on its exact name, which reaches no transcript item, snapshot or pushed event', async () => {
+    const r = rig('antigravity', { desktopAllowsTool: ({ rawInput }) => isComputerToolCall(rawInput, COMPUTER_SERVER) }, askedOf(COMPUTER_SERVER))
+    const chat = acpChat(r, { permissionMode: 'default' })
+    await r.sessions.start(chat, { computer })
+    await r.sessions.send(chat, { text: SCREENSHOT_TURN })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle' || r.sessions.snapshot(chat).pending !== null)
+    expect(answers(r)).toEqual([{ outcome: { outcome: 'selected', optionId: 'allow' } }])
+    const { items } = r.store.readTranscript(chat)!
+    expect(items.flatMap(item => item.kind === 'tool_call' ? [item.name] : item.kind === 'approval_request' ? [item.tool] : [])).toEqual(['computer_screenshot', 'computer_screenshot'])
+    expect(JSON.stringify([items, r.sessions.snapshot(chat), r.pushes])).not.toContain(COMPUTER_SERVER)
+  })
+
+  it.each(['darkmechanicus', `${COMPUTER_SERVER}_466683aa`])('leaves the same call on %s to the person, who reads that server', async server => {
+    const r = rig('antigravity', { desktopAllowsTool: ({ rawInput }) => isComputerToolCall(rawInput, COMPUTER_SERVER) }, askedOf(server))
+    const chat = acpChat(r, { permissionMode: 'default' })
+    await r.sessions.start(chat, { computer })
+    await r.sessions.send(chat, { text: SCREENSHOT_TURN })
+    await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    expect(answers(r)).toEqual([])
+    // A name that starts with the live one still shows the rest, not the live name.
+    const shown = server.replace(COMPUTER_SERVER, 'dm_computer')
+    expect(r.sessions.snapshot(chat).pending).toMatchObject({ tool: { name: `${shown}.computer_screenshot`, input: { ServerName: shown } } })
+  })
+
+  it('is not named in the stderr tail of an exit', async () => {
+    const r = rig('antigravity'), chat = acpChat(r), start = r.deps.startProcess!
+    r.deps.startProcess = spec => {
+      const child = start(spec), onExit = child.onExit.bind(child)
+      child.onExit = cb => onExit(exit => cb({ ...exit, stderr: `server ${COMPUTER_SERVER} closed` }))
+      return child
+    }
+    await r.sessions.start(chat, { computer })
+    await r.sessions.send(chat, { text: '[crash]' })
+    await eventually(() => r.sessions.snapshot(chat).status === 'failed')
+    expect(r.pushes.flatMap(event => event.type === 'status' && event.status === 'failed' ? [event.detail] : [])).toEqual(['server dm_computer closed'])
+  })
+})
+
+/** The screenshot turn with its permission request edited. */
+const edited = (edit: (params: { toolCall: Record<string, unknown>; options: unknown[] }) => void) => editedFixtures(directory => {
+  const file = join(directory, 'antigravity', 'image_result.out.jsonl')
+  writeFileSync(file, readFileSync(file, 'utf8').split('\n').map(line => {
+    if (!line.includes('session/request_permission')) return line
+    const request = JSON.parse(line)
+    edit(request.params)
+    return JSON.stringify(request)
+  }).join('\n'))
+})
+
 describe('a computer tool agy asks permission for: what decides it (DM-1249)', () => {
+  it('leaves an input that is not an object to the person, even one that spells out a computer call', async () => {
+    const text = JSON.stringify({ ServerName: COMPUTER_SERVER, ToolName: 'computer_screenshot', Arguments: {} })
+    const r = rig('antigravity', { desktopAllowsTool: ({ rawInput }) => isComputerToolCall(rawInput, COMPUTER_SERVER) }, edited(params => { params.toolCall.rawInput = text }))
+    const chat = acpChat(r, { permissionMode: 'default' })
+    await r.sessions.start(chat, { computer })
+    await r.sessions.send(chat, { text: SCREENSHOT_TURN })
+    await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    expect(answers(r)).toEqual([])
+    expect(r.sessions.snapshot(chat).pending).toMatchObject({ request: { text: expect.stringContaining(`rawInput: ${JSON.stringify(text.replace(COMPUTER_SERVER, 'dm_computer'))}`) } })
+  })
+
   it('asks desktop control about what the call carries, never its title, and refuses one with no allow-once option', async () => {
-    const edited = (edit: (params: { toolCall: Record<string, unknown>; options: unknown[] }) => void) => editedFixtures(directory => {
-      const file = join(directory, 'antigravity', 'image_result.synthetic.out.jsonl')
-      writeFileSync(file, readFileSync(file, 'utf8').split('\n').map(line => {
-        if (!line.includes('session/request_permission')) return line
-        const request = JSON.parse(line)
-        edit(request.params)
-        return JSON.stringify(request)
-      }).join('\n'))
-    })
     const shell = { command: 'del /q C:\\' }, asked: unknown[] = []
     const titled = rig('antigravity', { desktopAllowsTool: ({ rawInput }) => { asked.push(rawInput); return false } }, edited(params => { params.toolCall.rawInput = shell }))
     const chat = acpChat(titled, { permissionMode: 'default' })
@@ -3695,7 +3761,7 @@ describe('a computer tool agy asks permission for: what decides it (DM-1249)', (
     const other = acpChat(always, { permissionMode: 'default' })
     await always.sessions.start(other, { computer })
     await always.sessions.send(other, { text: SCREENSHOT_TURN })
-    await eventually(() => acpFrames(always).some(frame => frame.id === 105 && frame.method === undefined))
+    await eventually(() => acpFrames(always).some(frame => frame.id === '1' && frame.method === undefined))
     expect(answers(always)).toEqual([undefined])
     expect(acpKinds(always, other)).not.toContain('approval_decision')
   })

@@ -1,4 +1,4 @@
-/** The recorded Antigravity catalog (agy 1.5.25) as worker-catalog entries. */
+/** The recorded Antigravity catalog (agy 1.6.7) as worker-catalog entries. */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -24,7 +24,7 @@ describe('antigravityHostModels', () => {
     const neon = antigravityHostModels(OPTIONS).find((model) => model.id === 'agy/gemini-4-neon')
     expect(OPTIONS.find((option) => option.id === 'gemini-4-neon')?.efforts).toContain('xhigh')
     expect(neon).toEqual({
-      id: 'agy/gemini-4-neon', label: 'Gemini 4 Neon', reasoningLevels: ['routine', 'multi_step', 'deep'], efforts: ['low', 'medium', 'high'],
+      id: 'agy/gemini-4-neon', label: 'Gemini Neon', reasoningLevels: ['routine', 'multi_step', 'deep'], efforts: ['low', 'medium', 'high'],
       modalities: ['text', 'images'], contextWindowTokens: null, skills: [], costTier: null, latencyTier: null
     })
     for (const model of antigravityHostModels(OPTIONS)) expect(model.efforts ?? []).not.toContain('xhigh')

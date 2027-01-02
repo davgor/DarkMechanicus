@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { AgentChatAnswer, PendingPrompt } from '../../../shared/agents/agentChat'
 import { formatCallsign } from '../../../shared/agents/callsign'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { DesktopLockNote } from './DesktopLockNote'
 import { useDesktopLock } from './useDesktopControlOwners'
+import { visibleText } from './visibleText'
 import './pendingPrompt.css'
 
 interface Props {
@@ -19,6 +20,7 @@ type WithoutPromptId<T> = T extends unknown ? Omit<T, 'promptId'> : never
 type Choice = WithoutPromptId<AgentChatAnswer>
 type Option = { id: string; label: string; description?: string }
 type QuestionPrompt = Extract<PendingPrompt, { kind: 'question' }>
+type ApprovalPrompt = Extract<PendingPrompt, { kind: 'approval' }>
 type FormField = NonNullable<QuestionPrompt['form']>['fields'][number]
 type FieldAnswer = Extract<AgentChatAnswer, { fields: unknown }>['fields'][number]
 
@@ -32,12 +34,15 @@ function requesterOf(prompt: PendingPrompt, from?: string): string {
   return name === 'Magos' || name === 'agent' ? `The ${name}` : name
 }
 
+const ASKS: Record<ApprovalPrompt['request']['kind'], string> = {
+  command: 'wants to run a command', file_edit: 'wants to change files', mcp: 'wants to call an MCP tool',
+  permissions: 'wants more permissions', tool: 'wants to use a tool', other: 'wants your approval'
+}
+
+/** An approval's heading is short, since it never shrinks: who asks and for what kind of call. The call itself is in the notes, whole. */
 function heading(prompt: PendingPrompt, from?: string): string {
-  if (prompt.kind === 'question') return from === undefined ? clip(prompt.title, 300) : `${from}: ${clip(prompt.title, 300)}`
-  const requester = requesterOf(prompt, from)
-  const command = prompt.tool?.input.command
-  const action = typeof command === 'string' ? command : prompt.tool?.name || prompt.title
-  return `${requester} wants to run: ${clip(action, 160)}`
+  if (prompt.kind === 'question') return visibleText(from === undefined ? clip(prompt.title, 300) : `${from}: ${clip(prompt.title, 300)}`)
+  return visibleText(`${requesterOf(prompt, from)} ${ASKS[prompt.request.kind]}${prompt.request.outsideSandbox ? ' outside the sandbox' : ''}`)
 }
 
 /** A new prompt owns new draft/flight state; a late old reply cannot touch its replacement. */
@@ -101,18 +106,38 @@ function Progress({ prompt }: { prompt: PendingPrompt }): JSX.Element | null {
 }
 
 function Detail({ text }: { text: string }): JSX.Element | null {
-  return text ? <p className="agent-prompt-detail">{clip(text, 600)}</p> : null
+  return text ? <p className="agent-prompt-detail">{visibleText(clip(text, 600))}</p> : null
 }
 
 function Tool({ prompt }: { prompt: PendingPrompt }): JSX.Element | null {
-  return prompt.tool ? <p className="agent-prompt-tool">Tool: {clip(prompt.tool.name, 120)}</p> : null
+  return prompt.tool ? <p className="agent-prompt-tool">Tool: {visibleText(prompt.kind === 'approval' ? prompt.tool.name : clip(prompt.tool.name, 120))}</p> : null
 }
 
 /**
- * An approval's, single question's or read-only card's notes under its heading: its tool, detail and arbitration. They
- * are the part that scrolls when the docked card yields to the transcript's minimum height, so its answer stays whole.
+ * Everything an approval is for, uncut, with the agent's own words on it last. It scrolls, by keyboard too, while the
+ * heading and the answers stay whole.
  */
-function Notes({ prompt }: { prompt: PendingPrompt }): JSX.Element {
+function ApprovalNotes({ prompt, id }: { prompt: ApprovalPrompt; id?: string }): JSX.Element {
+  const { text, missing } = prompt.request
+  return (
+    <>
+      <div className="agent-prompt-body" id={id} role="group" aria-label="What is asked" tabIndex={0}>
+        <Arbitration prompt={prompt} />
+        <Tool prompt={prompt} />
+        <p className="agent-prompt-request">{visibleText(text)}</p>
+        {prompt.detail && <p className="agent-prompt-detail">{visibleText(prompt.detail)}</p>}
+      </div>
+      {missing > 0 && <p className="agent-prompt-missing" role="note">Incomplete: {missing.toLocaleString('en-US')} more characters of this request are not shown.</p>}
+    </>
+  )
+}
+
+/**
+ * A single question's or read-only card's notes under its heading: its tool, detail and arbitration. They are the part
+ * that scrolls when the docked card yields to the transcript's minimum height, so its answer stays whole.
+ */
+function Notes({ prompt, id }: { prompt: PendingPrompt; id?: string }): JSX.Element {
+  if (prompt.kind === 'approval') return <ApprovalNotes prompt={prompt} id={id} />
   return <div className="agent-prompt-body"><Tool prompt={prompt} /><Detail text={prompt.detail} /><Arbitration prompt={prompt} /></div>
 }
 
@@ -138,10 +163,11 @@ function ChoiceCard({ prompt, title, busy, notice, submit }: CardProps): JSX.Ele
   const freeText = prompt.kind === 'question' ? prompt.options.find((option) => option.id === 'text') : undefined
   const choices = prompt.options.filter((option) => option !== freeText)
   const multi = prompt.kind === 'question' && prompt.multi === true
+  const approval = prompt.kind === 'approval', notes = useId()
+  const look = multi ? 'agent-prompt-multi-card glass-strong' : approval ? 'agent-prompt-approval glass' : 'glass'
   return (
-    <section className={multi ? 'agent-prompt agent-prompt-multi-card glass-strong' : 'agent-prompt glass'} role="alertdialog"
-      aria-label={title} aria-busy={busy}>
-      {multi ? <><Tool prompt={prompt} /><Arbitration prompt={prompt} /></> : <><Progress prompt={prompt} /><h3>{title}</h3><Notes prompt={prompt} /></>}
+    <section className={`agent-prompt ${look}`} role="alertdialog" aria-label={title} aria-describedby={approval ? notes : undefined} aria-busy={busy}>
+      {multi ? <><Tool prompt={prompt} /><Arbitration prompt={prompt} /></> : <><Progress prompt={prompt} /><h3>{title}</h3><Notes prompt={prompt} id={notes} /></>}
       {notice && <p className="agent-prompt-error" role="alert">{notice}</p>}
       {multi
         ? <MultiChoice prompt={prompt} title={title} choices={choices} freeText={freeText} busy={busy} submit={submit} />

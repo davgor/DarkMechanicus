@@ -1,7 +1,7 @@
 import { fork, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, join, resolve, win32 } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CODEX_CONTAINMENT_ARGS as APP_CODEX_CONTAINMENT_ARGS } from '../src/main/agentChat/codexContainment'
@@ -314,7 +314,7 @@ describe('writeShim', () => {
     expect(shim).toBe(join(directory, 'fake-claude.cmd'))
     const text = readFileSync(shim, 'utf8')
     expect(text).toBe('@ECHO off\r\nSETLOCAL\r\nSET dp0=%~dp0\r\nnode "%dp0%\\fake-claude.js" %*\r\n')
-    expect(resolveAgentExecutable(shim, 'win32', (path) => readFileSync(path, 'utf8'))).toBe(join(directory, 'fake-claude.js'))
+    expect(resolveAgentExecutable(shim, 'win32', (path) => readFileSync(path, 'utf8'))).toBe(win32.normalize(join(directory, 'fake-claude.js')))
     expect(readFileSync(join(directory, 'fake-claude.js'), 'utf8'))
       .toBe(`import(require('node:url').pathToFileURL(${JSON.stringify(FIXTURE)}).href)\n`)
   })
@@ -358,10 +358,10 @@ describe('writeShim: fake-omp', () => {
     const omp = writeShim(directory, FIXTURE, 'win32', 'omp')
     expect(omp).toBe(join(directory, 'fake-omp.cmd'))
     expect(readFileSync(omp, 'utf8')).toBe('@ECHO off\r\nSETLOCAL\r\nSET dp0=%~dp0\r\nnode "%dp0%\\fake-omp.js" %*\r\n')
-    expect(resolveAgentExecutable(omp, 'win32', (path) => readFileSync(path, 'utf8'))).toBe(join(directory, 'fake-omp.js'))
+    expect(resolveAgentExecutable(omp, 'win32', (path) => readFileSync(path, 'utf8'))).toBe(win32.normalize(join(directory, 'fake-omp.js')))
     expect(readFileSync(join(directory, 'fake-omp.js'), 'utf8'))
       .toBe(`process.env.FAKE_AGENT_PERSONA = 'omp'\nimport(require('node:url').pathToFileURL(${JSON.stringify(FIXTURE)}).href)\n`)
-    expect(resolveAgentExecutable(claude, 'win32', (path) => readFileSync(path, 'utf8'))).toBe(join(directory, 'fake-claude.js'))
+    expect(resolveAgentExecutable(claude, 'win32', (path) => readFileSync(path, 'utf8'))).toBe(win32.normalize(join(directory, 'fake-claude.js')))
   })
 
   it('writes an executable fake-omp sh shim that exports the OMP persona on POSIX', () => {
@@ -420,7 +420,7 @@ describe('seededAgents', () => {
   it('connects the omp and antigravity fakes, never claude, for --agent antigravity (DM-1413)', () => {
     expect(seededAgents(shims, 'antigravity')).toEqual([
       { kind: 'omp', executablePath: shims.omp, version: '18.16.0' },
-      { kind: 'antigravity', executablePath: shims.antigravity, version: '1.5.25' }
+      { kind: 'antigravity', executablePath: shims.antigravity, version: '1.6.7' }
     ])
   })
 })

@@ -193,7 +193,7 @@ const FAKE_OMP_VERSION = '18.16.0'
 /** What the fake's Codex persona prints for `--version` (`codex-cli 0.171.0-alpha.13.2`), as the app stores it. */
 const FAKE_CODEX_VERSION = '0.171.0-alpha.13.2'
 /** What the fake's Antigravity persona prints for `--version`, as the app stores it: the goldens' `agentInfo` version. */
-const FAKE_ANTIGRAVITY_VERSION = '1.5.25'
+const FAKE_ANTIGRAVITY_VERSION = '1.6.7'
 /** The agent kinds `--agent` takes; with `omp` only these steps run, with `codex` or `antigravity` only `ready` and that kind's own steps (see the header). */
 const AGENT_KINDS = ['claude', 'omp', 'codex', 'antigravity']
 const OMP_STEPS = ['ready', 'new-chat', 'quit']
@@ -2399,7 +2399,7 @@ async function liveTurnState(h, folder, chatId, text) {
   const allow = !!card && !!h.button(card, 'Allow')
   return {
     ok: true, ended: h.turnEnded(result.data, text).ok, status: result.data.status,
-    pending: pending === null ? null : { id: pending.id, kind: pending.kind, title: pending.title, detail: pending.detail, tool: pending.tool },
+    pending: pending === null ? null : { id: pending.id, kind: pending.kind, title: pending.title, detail: pending.detail, request: pending.request, tool: pending.tool },
     docked, allow, arbitrated: !!card?.querySelector('.agent-prompt-arbitration')
   }
 }
@@ -2415,7 +2415,8 @@ async function answerLiveTurn(session, signal, { chatId, text, shot }) {
   await waitFor(async () => {
     assertRunning(session)
     const state = await page(session, liveTurnState, session.folderPath, chatId, text)
-    session.lastProbe = { ...state, pending: state.pending && { ...state.pending, detail: maskLine(state.pending.detail, home, user, 400) } }
+    session.lastProbe = { ...state, pending: state.pending && { ...state.pending, detail: maskLine(state.pending.detail, home, user, 400),
+      request: state.pending.request && { ...state.pending.request, text: maskLine(state.pending.request.text, home, user, 400) } } }
     if (dockedApproval(state, run.answered)) await answerApproval(session, signal, { state, run, chatId })
     return state.ended && state
   }, signal)
@@ -2452,7 +2453,7 @@ async function answerApproval(session, signal, { state, run, chatId }) {
   const button = allowedCommand(typeof command === 'string' ? command : null, allowlistContext(session, chatId)) ? 'Allow' : 'Deny'
   const clicked = await page(session, clickButton, 'section.agent-chat section.agent-prompt', button)
   if (!clicked.ok) throw new Error(`The approval's ${button} could not be clicked: ${JSON.stringify(clicked)}`)
-  run.approvals.push({ at: new Date().toISOString(), title: state.pending.title, command: maskLine(state.pending.detail, home, user, 400), docked: state.docked, answer: button })
+  run.approvals.push({ at: new Date().toISOString(), title: state.pending.title, command: maskLine(state.pending.request.text, home, user, 400), docked: state.docked, answer: button })
   mark(session, `approval ${button}`)
 }
 
@@ -7229,7 +7230,7 @@ function endProcess(pid) {
 
 const ANTIGRAVITY_KICKOFF = 'hello antigravity'
 /** The `turn_text` golden's reply, which every Antigravity turn without a scenario gives. */
-const ANTIGRAVITY_REPLY = 'Seven is the only prime number that is one less than a power of two.'
+const ANTIGRAVITY_REPLY = 'Seven is the fourth prime number and the smallest number of sides of a regular polygon that cannot be constructed with a compass and straightedge.'
 
 /** The ACP frames the fake agy received (`FAKE_AGENT_CONTROL_LOG`, which the fake Skitarii also writes its controls to), in order. */
 function acpEntries(controlText) {
@@ -7321,14 +7322,14 @@ async function antigravityApproval(session, signal) {
   await until(session, signal, turnDone, session.folderPath, chatId, { text })
   const turn = await until(session, signal, turnTools, session.folderPath, chatId, text)
   const answers = acpAnswers(readControls(session))
-  if (JSON.stringify(answers.map((answer) => answer.result)) !== '[{"outcome":{"outcome":"selected","optionId":"allow_once"}}]') throw new Error(`Allow sent ${JSON.stringify(answers)}.`)
-  if (turn.tools.length !== 1 || turn.tools[0].name !== 'shell' || turn.tools[0].status !== 'completed' || turn.reply !== 'Created approved.txt.') throw new Error(`The allowed command did not run: ${JSON.stringify(turn)}`)
+  if (JSON.stringify(answers.map((answer) => answer.result)) !== '[{"outcome":{"outcome":"selected","optionId":"allow"}}]') throw new Error(`Allow sent ${JSON.stringify(answers)}.`)
+  if (turn.tools.length !== 1 || turn.tools[0].name !== 'shell' || turn.tools[0].status !== 'completed' || turn.reply !== 'Created [approved.txt](file:///C:/scratch/repo/approved.txt) containing `yes`.') throw new Error(`The allowed command did not run: ${JSON.stringify(turn)}`)
   return { modes, setMode: switched.params, prompt, answers, turn, screenshots: [card, await capture(session, 'e2e-antigravity-chat-tool.png', WINDOW)] }
 }
 
-/** Chooses `label` in the docked single question; ok once it is checked and Submit is enabled. */
+/** Chooses `label` in the docked form; ok once it is checked and Submit is enabled. */
 function chooseAnswer(h, label) {
-  const form = document.querySelector('section.agent-chat section.agent-prompt[role="alertdialog"] form.agent-prompt-single')
+  const form = document.querySelector('section.agent-chat section.agent-prompt[role="alertdialog"] form.agent-prompt-form')
   const row = [...(form?.querySelectorAll('label') ?? [])].find((entry) => entry.textContent.trim() === label)
   const input = row?.querySelector('input')
   if (input && !input.checked) input.click()
@@ -7346,8 +7347,8 @@ async function antigravityQuestion(session, signal) {
   await until(session, signal, clickButton, 'section.agent-chat section.agent-prompt', 'Submit')
   const turn = await until(session, signal, answeredTurn, session.folderPath, chatId, '[question]')
   const answers = acpAnswers(readControls(session)).slice(before)
-  if (JSON.stringify(answers.map((answer) => answer.result)) !== '[{"action":"accept","content":{"answer":"blue"}}]') throw new Error(`Submit sent ${JSON.stringify(answers)}.`)
-  if (turn.replies.at(-1) !== 'You chose blue.') throw new Error(`The answered turn replied ${JSON.stringify(turn.replies)}.`)
+  if (JSON.stringify(answers.map((answer) => answer.result)) !== '[{"action":"accept","content":{"q1":"3"}}]') throw new Error(`Submit sent ${JSON.stringify(answers)}.`)
+  if (turn.replies.at(-1) !== 'You chose **blue**.') throw new Error(`The answered turn replied ${JSON.stringify(turn.replies)}.`)
   return { answers, turn, screenshot: card }
 }
 
@@ -7614,14 +7615,14 @@ function assertAlone(received, sent) {
   return received
 }
 
-/** Antigravity transfer 1: a Skitarii chat moves to Gemini 4 Carbon from the one dropdown; its next message alone carries the handoff. */
+/** Antigravity transfer 1: a Skitarii chat moves to Gemini Carbon from the one dropdown; its next message alone carries the handoff. */
 async function antigravityTransferOut(session, signal) {
   await until(session, signal, folderDefault, session.folderPath, 'omp')
   const opened = await openFolderChat(session, signal, 'alpha words')
   await until(session, signal, folderDefault, session.folderPath, 'antigravity')
   const { chat } = await until(session, signal, chatRecord, session.folderPath, { id: opened.id })
   if (chat.agent !== 'omp') throw new Error(`The chat starts on ${chat.agent}, not omp.`)
-  const moved = await moveChat(session, signal, { chatId: chat.id, host: 'Antigravity', agent: 'antigravity', name: 'Gemini 4 Carbon', shot: 'e2e-antigravity-transfer-menu.png' })
+  const moved = await moveChat(session, signal, { chatId: chat.id, host: 'Antigravity', agent: 'antigravity', name: 'Gemini Carbon', shot: 'e2e-antigravity-transfer-menu.png' })
   const first = await sendToAgy(session, signal, chat.id, 'bravo words')
   assertHandoff(first.text, { from: 'Skitarii', has: ['User: alpha words'], lacks: [], message: 'bravo words' })
   const second = await sendToAgy(session, signal, chat.id, 'charlie words')
@@ -7648,7 +7649,7 @@ async function antigravityTransferBack(session, signal) {
 /** Antigravity transfer 3: once more to Antigravity: `session/resume` of its kept session, with the delta since. */
 async function antigravityTransferAgain(session, signal) {
   const { chatId, agy } = session.transfer
-  const moved = await moveChat(session, signal, { chatId, host: 'Antigravity', agent: 'antigravity', name: 'Gemini 4 Carbon', shot: 'e2e-antigravity-transfer-again-menu.png' })
+  const moved = await moveChat(session, signal, { chatId, host: 'Antigravity', agent: 'antigravity', name: 'Gemini Carbon', shot: 'e2e-antigravity-transfer-again-menu.png' })
   const resumes = acpFrames(readControls(session), 'session/resume').filter((frame) => frame.params.sessionId === agy)
   if (resumes.length !== 1 || moved.chat.sessionId !== agy) throw new Error(`Antigravity did not resume ${agy}: ${JSON.stringify({ resumes, session: moved.chat.sessionId })}`)
   const received = await sendToAgy(session, signal, chatId, 'echo words')

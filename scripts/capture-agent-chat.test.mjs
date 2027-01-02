@@ -24,6 +24,7 @@ import {
   STATES,
   VISIBLE_SHARE,
   STATE_DEADLINE_MS,
+  APPROVAL_TRANSCRIPT_MIN_PX,
   TRANSCRIPT_MIN_PX,
   anticsBuildConfig,
   anticsFailures,
@@ -207,7 +208,7 @@ function passingDeliveryStates() {
  */
 function passingRailStates() {
   const epicGlass = (state) => ready(state, {
-    cardHeading: 'Acolyte:DM-442 wants to run: npm test', agentTabs: AGENT_TABS, glass: GLASS, dockedCard: DOCKED_APPROVAL
+    cardHeading: 'Acolyte:DM-442 wants to run a command', cardRequest: 'command: "npm test"', agentTabs: AGENT_TABS, glass: GLASS, dockedCard: DOCKED_APPROVAL
   })
   return {
     'agent-tree': ready('agent-tree', { treeRows: TREE, finishedExpandedAtStart: false }),
@@ -228,8 +229,8 @@ function passingRailStates() {
 
 const SUMMONED_TREE = [row('Magos'), row('Acolyte:DM-9', false, 2)]
 const SUMMONED_OBSERVED = { hostLabels: ['Antigravity'], openChat: false, childComposer: null, relayView: false,
-  cardHeadings: ['Acolyte:DM-9 wants to run: npm run lint'] }
-const SUMMONED_OPEN = { ...SUMMONED_OBSERVED, openChat: true, childComposer: 'Message Acolyte:DM-9', cardHeadings: ['The agent wants to run: npm run lint'] }
+  cardHeadings: ['Acolyte:DM-9 wants to run a command'] }
+const SUMMONED_OPEN = { ...SUMMONED_OBSERVED, openChat: true, childComposer: 'Message Acolyte:DM-9', cardHeadings: ['The agent wants to run a command'] }
 
 /** Passing records for DM-1235's summoned-agent states, each at both sizes. */
 function summonedRecords() {
@@ -247,7 +248,7 @@ function passingChatStates() {
     'chat-rail': ready('chat-rail', {
       viewButtons: [], agentFontWeight: null, header: null, agentChatRegion: false, treeRows: [row('Inquisitor:DM-2', true)]
     }),
-    'chat-watch-only': ready('chat-watch-only', { ...STANDALONE, cardHeading: 'The agent wants to run: Run tests?' }),
+    'chat-watch-only': ready('chat-watch-only', { ...STANDALONE, cardHeading: 'The agent wants your approval' }),
     'chat-rail-collapsed': ready('chat-rail-collapsed', {
       viewButtons: [], agentFontWeight: null, header: null, agentChatRegion: false, railWidth: null, railRightOfStage: null,
       agentsPressed: 'false'
@@ -293,7 +294,7 @@ const docked = (kind, answers, patch = {}) => ({
   viewport: { width: 1280, height: 800 }, ...patch
 })
 const DOCKED_MULTI = docked('multi', ['Submit'])
-const DOCKED_APPROVAL = docked('approval', ['Allow once', 'Deny'], { cardHeight: 172, transcriptHeight: 155 })
+const DOCKED_APPROVAL = docked('approval', ['Allow once', 'Deny'], { cardHeight: 172, transcriptHeight: 155, transcriptMin: APPROVAL_TRANSCRIPT_MIN_PX })
 /** The question-checklist-long state's card: nine unchecked checklist lines and Other scrolling under the question, Submit in view. */
 const LONG_QUESTION = {
   ...QUESTION, legend: 'Which checks should run before the sprint lands?', checkboxes: 9, checked: [], checkedInView: [],
@@ -392,7 +393,7 @@ const CODEX_FORM = {
 const CODEX_CHAT_PATCHES = {
   'codex-transcript': { codex: { ...CODEX_CHAT, tools: [codexShell('Done')], stream: CODEX_STREAM } },
   'codex-approval': {
-    cardHeading: `The agent wants to run: ${CODEX_COMMAND}`,
+    cardHeading: 'The agent wants to run a command', cardRequest: `command: "${CODEX_COMMAND}"`,
     codex: { ...CODEX_CHAT, tools: [codexShell('Running')], approvalButtons: ['Allow', 'Allow for this chat', 'Deny'] }
   },
   'codex-question': { cardHeading: 'Answer 3 questions', formCard: CODEX_FORM, codex: { ...CODEX_CHAT, tools: [] } }
@@ -431,11 +432,11 @@ describe('capture-agent-chat: Codex chat states (DM-1103)', () => {
   })
 
   it('fails codex-approval without the docked card\'s three answers or the command in its heading', () => {
-    const { codex, cardHeading } = CODEX_CHAT_PATCHES['codex-approval']
+    const { codex, cardHeading, cardRequest } = CODEX_CHAT_PATCHES['codex-approval']
     expect(validateObservations('codex-approval-1440', codexChatRecord('codex-approval-1440', { codex: { ...codex, approvalButtons: ['Allow once', 'Deny'] } })))
       .toEqual([`codex-approval-1440: expected the docked card asks to run ${CODEX_COMMAND} with Allow, Allow for this chat and Deny; got `
-        + JSON.stringify([cardHeading, ['Allow once', 'Deny']])])
-    expect(validateObservations('codex-approval-1024', codexChatRecord('codex-approval-1024', { cardHeading: 'The agent wants to run: shell' })))
+        + JSON.stringify([cardHeading, cardRequest, ['Allow once', 'Deny']])])
+    expect(validateObservations('codex-approval-1024', codexChatRecord('codex-approval-1024', { cardRequest: 'command: "shell"' })))
       .toHaveLength(1)
     expect(validateObservations('codex-approval-1024', codexChatRecord('codex-approval-1024', { codex: { ...codex, tools: [] } })))
       .toEqual(['codex-approval-1024: expected the running shell card; got []'])
@@ -506,7 +507,7 @@ const TECHMARINE = {
   header: { chip: 'Techmarine', role: 'Techmarine', icon: { width: 16, height: 16 }, coloured: true },
   tree: { chip: 'Techmarine', role: 'Techmarine', icon: { width: 16, height: 16 }, coloured: true, selected: true },
   tab: { name: 'Techmarine, working', active: true, icon: { width: 16, height: 16 }, marked: true },
-  cardHeading: 'Techmarine wants to run: npm run typecheck'
+  cardHeading: 'Techmarine wants to run a command'
 }
 /** The techmarine-gui state: the GUI Techmarine selected, its kickoff and the caller's recovery message, and the header's GUI switch. */
 const TECHMARINE_GUI = {
@@ -691,7 +692,7 @@ function passing() {
     'epic-agent-picker': ready('epic-agent-picker', { railWidth: null, railRightOfStage: null, ...picked(ROLE_CARDS) }),
     'agent-streaming': ready('agent-streaming'),
     'agent-tool': ready('agent-tool', { treeRows: [row('Magos', true), row('Acolyte:DM-785')] }),
-    'agent-approval': ready('agent-approval', { cardHeading: 'The agent wants to run: Run tests?' }),
+    'agent-approval': ready('agent-approval', { cardHeading: 'The agent wants your approval' }),
     'agent-worker': ready('agent-worker', { treeRows: [row('Magos'), row('Acolyte:DM-2', true)] }),
     'agent-legacy-thread': ready('agent-legacy-thread', {
       treeRows: [row('Magos'), row('Servitor-2', true), row('Servitor-3', false, 3), row('Servitor-1')]
@@ -703,7 +704,7 @@ function passing() {
     'agent-stalled': ready('agent-stalled', { activityLine: 'No activity for 31sStop' }),
     'agent-changes': ready('agent-changes', { changesHeader: 'Changes · 2 files' }),
     'agent-approval-named': ready('agent-approval-named', {
-      cardHeading: 'Acolyte:DM-442 wants to run: npm test', cardArbitration: 'The Magos asks you: npm test is on your always-ask list.'
+      cardHeading: 'Acolyte:DM-442 wants to run a command', cardRequest: 'command: "npm test"', cardArbitration: 'The Magos asks you: npm test is on your always-ask list.'
     }),
     'agent-magos-decided': ready('agent-magos-decided', {
       approvalRecord: 'Approval Denied by the Magos Run npm test Asked by Acolyte:DM-442 The Magos decided: docs only.'
@@ -912,7 +913,7 @@ describe('capture-agent-chat: summoned-agent checks', () => {
     expect(judge('summoned-agent-tree-1024', { treeRows: SUMMONED_TREE, summoned: SUMMONED_OBSERVED, needsYouHeader: '1 needs you', badgedRows: 1 })).toEqual([])
     const failures = (patch) => judge('summoned-agent-tree-1440', { treeRows: SUMMONED_TREE, summoned: SUMMONED_OBSERVED, needsYouHeader: '1 needs you', badgedRows: 1, ...patch })
     expect(failures({ summoned: { ...SUMMONED_OBSERVED, hostLabels: [] } })).toHaveLength(1)
-    expect(failures({ summoned: { ...SUMMONED_OBSERVED, cardHeadings: ['The agent wants to run: npm run lint'] } })).toHaveLength(1)
+    expect(failures({ summoned: { ...SUMMONED_OBSERVED, cardHeadings: ['The agent wants to run a command'] } })).toHaveLength(1)
     expect(failures({ badgedRows: 0 })).toHaveLength(1)
   })
 
@@ -1357,7 +1358,7 @@ describe('capture-agent-chat: techmarine-chip', () => {
     expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, tree: { ...TECHMARINE.tree, coloured: false } }))).toHaveLength(1)
     expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, tab: { ...TECHMARINE.tab, marked: false } }))).toHaveLength(1)
     expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, tab: { ...TECHMARINE.tab, icon: { width: 24, height: 24 } } }))).toHaveLength(1)
-    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, cardHeading: 'The Magos wants to run: npm run typecheck' }))).toHaveLength(1)
+    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, cardHeading: 'The Magos wants to run a command' }))).toHaveLength(1)
     expect(validateObservations('techmarine-chip-1440', ready('techmarine-chip-1440'))).toHaveLength(5)
   })
 })
@@ -2008,7 +2009,7 @@ const withGlass = (record, patch) => ({ ...record, glass: { ...record.glass, ...
 /** A glass state's problems with its passing record's glass (and other fields) patched. */
 const chatGlass = (state, patch = {}, extra = {}) => validateObservations(state, ready(state, { ...withGlass(CHAT_GLASS, patch), ...extra }))
 const epicGlass = (state, patch = {}, extra = {}) => validateObservations(state, ready(state, {
-  cardHeading: 'Acolyte:DM-442 wants to run: npm test', agentTabs: AGENT_TABS, glass: { ...GLASS, ...patch }, dockedCard: DOCKED_APPROVAL, ...extra
+  cardHeading: 'Acolyte:DM-442 wants to run a command', cardRequest: 'command: "npm test"', agentTabs: AGENT_TABS, glass: { ...GLASS, ...patch }, dockedCard: DOCKED_APPROVAL, ...extra
 }))
 const solidGlass = (patch = {}) => validateObservations('agent-glass-solid', ready('agent-glass-solid', withGlass(SOLID_GLASS, patch)))
 
@@ -2061,13 +2062,13 @@ describe('capture-agent-chat: epic and reduced-transparency glass states', () =>
     expect(validateObservations('epic-agent-glass-1440', ready('epic-agent-glass-1440'))).toHaveLength(9)
   })
 
-  it('fails the epic glass when the transcript beside its approval card drops under 128 px or an answer button leaves the view', () => {
+  it('fails the epic glass when the transcript beside its approval card drops under 44 px or an answer button leaves the view', () => {
     const card = (patch) => epicGlass('epic-agent-glass', {}, { dockedCard: { ...DOCKED_APPROVAL, ...patch } })
-    expect(TRANSCRIPT_MIN_PX).toBe(128)
-    expect(card({ transcriptHeight: 128 })).toEqual([])
-    expect(card({ transcriptHeight: 127 })).toEqual([expect.stringMatching(/^epic-agent-glass: expected the transcript keeps at least its 128 px minimum beside the docked card; got \{/)])
-    // The pane must declare the shared minimum: a page still declaring the old 96 px fails even with 140 px shown.
-    expect(card({ transcriptMin: 96, transcriptHeight: 140 })).toHaveLength(1)
+    expect([TRANSCRIPT_MIN_PX, APPROVAL_TRANSCRIPT_MIN_PX]).toEqual([128, 44])
+    expect(card({ transcriptHeight: 44 })).toEqual([])
+    expect(card({ transcriptHeight: 43 })).toEqual([expect.stringMatching(/^epic-agent-glass: expected the transcript keeps at least its minimum beside the docked card; got \{/)])
+    // The pane must declare the approval card's own minimum: one still declaring the other cards' fails even with 140 px shown.
+    expect(card({ transcriptMin: 128, transcriptHeight: 140 })).toHaveLength(1)
     expect(card({ submitInView: false })).toEqual([expect.stringMatching(/^epic-agent-glass: expected Submit in view/)])
     expect(epicGlass('epic-agent-glass-1024', {}, { dockedCard: null })).toHaveLength(2)
   })
@@ -2185,7 +2186,7 @@ describe('capture-agent-chat: question-multi observations', () => {
   it('fails a checked option scrolled out of view, Submit out of view and a transcript squeezed below its minimum', () => {
     expect(question({ checkedInView: ['Lint'] })).toEqual([expect.stringMatching(/^question-multi: expected both checked options in view/)])
     expect(question({}, 2, { submitInView: false })).toEqual([expect.stringMatching(/^question-multi: expected Submit in view/)])
-    expect(question({}, 2, { transcriptHeight: 96 })).toEqual([expect.stringMatching(/^question-multi: expected the transcript keeps at least its 128 px minimum/)])
+    expect(question({}, 2, { transcriptHeight: 96 })).toEqual([expect.stringMatching(/^question-multi: expected the transcript keeps at least its minimum/)])
     expect(question({}, 2, { transcriptMin: null })).toHaveLength(1)
   })
 
@@ -2196,7 +2197,7 @@ describe('capture-agent-chat: question-multi observations', () => {
     expect(question({ choicesScroll: false }, 2, short)).toEqual([])
     expect(question({ checkedInView: [] }, 2, short)).toEqual([expect.stringMatching(/^question-multi: expected both checked options in view/)])
     expect(question({ checkedInView: ['Lint'], choicesScroll: false }, 2, short)).toHaveLength(1)
-    expect(question({}, 2, { ...short, transcriptHeight: 120 })).toEqual([expect.stringMatching(/^question-multi: expected the transcript keeps at least its 128 px minimum/)])
+    expect(question({}, 2, { ...short, transcriptHeight: 120 })).toEqual([expect.stringMatching(/^question-multi: expected the transcript keeps at least its minimum/)])
     expect(question({}, 2, { ...short, submitInView: false })).toEqual([expect.stringMatching(/^question-multi: expected Submit in view/)])
   })
 
@@ -2489,7 +2490,7 @@ describe('capture-agent-chat: the Antics scene preview', () => {
 })
 
 /** DM-1239's host move states, as the page reads the Skitarii chat's two-host model menu and the Moved to marker line. */
-const GEMINI = ['Gemini 4 Neon', 'Gemini 4 Neon Fast']
+const GEMINI = ['Gemini Neon', 'Gemini Neon Fast']
 const hostGroup = (patch = {}) => ({
   name: 'Antigravity', hint: 'Moves this chat to Antigravity', kept: false, reason: null, rows: GEMINI, disabledRows: 0, inView: true, afterCurrent: true, ...patch
 })
@@ -2499,7 +2500,7 @@ function hostMoveRecords() {
   return Object.fromEntries(['1024', '1440'].flatMap((size) => [
     [`model-menu-two-hosts-${size}`, menuRecord(`model-menu-two-hosts-${size}`)],
     [`model-menu-move-disabled-${size}`, menuRecord(`model-menu-move-disabled-${size}`, MOVE_DISABLED)],
-    [`transcript-host-change-${size}`, ready(`transcript-host-change-${size}`, { hostChanges: ['Moved to Antigravity · Gemini 4 Neon'] })]
+    [`transcript-host-change-${size}`, ready(`transcript-host-change-${size}`, { hostChanges: ['Moved to Antigravity · Gemini Neon'] })]
   ]))
 }
 
@@ -2518,7 +2519,7 @@ describe('capture-agent-chat: host move states (DM-1239)', () => {
   it('passes the enabled menu, the disabled menu with its reason and the single marker line', () => {
     expect(validateObservations('model-menu-two-hosts-1024', menuRecord('model-menu-two-hosts-1024'))).toEqual([])
     expect(validateObservations('model-menu-move-disabled-1440', menuRecord('model-menu-move-disabled-1440', disabled))).toEqual([])
-    expect(validateObservations('transcript-host-change-1440', ready('transcript-host-change-1440', { hostChanges: ['Moved to Antigravity · Gemini 4 Neon'] }))).toEqual([])
+    expect(validateObservations('transcript-host-change-1440', ready('transcript-host-change-1440', { hostChanges: ['Moved to Antigravity · Gemini Neon'] }))).toEqual([])
   })
 
   it('fails a missing hint, a group scrolled out of the menu, an enabled disabled-state and a missing or doubled marker', () => {
@@ -2529,6 +2530,6 @@ describe('capture-agent-chat: host move states (DM-1239)', () => {
     expect(validateObservations('model-menu-move-disabled-1024', menuRecord('model-menu-move-disabled-1024', { ...disabled, disabledRows: 1 }))).toHaveLength(1)
     const marker = (hostChanges) => validateObservations('transcript-host-change-1024', ready('transcript-host-change-1024', { hostChanges }))
     expect(marker([])).toHaveLength(1)
-    expect(marker(['Moved to Antigravity · Gemini 4 Neon', 'Moved to Antigravity · Gemini 4 Neon'])).toHaveLength(1)
+    expect(marker(['Moved to Antigravity · Gemini Neon', 'Moved to Antigravity · Gemini Neon'])).toHaveLength(1)
   })
 })

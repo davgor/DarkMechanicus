@@ -12,12 +12,15 @@ const ref = { folder: null, chatId: 'chat_1' }
 const task = { id: null, content: 'Implement contract', status: 'pending' as const }
 const phase = { name: 'Work', tasks: [task] }
 const prompt: PendingPrompt = {
-  id: 'req_1', kind: 'approval', title: 'Run tests', detail: 'npm test', threadId: 'thread_1',
+  id: 'req_1', kind: 'approval', title: 'Run tests', detail: 'npm test', threadId: 'thread_1', request: { kind: 'command', outsideSandbox: false, text: 'command: "npm test"', missing: 0 },
   attributed: true,
   callsign: { role: 'Acolyte', ticketKey: 'DM-770', ordinal: null, purpose: 'Implement contract', ticketVerified: true },
   arbitration: { state: 'deciding', reason: null }, options: [{ id: 'allow_once', label: 'Allow once' }],
   tool: { name: 'Bash', input: { command: 'npm test' } }
 }
+
+/** The same prompt as a question, which has no request of its own. */
+const { request: _request, ...asked } = prompt as Extract<PendingPrompt, { kind: 'approval' }>
 
 describe('agent chat contract', () => {
   it.each([
@@ -45,7 +48,7 @@ describe('agent chat contract', () => {
   })
 
   it('keeps a question single choice without multi and bounds its progress', () => {
-    const question = { ...prompt, kind: 'question' as const, options: [{ id: 'option_0', label: 'A' }, { id: 'text', label: 'Other' }] }
+    const question = { ...asked, kind: 'question' as const, options: [{ id: 'option_0', label: 'A' }, { id: 'text', label: 'Other' }] }
     // A prompt persisted before multi-select carries none of the new fields and still parses, as single choice.
     expect(pendingPromptSchema.parse(question)).toEqual(question)
     const multi = { ...question, options: [{ id: 'option_0', label: 'A', description: 'Letter A' }], multi: true, progress: { index: 1, total: 2 } }
@@ -69,7 +72,7 @@ describe('agent chat form prompts', () => {
   it('carries every field of one ask as a form prompt with bounded fields, options and defaults', () => {
     const field = { id: 'databases', title: 'Which databases?', multi: true, text: 'other' as const,
       options: [{ id: 'option_0', label: 'SQLite', preselected: true }, { id: 'option_1', label: 'Postgres', description: 'Server' }] }
-    const form = { ...prompt, kind: 'question' as const, options: [], form: { fields: [field, { id: 'note', title: 'Anything else?', multi: false, text: 'only' as const, options: [], defaultText: 'No' }] } }
+    const form = { ...asked, kind: 'question' as const, options: [], form: { fields: [field, { id: 'note', title: 'Anything else?', multi: false, text: 'only' as const, options: [], defaultText: 'No' }] } }
     expect(pendingPromptSchema.parse(form)).toEqual(form)
     const invalid = [
       { ...form, form: { fields: [] } },
@@ -168,7 +171,7 @@ describe('agent chat events and snapshots', () => {
     for (const event of events) expect(agentChatEventSchema.parse(JSON.parse(JSON.stringify(event)))).toEqual(event)
     expect(pendingPromptSchema.parse(JSON.parse(JSON.stringify(prompt)))).toEqual(prompt)
     expect(pendingPromptSchema.safeParse({ ...prompt, options: [{ id: 'custom', label: 'custom' }] }).success).toBe(false)
-    expect(pendingPromptSchema.safeParse({ ...prompt, kind: 'question', options: [{ id: 'custom', label: 'custom' }] }).success).toBe(true)
+    expect(pendingPromptSchema.safeParse({ ...asked, kind: 'question', options: [{ id: 'custom', label: 'custom' }] }).success).toBe(true)
     expect(pendingPromptSchema.safeParse({ ...prompt, arbitration: { state: 'escalated', reason: 'a'.repeat(501) } }).success).toBe(false)
     expect(pendingPromptSchema.safeParse({ ...prompt, attributed: false }).success).toBe(true)
     expect(pendingPromptSchema.safeParse({ ...prompt, attributed: undefined }).success).toBe(false)

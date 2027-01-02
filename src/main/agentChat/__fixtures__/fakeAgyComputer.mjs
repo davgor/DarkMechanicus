@@ -46,22 +46,18 @@ async function mcpClient(server) {
   }
 }
 
-/** The permission requests the client has not answered, by id: agy numbers its own, as strings. */
-const asked = new Map()
-let nextAskId = 1
-
 /** `session/request_permission`, answered true only for its allow-once option. */
 function askPermission(acp, params) {
-  const id = String(nextAskId++)
+  const id = acp.nextRequestId()
   acp.write({ jsonrpc: '2.0', method: 'session/request_permission', params, id })
-  return new Promise((resolve) => { asked.set(id, resolve) })
+  return new Promise((resolve) => { acp.asked.set(id, resolve) })
 }
 
 /** Takes the client's answer to a request of this turn; false for any other message. */
-export function computerAnswered(message) {
-  const answer = asked.get(message.id)
+export function computerAnswered(acp, message) {
+  const answer = acp.asked.get(message.id)
   if (answer === undefined) return false
-  asked.delete(message.id)
+  acp.asked.delete(message.id)
   answer(message.result?.outcome?.optionId === 'allow')
   return true
 }
@@ -83,9 +79,11 @@ export function computerKeyword(prompt) {
 }
 
 let nextCallId = 1
-/** A computer tool call, with an id of its own, as agy describes it in every update and request. */
-const described = (server, name, args) =>
-  ({ toolCallId: `tc-computer-${nextCallId++}`, title: `MCP Tool ${name}`, kind: 'execute', rawInput: { Arguments: args, ServerName: server, ToolName: name } })
+/** A computer tool call, with an id of its own, as agy describes it in every update and request (`args` repeats `rawInput`). */
+function described(server, name, args) {
+  const rawInput = { Arguments: args, ServerName: server, ToolName: name }
+  return { toolCallId: `tc-computer-${nextCallId++}`, name: 'call_mcp_tool', args: rawInput, title: `MCP Tool ${name}`, kind: 'execute', rawInput }
+}
 
 /** One computer tool call as agy makes it in its default mode (docs/reports/antigravity-desktop-backend.md, K4): shown, asked for, then made. */
 async function computerCall(acp, { client, server, sessionId }, name, args) {

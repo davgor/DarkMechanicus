@@ -401,7 +401,7 @@ describe('agent chat wiring: a pending browser origin of a live GUI chat (DM-897
 })
 
 const browserApproval = (id: string, tool: NonNullable<PendingPrompt['tool']>): PendingPrompt => ({
-  id, kind: 'approval', title: `${tool.name} wants to run`, detail: '', threadId: null, callsign: null, attributed: true,
+  id, kind: 'approval', title: `${tool.name} wants to run`, detail: '', request: { kind: 'tool', outsideSandbox: false, text: '', missing: 0 }, threadId: null, callsign: null, attributed: true,
   arbitration: { state: 'off', reason: null }, tool, options: [{ id: 'allow_once', label: 'Allow once' }, { id: 'deny', label: 'Deny' }]
 })
 const browserGate = (state: ReturnType<typeof app>, chat: ChatRef, prompt: PendingPrompt) => state.owned().arbitrate({

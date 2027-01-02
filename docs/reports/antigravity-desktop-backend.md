@@ -260,6 +260,9 @@ killing, and the one kill (D §6.3) ends the helper, then agy's tree.
   `enable-agy-hub-cua-windows`, `-macos`, `-bg-input`, `-bg-passthrough`, `-ax-diff`, `-script-mode`, `-tray`. It is
   not in the tool list today, but a server-side flag could turn it on. agy would then drive the desktop outside DM's
   border, hook and lock. The wiring ticket should detect it (the session's tool list) and refuse or wrap it.
+- **agy 1.6.7 (DM-1414, macOS).** A session's model listed no computer-use tool (D8 in `antigravity-acp.md`), and the binary
+  still names the flags `enable-agy-hub-cua-macos` and `-windows`. ACP sends no tool list, so a client cannot detect such a tool
+  before its first call. The image offload above is now the recorded `image_result` golden.
 
 ## File plan
 

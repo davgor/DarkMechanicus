@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import type { CheckResult } from '../../shared/domain/views'
 import { baselineDeliveryPolicy } from '../../shared/domain/standardsPrompts'
 import { makeBundle, sid, tid } from '../../test/bundles'
 import { runRow, seedRun } from '../../test/checkpointSeed'
-import { claim, startedRun, submitClaim } from '../../test/execution'
+import { attemptRow, claim, domainError, startedRun, submitClaim } from '../../test/execution'
 import { createTestCtx } from '../../test/testContext'
 import type { GitAdapter } from '../repo/types'
 import { createKanbanCard } from './kanban/cards'
@@ -83,6 +84,71 @@ it('reassesses a final sprint report against newly applied epic review requireme
   ctx.db.run('UPDATE epics SET standards_json = ? WHERE id = ?', JSON.stringify(encodeStandards([rule])), epicId)
   expect(getCheckpoint(ctx, { runId }).conditions.find(c => c.id === 'report_submitted')).toMatchObject({
     met: false, detail: expect.stringContaining('epicVerification')
+  })
+})
+
+const passed = { name: 'deliveryWorkflow tests', status: 'passed' as const, detail: '20 passed' }
+const skipped = { name: 'Fireguard', status: 'skipped' as const, detail: 'Left to the acceptance node' }
+const failed = { name: 'typecheck', status: 'failed' as const, detail: 'Two errors' }
+
+function submitted(evidenceChecks: CheckResult[], kind: 'work' | 'acceptance' = 'work') {
+  const ctx = configured()
+  const bundle = makeBundle([[1]])
+  bundle.tickets[0].kind = kind
+  const run = startedRun(ctx, { bundle, branch: { name: 'epic/1', repository: null, startCommit: null } })
+  // A plan save pins no acceptance node; only a standards decision that names the node puts it under the Ticket rule.
+  const rule: AppliedStandard = { kind: 'ticket', id: tid(1), revision: 1, workflow: 'default', disposition: 'updated', reason: 'Standardized' }
+  ctx.db.run('UPDATE epics SET standards_json = ? WHERE id = ?', JSON.stringify(encodeStandards([rule])), run.epicId)
+  const claimed = claim(ctx, run.runId, 1)
+  submitClaim(ctx, claimed, { outputs: { summary: 'Implemented', commits: [commit] }, evidence: { checks: evidenceChecks } })
+  const input = { attemptId: claimed.attempt.id, integration: { branch: 'epic/1', commit, verification: 'Integrated tests passed' } }
+  return { accept: (integrated = true) => acceptAttempt(ctx, input, integrated), state: () => attemptRow(ctx, input.attemptId).state }
+}
+
+describe('checks an accepted ticket needs', () => {
+  it('accepts a work ticket whose unrun checks each say why', () => {
+    const accepted = submitted([passed, skipped, { ...skipped, name: 'build', detail: 'Full gate at the checkpoint' }]).accept()
+    expect(accepted.state).toBe('accepted')
+    expect(accepted.evidence?.checks).toContainEqual(skipped)
+  })
+
+  it.each<[string, CheckResult[], string[]]>([
+    ['a skipped check without a reason', [passed, { ...skipped, detail: ' \n ' }], ['"Fireguard" was skipped without a reason']],
+    ['only skipped checks', [skipped], ['No check passed']],
+    ['no checks', [], ['No check passed']],
+    ['a failed check', [passed, failed], ['"typecheck" failed']],
+    ['a failure beside a pass of the same name', [{ ...passed, name: 'typecheck' }, failed], ['"typecheck" failed']],
+    ['several problems', [failed, { ...skipped, detail: '' }], ['"typecheck" failed', '"Fireguard" was skipped without a reason', 'No check passed']]
+  ])('refuses a work ticket with %s and names the problem', (_case, evidenceChecks, problems) => {
+    const ticket = submitted(evidenceChecks)
+    const error = domainError(() => ticket.accept())
+    expect(error.code).toBe('invalid_input')
+    for (const problem of problems) expect(error.message).toContain(problem)
+    expect(ticket.state()).toBe('submitted')
+  })
+
+  it('still needs verified integration when the checks are acceptable', () => {
+    const ticket = submitted([passed, skipped])
+    expect(() => ticket.accept(false)).toThrow('integration branch')
+    expect(ticket.state()).toBe('submitted')
+  })
+
+  it('refuses a sprint acceptance node that skipped a check, whatever its reason', () => {
+    const node = submitted([passed, skipped], 'acceptance')
+    expect(() => node.accept()).toThrow('Record passing results for the required tests.')
+    expect(node.state()).toBe('submitted')
+    expect(submitted([passed], 'acceptance').accept().state).toBe('accepted')
+  })
+
+  it('refuses a Kanban card that skipped a check, whatever its reason', () => {
+    const ctx = configured()
+    const card = createKanbanCard(ctx, { title: 'Ship the card' })
+    const rule = itemWorkflow(ctx, card.id, 'kanban', card.id)
+    const merge = { pullRequest: 'https://example.com/pr/1', branch: 'main', commit, checksUrl: 'https://example.com/ci/1' }
+    const submit = (evidenceChecks: CheckResult[]) =>
+      checkKanbanSubmission(rule, { notes: '', checks: evidenceChecks, criteria: [], merge }, true)
+    expect(() => submit([passed, skipped])).toThrow('Record passing results for the required tests.')
+    expect(() => submit([passed])).not.toThrow()
   })
 })
 

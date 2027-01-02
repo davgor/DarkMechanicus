@@ -1,15 +1,17 @@
 /**
- * The fake agent CLI's Antigravity persona: `agy acp` over stdio, replaying the DM-1215 goldens in `antigravity/`
- * (synthetic ones included). Offline: it never contacts Google and reads no credential. A prompt picks its golden by
+ * The fake agent CLI's Antigravity persona: `agy acp` over stdio, replaying the goldens in `antigravity/` (live agy 1.6.7
+ * recordings but for `auth_required`). Offline: it never contacts Google and reads no credential. A prompt picks its golden by
  * the scenario name written in the text (`turn_text`, `approval_allow`, ...), like `fakeCodex.mjs`; `turn_text` otherwise.
- * Requests answer with the id the client sent; every other golden line goes out unchanged.
+ * Requests answer with the id the client sent; agy's own requests are numbered through the process, as agy does; the
+ * settings updates a golden's setup left in its turn are dropped; every other golden line goes out unchanged.
  * `session/cancel`, or a `cancelled` reply to a held request, ends the running turn as the `cancel` golden ends it.
  * With FAKE_AGENT_SIGNED_OUT=1 a session start is refused with the `auth_required` golden's -32000 error. With
  * FAKE_AGENT_CONTROL_LOG, every frame received is recorded there as the client sent it. A `[crash]` prompt writes a
  * stderr line (holding the launch's DM_SESSION_TOKEN, so a test sees it masked) and exits 3.
  * A `bridge` prompt has no golden: the fake starts the first `mcpServers` entry of its session as agy does (its own
  * environment plus the entry's `env`), performs MCP `initialize`, `tools/list` and one `tools/call` of
- * `dm_call {command:'get_capabilities'}`, and reports that call as a `call_mcp_tool` tool call with the result's text.
+ * `dm_call {command:'get_capabilities'}`, and reports that call as agy reports an MCP call, with the result's text. Unlike
+ * agy, which asks the client before every MCP call, it runs these calls without a permission request.
  * A `[computer]` prompt drives the desktop fixture through the server that lists the computer tools (`fakeAgyComputer.mjs`).
  *
  * With FAKE_AGENT_AGY_SESSIONS=1 (an e2e run) it also keeps sessions as agy does (`fakeAgyHost.mjs`): each `session/new`
@@ -73,6 +75,8 @@ function answerFor(name, method) {
   return line.value
 }
 
+/** What agy still sends about the setup's own set_model and set_mode once the prompt runs: another chat's settings. */
+const SETTINGS = new Set(['config_option_update', 'current_mode_update'])
 /** The prompt's turn: the golden's lines from the first after its setup answers through the prompt's own response. */
 function turnOf(name) {
   const { requests, lines } = golden(name)
@@ -80,7 +84,7 @@ function turnOf(name) {
   const setup = new Set(requests.slice(0, requests.indexOf(prompt)).map((request) => request.id))
   const lastSetup = lines.findLastIndex((line) => isResponse(line.value) && setup.has(line.value.id))
   const last = lines.findIndex((line) => isResponse(line.value) && line.value.id === prompt.id)
-  return { promptId: prompt.id, lines: lines.slice(lastSetup + 1, last + 1) }
+  return { promptId: prompt.id, lines: lines.slice(lastSetup + 1, last + 1).filter((line) => !SETTINGS.has(line.value.params?.update?.sessionUpdate)) }
 }
 
 function scenarioIn(text) {
@@ -109,6 +113,10 @@ class FakeAcp {
     /** Golden lines still to send; the turn pauses at an agent request until the client answers it. */
     this.queue = []
     this.waitingOn = null
+    /** How many requests of its own the process has sent: the last one's id. */
+    this.requests = 0
+    /** The `[computer]` turn's permission requests the client has not answered, by id (`fakeAgyComputer.mjs`). */
+    this.asked = new Map()
     this.promptId = null
     /** The client's id of the running `session/prompt`; null while no turn runs. */
     this.currentId = null
@@ -118,7 +126,7 @@ class FakeAcp {
   identified(value) {
     if (this.sessionId === null) return value
     const line = typeof value === 'string' ? value : JSON.stringify(value)
-    return line.replaceAll(KNOWN_SESSION, this.sessionId).replaceAll('"toolCallId":"', `"toolCallId":"T${this.turn}-`)
+    return line.replaceAll(KNOWN_SESSION, this.sessionId).replace(/"toolCallId":"([^"]*)"/g, `"toolCallId":"$1-T${this.turn}"`)
   }
 
   /** Records the prompt as the session's next input and turn; peer mail only in `close` with FAKE_AGENT_LATE_MAIL=1. */
@@ -132,21 +140,21 @@ class FakeAcp {
     for (const text of this.unrecorded.splice(0)) recordInput(this.sessionId, text)
   }
 
-  /** The scenario's turn; in a kept session its requests' ids are this turn's own, and `[cancel]` never ends by itself. */
+  /** The scenario's turn; in a kept session `[cancel]` never ends by itself. */
   turnLines(name) {
     const turn = turnOf(name)
     if (this.sessionId === null) return turn
-    const lines = turn.lines.filter((line) => name !== 'cancel' || !isResponse(line.value)).map((line) => {
-      if (!isAgentRequest(line.value)) return line
-      const value = { ...line.value, id: line.value.id + this.turn * 1000 }
-      return { raw: JSON.stringify(value), value }
-    })
-    return { ...turn, lines }
+    return { ...turn, lines: turn.lines.filter((line) => name !== 'cancel' || !isResponse(line.value)) }
   }
 
   /** `body` is a golden line (its own key order, `id` swapped in place) or a bare result or error. */
   reply(id, body) {
     this.write(body.jsonrpc === undefined ? { jsonrpc: '2.0', id, ...body } : { ...body, id })
+  }
+
+  /** The id of the process's next request of its own, whichever turn sends it: agy counts them as strings. */
+  nextRequestId() {
+    return String(++this.requests)
   }
 
   drain() {
@@ -157,8 +165,9 @@ class FakeAcp {
         this.currentId = null
         continue
       }
-      this.write(line.raw)
-      if (isAgentRequest(line.value)) this.waitingOn = line.value.id
+      if (!isAgentRequest(line.value)) { this.write(line.raw); continue }
+      this.waitingOn = this.nextRequestId()
+      this.write({ ...line.value, id: this.waitingOn })
     }
   }
 
@@ -173,7 +182,7 @@ class FakeAcp {
 
   /** A client reply to the agent's own request resumes the paused turn, or ends it when the reply cancels the request. */
   receiveReply(message) {
-    if (computerAnswered(message)) return
+    if (computerAnswered(this, message)) return
     if (message.id === undefined || message.id !== this.waitingOn) return
     if (cancelsRequest(message)) { this.cancelTurn(); return }
     this.waitingOn = null
@@ -211,14 +220,14 @@ function crash() {
   process.stderr.write(`fake-agent crash ${process.env.DM_SESSION_TOKEN ?? ''}\ncannot open "${image}"\n`, () => process.exit(3))
 }
 
-/** A turn that calls `tool` of the `darkmechanicus` server (or the session's first): a `call_mcp_tool` call, completed with its answer. */
+/** A turn that calls `tool` of the `darkmechanicus` server (or the session's first): an MCP call as agy reports it, completed with its answer. */
 function mcpTurn(acp, { id, sessionId, tool, args: given, reply }) {
   const server = serverFor(acp)
   const args = acp.claimToken === null ? given : JSON.parse(JSON.stringify(given).replaceAll('<claim token>', acp.claimToken))
   const update = (body) => acp.write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: body } })
   acp.currentId = id
-  update({ sessionUpdate: 'tool_call', toolCallId: 'tc-bridge', title: 'call_mcp_tool', kind: 'other', status: 'in_progress',
-    rawInput: { server_name: server?.name, tool_name: tool, arguments: args } })
+  update({ sessionUpdate: 'tool_call', toolCallId: 'tc-bridge', name: 'call_mcp_tool', title: `MCP Tool ${tool}`, kind: 'execute', status: 'in_progress',
+    rawInput: { Arguments: args, ServerName: server?.name, ToolName: tool } })
   void mcpCall(server, tool, args).then((result) => {
     if (acp.currentId !== id) return
     const text = resultText(result)
@@ -271,8 +280,8 @@ const REQUESTS = {
   'session/set_model': (acp, id) => acp.reply(id, { result: {} }),
   'session/close': (acp, id) => acp.reply(id, { result: {} }),
   'session/set_mode': (acp, id, params) => {
-    acp.write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params?.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: params?.modeId } } })
     acp.reply(id, { result: {} })
+    acp.write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params?.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: params?.modeId } } })
   },
   'session/prompt': (acp, id, params) => {
     const text = promptText(params)

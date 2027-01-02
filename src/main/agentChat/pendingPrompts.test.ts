@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { PendingPrompt } from '../../shared/agents/agentChat'
 import { PendingPrompts, type ArbiterOutcome } from './pendingPrompts'
 
-const prompt = (id: string): PendingPrompt => ({ id, kind: 'approval', title: id, detail: '', threadId: null,
+const prompt = (id: string): PendingPrompt => ({ id, kind: 'approval', title: id, detail: '', request: { kind: 'other', outsideSandbox: false, text: id, missing: 0 }, threadId: null,
   callsign: null, attributed: true, arbitration: { state: 'off', reason: null }, options: [{ id: 'allow_once', label: 'Allow' }, { id: 'deny', label: 'Deny' }] })
 function deferred() {
   // Match the repository's pre-Promise.withResolvers TypeScript library.

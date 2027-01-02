@@ -145,8 +145,16 @@ const formSchema = z.strictObject({
     required: z.boolean().optional()
   })).min(1).max(FORM_FIELDS_MAX)
 })
+/**
+ * What an approval is for, whole: `text` is every field of the call, masked, and the person reads it before they allow.
+ * `missing` counts the characters a hard limit left out of it. `tool.input` is a shortened copy; the card never relies on it.
+ */
+const approvalRequestSchema = z.strictObject({
+  kind: z.enum(['command', 'file_edit', 'mcp', 'permissions', 'tool', 'other']), outsideSandbox: z.boolean(),
+  text: z.string(), missing: z.number().int().nonnegative()
+})
 export const pendingPromptSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ ...promptFields, kind: z.literal('approval'), options: z.array(z.strictObject({ id: z.enum(['allow_once', 'allow_chat', 'deny']), label: z.string() })) }),
+  z.strictObject({ ...promptFields, kind: z.literal('approval'), request: approvalRequestSchema, options: z.array(z.strictObject({ id: z.enum(['allow_once', 'allow_chat', 'deny']), label: z.string() })) }),
   z.strictObject({ ...promptFields, kind: z.literal('question'),
     options: z.array(z.strictObject({ id: z.string().min(1), label: z.string(), description: z.string().optional() })),
     /** Several options may be chosen and sent together as `optionIds`; absent means one choice. */

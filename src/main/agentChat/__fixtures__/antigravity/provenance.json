@@ -1,6 +1,6 @@
 {
-  "agyVersion": "1.5.25",
-  "agyVersionNote": "agy 1.5.24 (planner) became 1.5.25 through agy's own self-update at 2026-12-05T10:52:42Z (exe mtime); no installer or agy update was run by an agent.",
+  "agyVersion": "1.6.7",
+  "agyVersionNote": "Recorded on macOS with agy 1.6.7 as the person installed it; no installer, agy update, sign-in or sign-out was run by an agent. account_disabled is from agy 1.5.25 on Windows.",
   "model": "gemini-4-hydrogen-low",
   "protocol": "Agent Client Protocol v1 (newline-delimited JSON-RPC 2.0 over stdio)",
   "schema": {
@@ -9,14 +9,16 @@
     "file": "schema/schema.json",
     "sha256": "d3ddaefbee593abf74beeda91bdf57b58ef99bf90219dc1cb4ae90be3ba18518"
   },
-  "liveTurns": 3,
-  "liveTurnsNote": "3 counted session/prompt: 2 disabled-account model turns and 1 unknown-session error probe.",
-  "maxLiveTurns": 40,
-  "liveModelOutput": false,
+  "liveTurns": 26,
+  "liveTurnsNote": "26 counted session/prompt: 25 in the recordings (one of them, error, names an unknown session and reaches no model) and one discarded mcp_plan turn, whose prompt made Plan mode write a plan file instead of calling the tool. The two account_disabled turns belong to an earlier run.",
+  "maxLiveTurns": 30,
+  "liveModelOutput": true,
   "normalisation": [
     "scratch repository path (every slash form and file: URI) -> C:/scratch/repo",
     "temp folder path -> C:/scratch/tmp",
-    "any other drive:/Users/<name> path -> C:/fixture/home",
+    "the checkout the probe ran from -> C:/fixture/app; the Node executable -> node",
+    "any other drive:/Users/<name>, /Users/<name> or /home/<name> path -> C:/fixture/home",
+    "the probe's own --app-data-dir (not in argv) -> antigravity-cli, the default name",
     "the OS user name -> user",
     "session ids (collected from sessionId fields) -> session-<n> in order of first appearance",
     "other UUIDs -> 00000000-0000-4000-8000-<12-digit counter> in order of first appearance",
@@ -27,6 +29,7 @@
   ],
   "scenarios": {
     "init": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
@@ -35,6 +38,7 @@
       "liveTurns": 0
     },
     "question_caps": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
@@ -48,6 +52,7 @@
       }
     },
     "models": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
@@ -56,6 +61,7 @@
       "liveTurns": 0
     },
     "resume": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
@@ -64,6 +70,7 @@
       "liveTurns": 0
     },
     "resume_unknown": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
@@ -72,6 +79,7 @@
       "liveTurns": 0
     },
     "error": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
@@ -87,146 +95,221 @@
         "--disable-telemetry"
       ],
       "liveTurns": 2,
-      "note": "two prompts (gemini-4-hydrogen-low, claude-sonnet-5-5-low) both answered with the account-disabled message; the recorded pair is the claude-sonnet-5-5-low one"
-    }
-  },
-  "synthetic": {
-    "turn_text": {
-      "argv": [
-        "agy",
-        "acp",
-        "--disable-telemetry"
-      ],
-      "mode": "default",
-      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+      "note": "two prompts (gemini-4-hydrogen-low, claude-sonnet-5-5-low) both answered with the account-disabled message; the recorded pair is the claude-sonnet-5-5-low one",
+      "agyVersion": "1.5.25"
     },
-    "tool_command": {
+    "image_result": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
         "--disable-telemetry"
       ],
-      "mode": "default",
-      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
-    },
-    "edit_file": {
-      "argv": [
-        "agy",
-        "acp",
-        "--disable-telemetry"
-      ],
-      "mode": "default",
-      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+      "liveTurns": 1
     },
     "approval_allow": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
         "--disable-telemetry"
       ],
-      "mode": "default",
-      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+      "liveTurns": 1
+    },
+    "mcp_auto": {
+      "agyVersion": "1.6.7",
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 1
+    },
+    "mcp_same_name": {
+      "agyVersion": "1.6.7",
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 1,
+      "globalMcpServer": "darkmechanicus"
+    },
+    "mcp_accept_edits": {
+      "agyVersion": "1.6.7",
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 1
+    },
+    "mcp_plan": {
+      "agyVersion": "1.6.7",
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 1
+    },
+    "tool_list": {
+      "agyVersion": "1.6.7",
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 1
+    },
+    "tool_command": {
+      "agyVersion": "1.6.7",
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 1
+    },
+    "edit_file": {
+      "agyVersion": "1.6.7",
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 1
     },
     "approval_deny": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
         "--disable-telemetry"
       ],
-      "mode": "default",
-      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+      "liveTurns": 1
     },
     "auto_mode": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
         "--disable-telemetry"
       ],
-      "mode": "auto",
-      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+      "liveTurns": 1
     },
     "unattended": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
         "--disable-telemetry",
         "--dangerously-skip-permissions"
       ],
-      "mode": "default",
-      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+      "liveTurns": 1
     },
-    "question": {
+    "resume_servers": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
         "--disable-telemetry"
       ],
-      "mode": "default",
-      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+      "liveTurns": 2
     },
-    "question_plain": {
+    "turn_text": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
         "--disable-telemetry"
       ],
-      "mode": "default",
-      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+      "liveTurns": 1
     },
     "plan": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
         "--disable-telemetry"
       ],
-      "mode": "plan",
-      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+      "liveTurns": 1
     },
-    "image_in": {
+    "question": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
         "--disable-telemetry"
       ],
-      "mode": "default",
-      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+      "liveTurns": 1,
+      "clientCapabilities": {
+        "elicitation": {
+          "form": {}
+        }
+      }
     },
-    "image_result": {
+    "question_plain": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
         "--disable-telemetry"
       ],
-      "mode": "default",
-      "basis": "the tool call as agy 1.5.27 sent it live (docs/reports/antigravity-desktop-backend/k3-gemini-4-hydrogen-low.json, k4-gemini-4-hydrogen-low.json), for the bridge's computer_screenshot; the bare media_0.png stands for the file URI agy writes there, and the permission request is the ACP v1 schema's with the recorded title, kind and options"
+      "liveTurns": 1,
+      "clientCapabilities": {
+        "elicitation": {
+          "form": {}
+        }
+      }
     },
-    "cancel": {
+    "auto_cleanup": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
         "--disable-telemetry"
       ],
-      "mode": "default",
-      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
-    },
-    "steer": {
-      "argv": [
-        "agy",
-        "acp",
-        "--disable-telemetry"
-      ],
-      "mode": "default",
-      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+      "liveTurns": 1
     },
     "subagent": {
+      "agyVersion": "1.6.7",
       "argv": [
         "agy",
         "acp",
         "--disable-telemetry"
       ],
-      "mode": "default",
-      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+      "liveTurns": 1
     },
+    "image_in": {
+      "agyVersion": "1.6.7",
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 1
+    },
+    "cancel": {
+      "agyVersion": "1.6.7",
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 1
+    },
+    "steer": {
+      "agyVersion": "1.6.7",
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 2
+    }
+  },
+  "synthetic": {
     "auth_required": {
       "argv": [
         "agy",

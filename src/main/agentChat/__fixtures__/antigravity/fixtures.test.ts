@@ -7,10 +7,9 @@ import { pathToFileURL } from 'node:url'
 import Ajv2020 from 'ajv/dist/2020'
 import { describe, expect, it } from 'vitest'
 
-// The Antigravity golden pairs (DM-1215) come from `agy acp` (ACP v1). Zero-turn scenarios are live recordings; every
-// scenario that needs model output is a labelled `.synthetic.out.jsonl` because the signed-in account answers each
-// prompt with "disabled for violation of Terms of Service" (docs/reports/antigravity-acp.md). Every line must be valid
-// by the committed ACP schema and none may carry a token, e-mail address or real user path.
+// The Antigravity golden pairs are live `agy acp` recordings (ACP v1; docs/reports/antigravity-acp.md). Only
+// `auth_required` is a labelled `.synthetic.out.jsonl`: recording it needs a sign-out. Every line must be valid by the
+// committed ACP schema and none may carry a token, e-mail address or real user path.
 
 const here = import.meta.dirname
 const probeUrl = pathToFileURL(join(here, '..', '..', '..', '..', '..', 'scripts', 'spike', 'antigravity', 'probe.mjs')).href
@@ -31,7 +30,7 @@ const clientSide = ajv.getSchema('acp#/anyOf/1')!
 
 const REQUIRED = [
   'init', 'turn_text', 'tool_command', 'edit_file', 'approval_allow', 'approval_deny', 'auto_mode', 'unattended', 'question',
-  'plan', 'image_in', 'image_result', 'cancel', 'steer', 'resume', 'resume_unknown', 'models', 'subagent', 'error',
+  'question_plain', 'plan', 'image_in', 'image_result', 'cancel', 'steer', 'resume', 'resume_unknown', 'models', 'subagent', 'error',
 ]
 const goldens = readdirSync(here).filter((f) => f.endsWith('.jsonl')).sort()
 const lines = (file: string): string[] => readFileSync(join(here, file), 'utf8').split(/\r?\n/).filter((l) => l.trim() !== '')
@@ -44,20 +43,21 @@ describe('antigravity golden transcripts', () => {
     }
   })
 
-  it('lists exactly the synthetic fixtures in provenance.json', () => {
+  it('lists exactly the synthetic fixtures in provenance.json, each with its reason', () => {
     const onDisk = goldens.filter((f) => f.endsWith('.synthetic.out.jsonl')).map((f) => f.replace('.synthetic.out.jsonl', '')).sort()
+    expect(onDisk).toEqual(['auth_required'])
     expect(Object.keys(provenance.synthetic).sort()).toEqual(onDisk)
+    expect(provenance.synthetic.auth_required.basis).toMatch(/signing the person out/)
     for (const name of Object.keys(provenance.synthetic)) expect(goldens, name).not.toContain(`${name}.out.jsonl`)
   })
 
-  it('names the recorded agy version, model, schema release with its SHA-256, and at most 40 live turns', () => {
-    expect(provenance.agyVersion).toMatch(/^1\.5\.\d+$/)
+  it('names the recorded agy version, model, schema release with its SHA-256, and at most 30 live turns', () => {
+    expect(provenance.agyVersion).toMatch(/^1\.6\.\d+$/)
     expect(provenance.model).toBeTruthy()
     expect(provenance.schema.release).toMatch(/^schema-v1\./)
-    
     expect(createHash('sha256').update(readFileSync(join(here, 'schema', 'schema.json'))).digest('hex')).toBe(provenance.schema.sha256)
-    expect(provenance.liveTurns).toBeLessThanOrEqual(40)
-    expect(provenance.maxLiveTurns).toBe(40)
+    expect(provenance.liveTurns).toBeLessThanOrEqual(30)
+    expect(provenance.maxLiveTurns).toBe(30)
   })
 
   it('rejects what is not an ACP message', () => {
@@ -70,7 +70,8 @@ describe('antigravity golden transcripts', () => {
   it.each(goldens)('%s: every line is schema-valid with no token, e-mail or user path', (file) => {
     const text = readFileSync(join(here, file), 'utf8')
     expect(text).not.toMatch(/\b(dmg|at|ka)_[A-Za-z0-9]/)
-    expect(text).not.toMatch(/C:\\\\Users\\\\|C:\\Users\\|C:\/Users\//i)
+    expect(text).not.toMatch(/[\\/](?:Users|home)[\\/]+(?!\.gemini)|var[\\/]folders|homebrew/i)
+    expect(text).not.toMatch(/\bya29\.|\bAIza|\beyJ[A-Za-z0-9]/)
     expect(text).not.toMatch(/[A-Za-z0-9._%+-]+@(?!example\.invalid)[A-Za-z0-9-]+\.[A-Za-z]{2,}/)
     const validate = file.includes('.in.') ? clientSide : agentSide
     const rows = lines(file)
@@ -101,17 +102,28 @@ describe('antigravity probe', () => {
     expect(out).toContain('2026-01-01T00:00:00.000Z')
   })
 
-  it('refuses a scenario that would pass 40 live turns without spawning agy', async () => {
+  it('replaces POSIX home and temp paths too, whole, in a file URI, relative, and split across the chunks of one reply', async () => {
+    const { normaliseFrames } = (await import(/* @vite-ignore */ probeUrl)) as { normaliseFrames: (f: unknown[], o: object) => unknown[] }
+    const repo = '/private/var/folders/ab/T/dm1414-repo-AbC123'
+    const chunk = (text: string) => ({ params: { update: { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text } } } })
+    const out = normaliseFrames([{ uri: 'file:///Users/someone/.gemini/x.png', relative: 'File ../../../Users/someone/x', cwd: repo },
+      chunk('See [a](file:///private/var/fol'), chunk('ders/ab/T/dm1414-repo-AbC'), chunk('123/a.txt) in /Users/some'), chunk('one/b')], { repo, tmp: '/private/var/folders/ab/T', user: 'someone' }) as ReturnType<typeof chunk>[]
+    expect(out[0]).toEqual({ uri: 'file:///C:/fixture/home/.gemini/x.png', relative: 'File ../fixture/home/x', cwd: 'C:/scratch/repo' })
+    expect(out).toHaveLength(5)
+    expect(out.slice(1).map(frame => frame.params.update.content.text).join('')).toBe('See [a](file:///C:/scratch/repo/a.txt) in C:/fixture/home/b')
+  })
+
+  it('refuses a scenario that would pass 30 live turns without spawning agy', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dm1215-guard-'))
     try {
       const log = join(dir, 'turns.log')
-      writeFileSync(log, Array.from({ length: 40 }, (_, i) => `t #${i + 1} x`).join('\n') + '\n')
+      writeFileSync(log, Array.from({ length: 30 }, (_, i) => `t #${i + 1} x`).join('\n') + '\n')
       const run = spawnSync(process.execPath, [probePath, 'error'], { env: { ...process.env, DM1215_TURNS_LOG: log, LOCALAPPDATA: dir }, encoding: 'utf8' })
       expect(run.status).toBe(1)
-      expect(run.stderr).toMatch(/turn budget exhausted: 40 used \+ 1 needed > 40/)
+      expect(run.stderr).toMatch(/turn budget exhausted: 30 used \+ 1 needed > 30/)
       const { assertTurnBudget } = (await import(/* @vite-ignore */ probeUrl)) as { assertTurnBudget: (u: number, n: number) => void }
-      expect(() => assertTurnBudget(39, 1)).not.toThrow()
-      expect(() => assertTurnBudget(40, 1)).toThrow(/exhausted/)
+      expect(() => assertTurnBudget(29, 1)).not.toThrow()
+      expect(() => assertTurnBudget(30, 1)).toThrow(/exhausted/)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

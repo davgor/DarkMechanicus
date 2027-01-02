@@ -20,7 +20,7 @@ const CHILD = 'chat_child'
 const callsign = { role: 'Acolyte', ticketKey: 'DM-9', ordinal: null, purpose: null, ticketVerified: true } as const
 const thread: ChatItem = { id: `child:${CHILD}`, at: AT, kind: 'thread', parentItemId: null, label: 'Acolyte:DM-9 lint', state: 'running', callsign,
   childChatId: CHILD, childHost: 'antigravity' }
-const approval: PendingPrompt = { id: 'approval-9', kind: 'approval', title: 'Run npm test?', detail: '', threadId: null, callsign: null, attributed: false,
+const approval: PendingPrompt = { id: 'approval-9', kind: 'approval', title: 'Run npm test?', detail: '', request: { kind: 'command', outsideSandbox: false, text: 'command: "npm test"', missing: 0 }, threadId: null, callsign: null, attributed: false,
   arbitration: { state: 'off', reason: null }, tool: { name: 'Bash', input: { command: 'npm test' } },
   options: [{ id: 'allow_once', label: 'Allow' }, { id: 'deny', label: 'Deny' }] }
 
@@ -62,7 +62,7 @@ describe('a summoned agent in a folder chat', () => {
 
   it('docks the child’s approval in the parent’s view under its callsign and answers on the child', async () => {
     const api = await mount(snapshot([], approval))
-    const card = await screen.findByRole('alertdialog', { name: 'Acolyte:DM-9 wants to run: npm test' })
+    const card = await screen.findByRole('alertdialog', { name: 'Acolyte:DM-9 wants to run a command' })
     fireEvent.click(within(card).getByRole('button', { name: 'Allow' }))
     await waitFor(() => expect(api.callsOf('answer')).toEqual([[{ folder: '/repo', chatId: CHILD, promptId: 'approval-9', optionId: 'allow_once' }]]))
   })
