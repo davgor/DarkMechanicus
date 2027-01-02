@@ -10,8 +10,6 @@ function quoteArgument(value: string): string {
   return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, '$&$&')}"`
 }
 
-const HOST = assemblyHost('OwnedAgentJob', 'Windows agent job')
-
 /**
  * Owns the CLI and all future descendants before any CLI code can run. Env/cwd stay on spawn. Stdin starts with the
  * assembly frame ('DMA1', its byte length, the assembly), then the launch frame ('DMJ1', the file's and the command's
@@ -28,5 +26,5 @@ export function windowsAgentJob(file: string, args: string[]): { file: string; a
   launchHeader.write('DMJ1')
   launchHeader.writeUInt32LE(fileBytes.length, 4)
   launchHeader.writeUInt32LE(commandBytes.length, 8)
-  return { ...HOST, stdin: Buffer.concat([assemblyFrame(__DM_AGENT_JOB_ASSEMBLY__), launchHeader, fileBytes, commandBytes]) }
+  return { ...assemblyHost('OwnedAgentJob', 'Windows agent job'), stdin: Buffer.concat([assemblyFrame(__DM_AGENT_JOB_ASSEMBLY__), launchHeader, fileBytes, commandBytes]) }
 }

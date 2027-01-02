@@ -3,13 +3,15 @@ import { configDefaults, defineConfig } from 'vitest/config'
 import { agentJobAssemblyDefine } from './scripts/agentJobAssembly.mjs'
 import { desktopHelperAssemblyDefine } from './scripts/desktopHelperAssembly.mjs'
 
-const define = {
+// The Windows agent job supervisor's and the desktop helper's assemblies, compiled once per run as the desktop build compiles them.
+const assemblies = { ...agentJobAssemblyDefine(), ...desktopHelperAssemblyDefine() }
+
+/** One object per project: vitest takes the globals out of the one it is given, so a shared one reaches only the first. */
+const define = () => ({
   'import.meta.env.DEV': JSON.stringify(true),
   'import.meta.env.PROD': JSON.stringify(false),
-  // The Windows agent job supervisor's and the desktop helper's assemblies, compiled once per run as the desktop build compiles them.
-  ...agentJobAssemblyDefine(),
-  ...desktopHelperAssemblyDefine()
-}
+  ...assemblies
+})
 
 /** What every test file runs with, in either group below. */
 const shared = {
@@ -89,7 +91,7 @@ export default defineConfig({
   test: {
     projects: [
       {
-        define,
+        define: define(),
         test: {
           ...shared,
           name: 'unit',
@@ -100,7 +102,7 @@ export default defineConfig({
         }
       },
       {
-        define,
+        define: define(),
         test: {
           ...shared,
           name: 'git',
@@ -110,7 +112,7 @@ export default defineConfig({
         }
       },
       {
-        define,
+        define: define(),
         test: {
           ...shared,
           name: 'forge-recovery',
@@ -120,7 +122,7 @@ export default defineConfig({
         }
       },
       {
-        define,
+        define: define(),
         test: {
           ...shared,
           name: 'mail-poll-load',
@@ -130,7 +132,7 @@ export default defineConfig({
         }
       },
       {
-        define,
+        define: define(),
         test: {
           ...shared,
           name: 'desktop-mutex',

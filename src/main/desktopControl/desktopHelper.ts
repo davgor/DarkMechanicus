@@ -12,7 +12,6 @@ import { assemblyFrame, assemblyHost } from '../agentChat/assemblyHost'
 // Compiled at build time from desktopHelper.cs (scripts/desktopHelperAssembly.mjs); empty in a build made off Windows.
 declare const __DM_DESKTOP_HELPER_ASSEMBLY__: string
 
-const HOST = assemblyHost('DmDesktopHelper', 'desktop helper')
 const READY_TIMEOUT_MS = 30_000
 
 /** A rectangle or a point in physical pixels of the virtual screen, whose origin may be negative. */
@@ -119,13 +118,16 @@ class HelperProcess implements DesktopHelper {
   }
 }
 
+function spawnHost(): ChildProcessWithoutNullStreams {
+  const { file, args } = assemblyHost('DmDesktopHelper', 'desktop helper')
+  return spawn(file, args, { stdio: 'pipe', windowsHide: true })
+}
+
 /**
  * Starts the helper and resolves once it takes requests; rejects, leaving no process, when it cannot start. Windows
  * only: `spawnHelper` is a test's stand-in for its PowerShell host.
  */
-export function startDesktopHelper(
-  spawnHelper: () => ChildProcessWithoutNullStreams = () => spawn(HOST.file, HOST.args, { stdio: 'pipe', windowsHide: true })
-): Promise<DesktopHelper> {
+export function startDesktopHelper(spawnHelper: () => ChildProcessWithoutNullStreams = spawnHost): Promise<DesktopHelper> {
   const child = spawnHelper()
   const helper = new HelperProcess(child)
   child.stdin.write(assemblyFrame(__DM_DESKTOP_HELPER_ASSEMBLY__))
