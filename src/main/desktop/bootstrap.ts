@@ -16,6 +16,7 @@ import { createNamingDispatcher } from '../naming/namingCommands'
 import { createChildChatDispatcher } from '../agents/childChatControl'
 import { createChildChats, type ChildChats } from '../agents/childChats'
 import { isChildOperation } from '../../shared/agents/childChatControl'
+import { isComputerOperation } from '../../shared/desktop/desktopActions'
 import { createDesktopToolingRecovery, type DesktopToolingRecovery } from '../agents/toolingRecoveryDesktop'
 import { createRecoveryIpcHandlers, createRecoveryPush, registerRecoveryIpc } from '../agents/recoveryIpc'
 import { existsSync, realpathSync } from 'node:fs'
@@ -103,6 +104,7 @@ import { createAntigravityModels } from '../agentChat/antigravityModels'
 import { endingAgentChats, nativeTerminalStopConfirmation, releasingChatOwners, wireAgentChats, type AgentChatAttention, type AgentChatOwnerDeps, type AgentChatWiring, type ArbiterWiring, type DesktopControlHolder } from '../agentChat/agentChatWiring'
 import { restartMarkerHook, resumeAfterRestart } from '../agentChat/restartResume'
 import { resumeOpenRepairs } from '../agents/repairResume'
+import { createDesktopActions } from '../desktopControl/desktopActions'
 import { createDesktopControl, nativeDesktopControlConfirmation, type DesktopControl } from '../desktopControl/desktopControl'
 import { sweepComputerFolders } from '../desktopControl/desktopScreens'
 import { createMachineOwner } from '../desktopControl/machineOwner'
@@ -584,11 +586,21 @@ function chatQuit({ grants, yoloRuntime, ready, pipe, owners, logins, browser, d
   }
 }
 
-/** Routes each control pipe operation: naming, then cult operations once the supervisor serves them, then repair. */
-function pipeDispatcher(naming: NamingDispatcher, children: NamingDispatcher, recovery: () => DesktopToolingRecovery, cults: () => NamingDispatcher | null): NamingDispatcher {
+interface PipeDispatchers {
+  naming: NamingDispatcher
+  children: NamingDispatcher
+  /** Refuses every operation while no chat's desktop control runs a helper. */
+  computer: NamingDispatcher
+  recovery: () => DesktopToolingRecovery
+  cults: () => NamingDispatcher | null
+}
+
+/** Routes each control pipe operation: naming, computer use, then cult operations once the supervisor serves them, then repair. */
+function pipeDispatcher({ naming, children, computer, recovery, cults }: PipeDispatchers): NamingDispatcher {
   return (operation, context) => {
     if (operation.op === 'name_chat') return naming(operation, context)
     if (isChildOperation(operation.op)) return children(operation, context)
+    if (isComputerOperation(operation)) return computer(operation, context)
     if (!isCultOperation(operation.op)) return recovery().dispatch(operation, context)
     const dispatch = cults()
     if (dispatch === null) throw new NamingControlError('operation_unavailable')
@@ -693,8 +705,9 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
   })
   const humanWait = wireHumanWait(owners.agentChats, { home: darkMechanicusHome, terminals, onError: logger.warn.bind(logger, 'Human wait wake failed:') })
   let cults: NamingDispatcher | null = null, childChats: ChildChats | null = null, cultWake: CultWake | null = null
-  const children = createChildChatDispatcher({ store, chats: () => childChats })
-  namingReady = listenControlPipe(grants, withHumanWait(humanWait, pipeDispatcher(createNamingDispatcher({ store, push }), children, () => recovery, () => cults)), pipe => { namingPipe = pipe })
+  const dispatch = pipeDispatcher({ naming: createNamingDispatcher({ store, push }), children: createChildChatDispatcher({ store, chats: () => childChats }),
+    computer: createDesktopActions({ control: desktopControl, helper: () => null, sessions: owners.agentChats }), recovery: () => recovery, cults: () => cults })
+  namingReady = listenControlPipe(grants, withHumanWait(humanWait, dispatch), pipe => { namingPipe = pipe })
   const quit = chatQuit({ grants, yoloRuntime, ready: namingReady, pipe: () => namingPipe, owners, logins, browser, desktopControl })
   const chats = endingAgentChats(records, terminals, owners.agentChats)
   const mail = createChatMail({ folders, sanctums, store, mailboxes, workspaces, contextDelivery, resumeChat, boardTransport, mailTransport, recovery,

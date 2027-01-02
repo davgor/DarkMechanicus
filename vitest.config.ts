@@ -1,13 +1,17 @@
 import { availableParallelism } from 'node:os'
 import { configDefaults, defineConfig } from 'vitest/config'
 import { agentJobAssemblyDefine } from './scripts/agentJobAssembly.mjs'
+import { desktopHelperAssemblyDefine } from './scripts/desktopHelperAssembly.mjs'
 
-const define = {
+// The Windows agent job supervisor's and the desktop helper's assemblies, compiled once per run as the desktop build compiles them.
+const assemblies = { ...agentJobAssemblyDefine(), ...desktopHelperAssemblyDefine() }
+
+/** One object per project: vitest takes the globals out of the one it is given, so a shared one reaches only the first. */
+const define = () => ({
   'import.meta.env.DEV': JSON.stringify(true),
   'import.meta.env.PROD': JSON.stringify(false),
-  // The Windows agent job supervisor's assembly, compiled once per run as the desktop build compiles it.
-  ...agentJobAssemblyDefine()
-}
+  ...assemblies
+})
 
 /** What every test file runs with, in either group below. */
 const shared = {
@@ -77,14 +81,17 @@ const FORGE_RECOVERY = [
 // files load the filesystem in parallel, which put the test past its 15 s timeout. It runs alone, after the others.
 const MAIL_POLL_LOAD = ['src/core/commands/agentMail.test.ts']
 // The real hook helper takes the session's one desktop-control mutex (`Local\DarkMechanicus.DesktopControl`), so two of
-// these files running at once would refuse each other's helpers. They run one at a time, after the others.
-const DESKTOP_MUTEX = ['src/main/desktopControl/escHook.real.test.ts', 'src/main/desktopControl/machineOwner.real.test.ts']
+// these files running at once would refuse each other's helpers, and the desktop helper's test needs its window to stay
+// in front. They run one at a time, after the others.
+const DESKTOP_MUTEX = [
+  'src/main/desktopControl/escHook.real.test.ts', 'src/main/desktopControl/machineOwner.real.test.ts', 'src/main/desktopControl/desktopHelper.real.test.ts'
+]
 
 export default defineConfig({
   test: {
     projects: [
       {
-        define,
+        define: define(),
         test: {
           ...shared,
           name: 'unit',
@@ -95,7 +102,7 @@ export default defineConfig({
         }
       },
       {
-        define,
+        define: define(),
         test: {
           ...shared,
           name: 'git',
@@ -105,7 +112,7 @@ export default defineConfig({
         }
       },
       {
-        define,
+        define: define(),
         test: {
           ...shared,
           name: 'forge-recovery',
@@ -115,7 +122,7 @@ export default defineConfig({
         }
       },
       {
-        define,
+        define: define(),
         test: {
           ...shared,
           name: 'mail-poll-load',
@@ -125,7 +132,7 @@ export default defineConfig({
         }
       },
       {
-        define,
+        define: define(),
         test: {
           ...shared,
           name: 'desktop-mutex',

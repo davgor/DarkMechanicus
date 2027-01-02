@@ -12,6 +12,8 @@
  * (`resources/skitarii/extension/cultTools.ts`): each runs the `dm` cult command of its name, which relays its cult
  * operation over the desktop control pipe (`src/core/commands/cults.ts`), where main resolves the caller from the grant.
  *
+ * A launch with desktop control (its descriptor carries `computer`) also gets the computer tools (`computerTools.ts`).
+ *
  * Without a descriptor or a grant it lists no tools, and says why on a tool call. stdout carries JSON-RPC only; the one
  * diagnostic line goes to stderr and never holds the grant.
  */
@@ -26,12 +28,20 @@ import { createDmClient, DM_CLIENT_DESCRIPTOR_ENV, nodeDmClientDeps, parseDmClie
 import { MAIL_TOOL_NAMES, mailTools, type ToolResult, type TypeBuilder } from '../../resources/skitarii/extension/messaging'
 import { readPackageVersion } from '../core/packageInfo'
 import { MCP_SERVER_NAME } from '../core/version'
+import { NAMING_CONTROL, responseBound } from '../shared/agents/chatNaming'
 import { callControl } from '../../resources/skitarii/extension/recoveryClient'
 import { summonTools } from '../../resources/skitarii/extension/agentSummon'
+import { computerTools } from './computerTools'
 import { humanWaitTools } from './humanWaitTools'
 import { BoundedStdioServerTransport } from './transport'
 
 const ENTRY_SCRIPT = /(?:^|[\\/])chatBridge\.js$/
+
+/** What a tool answers: the extension's text results, or an MCP image. */
+export interface BridgeResult {
+  content: CallToolResult['content']
+  isError?: boolean
+}
 
 /** One tool the bridge serves. A later tool (mail, recovery, human wait, summon, cults) is one more registry entry. */
 export interface BridgeTool {
@@ -39,7 +49,7 @@ export interface BridgeTool {
   description: string
   /** Plain JSON Schema, as MCP lists it. */
   inputSchema: Record<string, unknown>
-  call: (args: unknown, signal: AbortSignal) => Promise<ToolResult>
+  call: (args: unknown, signal: AbortSignal) => Promise<BridgeResult>
 }
 
 const RECOVERY_TOOL_NAME = 'recover_tooling'
@@ -74,37 +84,42 @@ function fromExtension(tool: { name: string; description: string; parameters: un
   }
 }
 
-/** What the launch's descriptor grants the bridge beyond `dm_call`: the mail tools, the summon tools, and a cult member's role tools. */
+/** What the launch's descriptor grants the bridge beyond `dm_call`: the mail tools, the summon tools, the computer tools, and a cult member's role tools. */
 interface BridgeLaunch {
   mailbox?: boolean
   summon?: boolean
+  computer?: boolean
   cultRole?: CultRole
 }
 
 /**
  * The registry: `dm_call` over `client`, for a mailbox holder the five mail tools, `recover_tooling` over the control
  * pipe, the human-wait tools, for a summoner the summon tools, and for a cult member the cult tools of its role, all with
- * the extension's names, limits and results.
+ * the extension's names, limits and results; and for a launch with desktop control the computer tools.
  */
 function bridgeTools(client: DmClient, deps: DmClientDeps, launch: BridgeLaunch = {}): BridgeTool[] {
   const extension = mailTools(client, JSON_SCHEMA_TYPES)
   const control = (args: Record<string, string>, signal: AbortSignal) => callControl(deps, () => ({ op: 'human_wait', args }), signal)
+  const computer: Parameters<typeof computerTools>[0] = (operation, signal) =>
+    callControl(deps, () => operation, signal, { timeoutMs: NAMING_CONTROL.clientMs, responseBytes: responseBound(operation.op) })
   const mail = (name: string): boolean => launch.mailbox === true && (MAIL_TOOL_NAMES as readonly string[]).includes(name)
   return [
     ...extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME || tool.name === RECOVERY_TOOL_NAME || mail(tool.name)).map(fromExtension),
     ...humanWaitTools({ client, control, env: deps.env, types: JSON_SCHEMA_TYPES }),
     ...(launch.summon === true ? summonTools(deps, JSON_SCHEMA_TYPES).map(fromExtension) : []),
+    ...(launch.computer === true ? computerTools(computer) : []),
     ...cultTools(client, JSON_SCHEMA_TYPES, launch.cultRole).map(fromExtension)
   ]
 }
 
-/** What the launch's descriptor grants the chat (a cult member never summons); an unreadable or invalid one grants nothing. */
+/** What the launch's descriptor grants the chat (a cult member never summons or controls the desktop); an unreadable or invalid one grants nothing. */
 async function readLaunch(deps: DmClientDeps): Promise<BridgeLaunch> {
   const path = envValue(deps.env, deps.platform, DM_CLIENT_DESCRIPTOR_ENV) ?? ''
   const descriptor = parseDmClientDescriptor(path, await deps.readFile(path).catch(() => ''))
   if (!descriptor.ok) return {}
-  const { mailbox, summon, cultRole } = descriptor.value
-  return { mailbox: mailbox === true, summon: summon === true && cultRole === undefined, cultRole }
+  const { mailbox, summon, computer, cultRole } = descriptor.value
+  const plain = cultRole === undefined
+  return { mailbox: mailbox === true, summon: summon === true && plain, computer: computer === true && plain, cultRole }
 }
 
 /** `name`'s value in `env`: exact on macOS and Linux, any letter case on Windows. */
