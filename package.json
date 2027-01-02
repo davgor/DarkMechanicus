@@ -33,7 +33,7 @@
     "dm": "node out/main/cli.js",
     "smoke:mcp": "node scripts/mcp-smoke.mjs",
     "spike:claims": "tsx scripts/spike/claim-stress.ts",
-    "postinstall": "node scripts/ptyHelperMode.mjs && node scripts/xtermGraphemesPatch.mjs"
+    "postinstall": "node scripts/ptyHelperMode.mjs && node scripts/xtermGraphemesPatch.mjs && node scripts/xtermSortedListPatch.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.31.0",
