@@ -48,18 +48,21 @@ interface Range {
 
 interface TerminalCovers {
   setPrivate(privacy: TerminalPrivacy): void
-  /** Covers what was revealed again; false when nothing was. */
+  /** Covers what was revealed again; true when a revealed detail was on the visible rows. */
   hide(): boolean
   dispose(): void
 }
 
-/** The rows of the unwrapped line that `line` is a part of. */
+/**
+ * The rows of the unwrapped line that `line` is a part of. Past the last row of a full buffer xterm answers its first
+ * rows again, so the end of the buffer ends the line too.
+ */
 function rowsAround(buffer: IBuffer, line: number): Row[] {
   let first = line
   while (first > 0 && buffer.getLine(first)?.isWrapped === true) first--
   const rows: Row[] = []
   let start = 0
-  for (let at = first; at === first || buffer.getLine(at)?.isWrapped === true; at++) {
+  for (let at = first; at === first || (at < buffer.length && buffer.getLine(at)?.isWrapped === true); at++) {
     const text = buffer.getLine(at)?.translateToString(true) ?? ''
     rows.push({ line: at, start, text })
     start += text.length
@@ -134,6 +137,8 @@ class Covers {
   private drawn: DrawnCover[] = []
   /** What the last sweep found in each line, so an unchanged line is not searched again. */
   private found = new Map<string, readonly Range[]>()
+  /** Whether the last search met a revealed detail on the visible rows. */
+  private revealedShown = false
 
   constructor(
     private readonly terminal: CoveredTerminal,
@@ -159,6 +164,7 @@ class Covers {
     const bottom = Math.min(top + this.terminal.rows, buffer.length)
     const found = new Map<string, readonly Range[]>()
     const covers: Cover[] = []
+    this.revealedShown = false
     for (let line = top; line < bottom; ) {
       const rows = rowsAround(buffer, line)
       const text = rows.map((row) => row.text).join('')
@@ -166,7 +172,9 @@ class Covers {
       found.set(text, ranges)
       for (const range of ranges) {
         const words = text.slice(range.start, range.end)
-        if (!this.revealed.has(words)) covers.push(...coversOf(buffer, rows, range, { top, bottom, words }))
+        const parts = coversOf(buffer, rows, range, { top, bottom, words })
+        if (!this.revealed.has(words)) covers.push(...parts)
+        else if (parts.length > 0) this.revealedShown = true
       }
       line = rows.at(-1)!.line + 1
     }
@@ -182,10 +190,12 @@ class Covers {
     return true
   }
 
-  hide(): boolean {
-    const any = this.revealed.size > 0
+  /** Forgets what was revealed; true when the visible rows show any of it, which the screen is searched for now. */
+  hide(privacy: Exclude<TerminalPrivacy, null>): boolean {
+    if (this.revealed.size === 0) return false
+    this.find(privacy)
     this.revealed.clear()
-    return any
+    return this.revealedShown
   }
 
   /** Erases every cover: the mode is off, or another screen buffer shows. */
@@ -262,14 +272,17 @@ export function createTerminalCovers(terminal: CoveredTerminal, host: HTMLElemen
     sweep()
   }
   const hide = (): boolean => {
-    const hidden = covers.hide()
-    if (hidden) sweep()
-    return hidden
+    const shown = privacy !== null && covers.hide(privacy)
+    if (shown) sweep()
+    return shown
   }
   return { setPrivate, hide, dispose: () => setPrivate(null) }
 }
 
-/** Has Esc cover what is revealed again, which the CLI never hears of; every other key goes to `next`. */
+/**
+ * Has Esc cover what is revealed again. The CLI never hears of an Esc that covered a detail on the visible rows; an Esc
+ * pressed while none is there (none revealed, or scrolled away, or the screen changed) goes to `next` like every other key.
+ */
 export function hidesOnEscape(covers: Pick<TerminalCovers, 'hide'>, next: (event: KeyboardEvent) => boolean): (event: KeyboardEvent) => boolean {
   return (event) => {
     const plain = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && !event.isComposing

@@ -1,0 +1,235 @@
+// @vitest-environment jsdom
+/**
+ * The covers against xterm itself: its own markers, which it disposes as lines are cleared, inserted, deleted, reflowed
+ * and trimmed, and its own decoration list, which is what the renderer asks for the color of each cell.
+ */
+import { Terminal } from '@xterm/xterm'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { PrivacyContext } from '../../../shared/privacy/privateDetails'
+import { createTerminalCovers } from './terminalCovers'
+
+const SAM: PrivacyContext = { homeDir: '/Users/sam', userName: 'sam', fullName: 'Sam Vimes' }
+const COLOR = '#797165'
+const EMAIL = /[a-z]+\d*@ex\.com/g
+
+interface HeldDecoration {
+  isDisposed: boolean
+  options: { backgroundColor?: string; foregroundColor?: string }
+}
+
+interface DecorationService {
+  decorations: IterableIterator<HeldDecoration>
+  getDecorationsAtCell(x: number, line: number, layer: 'top'): IterableIterator<HeldDecoration>
+}
+
+let opened: { terminal: Terminal; dispose(): void }[] = []
+
+afterEach(() => {
+  for (const { terminal, dispose } of opened) {
+    dispose()
+    terminal.dispose()
+  }
+  opened = []
+})
+
+/** A terminal of xterm's own, never drawn, with private-details mode on for Sam. */
+function open(options: { cols: number; rows: number; scrollback?: number }): Terminal {
+  const terminal = new Terminal({ ...options, allowProposedApi: true })
+  const covers = createTerminalCovers(terminal, document.createElement('div'), () => COLOR)
+  covers.setPrivate(SAM)
+  opened.push({ terminal, dispose: covers.dispose })
+  return terminal
+}
+
+const settled = (): Promise<void> => new Promise((done) => setTimeout(done, 0))
+
+/** Prints `data` and waits until the screen shows it and has been swept. */
+async function print(terminal: Terminal, data: string): Promise<void> {
+  await new Promise<void>((done) => terminal.write(data, done))
+  await settled()
+}
+
+const serviceOf = (terminal: Terminal): DecorationService =>
+  (terminal as unknown as { _core: { _decorationService: DecorationService } })._core._decorationService
+
+/** The decorations xterm holds. */
+const held = (terminal: Terminal): HeldDecoration[] => [...serviceOf(terminal).decorations]
+
+/**
+ * The cells of every email on the visible rows, as [line, column], read from the buffer alone: wrapped rows are joined,
+ * and every character here takes one cell.
+ */
+function emailCells(terminal: Terminal): [number, number][] {
+  const buffer = terminal.buffer.active
+  const cells: [number, number][] = []
+  for (let line = 0; line < buffer.length; ) {
+    const rows: { line: number; text: string }[] = []
+    do {
+      rows.push({ line, text: buffer.getLine(line)!.translateToString(true) })
+      line++
+    } while (line < buffer.length && buffer.getLine(line)!.isWrapped)
+    const text = rows.map((row) => row.text).join('')
+    for (const match of text.matchAll(EMAIL)) {
+      for (let at = match.index; at < match.index + match[0].length; at++) {
+        let row = 0
+        let column = at
+        while (column >= rows[row]!.text.length) column -= rows[row++]!.text.length
+        const shown = rows[row]!.line
+        if (shown >= buffer.viewportY && shown < buffer.viewportY + terminal.rows) cells.push([shown, column])
+      }
+    }
+  }
+  return cells
+}
+
+/** What of the screen is wrong: each email cell xterm would draw readable, and each dead decoration it holds. */
+function faults(terminal: Terminal): string[] {
+  const service = serviceOf(terminal)
+  const covers = (x: number, line: number): boolean =>
+    [...service.getDecorationsAtCell(x, line, 'top')].some(
+      ({ isDisposed, options }) => !isDisposed && options.backgroundColor === COLOR && options.foregroundColor === COLOR
+    )
+  const readable = emailCells(terminal).filter(([line, column]) => !covers(column, line)).map(([line, column]) => `readable ${line}:${column}`)
+  const dead = held(terminal).filter(({ isDisposed }) => isDisposed).map(() => 'dead decoration')
+  return [...readable, ...dead]
+}
+
+/** Checks the screen holds `emails` emails, all covered, with no decoration beyond theirs. */
+function expectCovered(terminal: Terminal, emails: number): void {
+  expect(faults(terminal)).toEqual([])
+  expect(new Set(emailCells(terminal).map(([line]) => line)).size).toBe(emails)
+  expect(held(terminal)).toHaveLength(emails)
+}
+
+const lines = (from: number, count: number): string => Array.from({ length: count }, (_, index) => `${from + index} mail${from + index}@ex.com`).join('\r\n')
+
+describe('terminal covers in xterm, as the CLI redraws the alternate screen', () => {
+  it('covers every email after the screen was cleared from a row down and printed again', async () => {
+    const terminal = open({ cols: 80, rows: 24 })
+    await print(terminal, `\x1b[?1049h\x1b[H${lines(0, 10)}`)
+    expectCovered(terminal, 10)
+    await print(terminal, '\x1b[6;1H\x1b[J')
+    expectCovered(terminal, 5)
+    await print(terminal, lines(10, 4))
+    expectCovered(terminal, 9)
+  })
+
+  it('covers every email after the whole screen was cleared and after single lines were', async () => {
+    const terminal = open({ cols: 80, rows: 24 })
+    await print(terminal, `\x1b[?1049h\x1b[H${lines(0, 10)}`)
+    await print(terminal, `\x1b[2J\x1b[H${lines(20, 6)}`)
+    expectCovered(terminal, 6)
+    // Row 2, then rows 1 to 3 and the first cell of row 4: rows 4 to 6 keep their emails.
+    await print(terminal, '\x1b[2;1H\x1b[2K\x1b[4;1H\x1b[1J')
+    expectCovered(terminal, 3)
+    await print(terminal, `\x1b[H${lines(30, 3)}`)
+    expectCovered(terminal, 6)
+  })
+
+  it('covers every email after lines were inserted and deleted, and after a region was scrolled', async () => {
+    const terminal = open({ cols: 80, rows: 24 })
+    await print(terminal, `\x1b[?1049h\x1b[H${lines(0, 24)}`)
+    expectCovered(terminal, 24)
+    await print(terminal, '\x1b[3;1H\x1b[2L')
+    expectCovered(terminal, 22)
+    await print(terminal, 'new new@ex.com')
+    expectCovered(terminal, 23)
+    await print(terminal, '\x1b[6;1H\x1b[3M')
+    expectCovered(terminal, 20)
+    await print(terminal, `\x1b[2;8r\x1b[8;1H\n\n\nin in@ex.com\x1b[2;1H\x1bM\x1bMup up@ex.com\x1b[r`)
+    expect(faults(terminal)).toEqual([])
+    expect(held(terminal).length).toBeGreaterThan(10)
+  })
+
+  it('holds no more decorations than emails after a thousand redraws', async () => {
+    const terminal = open({ cols: 80, rows: 24 })
+    await print(terminal, '\x1b[?1049h')
+    for (let redraw = 0; redraw < 1000; redraw++) {
+      terminal.write(`\x1b[H${lines(redraw, 10)}\x1b[6;1H\x1b[J${lines(redraw + 50, 4)}`)
+      if (redraw % 100 === 99) {
+        await print(terminal, '')
+        expectCovered(terminal, 9)
+      }
+    }
+  })
+})
+
+describe('terminal covers in xterm, as the pane is resized', () => {
+  it('covers every email on the normal screen as it narrows, widens, shortens and grows', async () => {
+    const terminal = open({ cols: 80, rows: 24, scrollback: 100 })
+    await print(terminal, `${lines(0, 60)}\r\n`)
+    expect(faults(terminal)).toEqual([])
+    for (const [cols, rows] of [[12, 24], [7, 9], [80, 24], [40, 40], [20, 5], [120, 30]] as const) {
+      terminal.resize(cols, rows)
+      await settled()
+      expect([cols, rows, faults(terminal)]).toEqual([cols, rows, []])
+      expect(emailCells(terminal).length).toBeGreaterThan(0)
+      await print(terminal, `${lines(100 + cols, 3)}\r\n`)
+      expect([cols, rows, faults(terminal)]).toEqual([cols, rows, []])
+    }
+    expect(held(terminal).length).toBeLessThanOrEqual(30)
+  })
+
+  it('covers every email on the alternate screen as it is resized', async () => {
+    const terminal = open({ cols: 80, rows: 24 })
+    await print(terminal, `\x1b[?1049h\x1b[H${lines(0, 24)}`)
+    for (const [cols, rows] of [[40, 10], [80, 24], [30, 30], [100, 12]] as const) {
+      terminal.resize(cols, rows)
+      await settled()
+      expect([cols, rows, faults(terminal)]).toEqual([cols, rows, []])
+      await print(terminal, `\x1b[H${lines(cols, rows)}`)
+      expectCovered(terminal, rows)
+    }
+  })
+})
+
+describe('terminal covers in xterm, as the scrollback is trimmed', () => {
+  it('covers every email while lines fall off a full scrollback, and holds no decoration of a trimmed line', async () => {
+    const terminal = open({ cols: 40, rows: 10, scrollback: 50 })
+    for (let chunk = 0; chunk < 40; chunk++) {
+      await print(terminal, `${lines(chunk * 7, 7)}\r\n`)
+      expect([chunk, faults(terminal)]).toEqual([chunk, []])
+      expect(held(terminal).length).toBeLessThanOrEqual(10)
+    }
+    expect(terminal.buffer.active.length).toBe(60)
+    expectCovered(terminal, 9)
+  })
+
+  it('covers every email on rows scrolled back to, while the lines above them are trimmed', async () => {
+    const terminal = open({ cols: 40, rows: 10, scrollback: 50 })
+    await print(terminal, `${lines(0, 80)}\r\n`)
+    terminal.scrollLines(-30)
+    await settled()
+    expectCovered(terminal, 10)
+    for (let chunk = 0; chunk < 12; chunk++) {
+      await print(terminal, `${lines(100 + chunk * 3, 3)}\r\n`)
+      expect([chunk, faults(terminal)]).toEqual([chunk, []])
+      expect(held(terminal).length).toBeLessThanOrEqual(10)
+    }
+    terminal.scrollToBottom()
+    await settled()
+    expectCovered(terminal, 9)
+  })
+})
+
+describe('terminal covers in xterm, over one line that fills the buffer', () => {
+  it('covers the email at the end of a line that fills an 80x24 alternate screen twice over', async () => {
+    const terminal = open({ cols: 80, rows: 24 })
+    await print(terminal, `\x1b[?1049h${'x'.repeat(80 * 24 * 2 - 9)} a@ex.com`)
+    const buffer = terminal.buffer.active
+    expect(Array.from({ length: buffer.length }, (_, line) => buffer.getLine(line)!.isWrapped)).toEqual(Array.from({ length: 24 }, () => true))
+    expectCovered(terminal, 1)
+  })
+
+  it('covers the email at the end of a line that fills the scrollback', async () => {
+    const terminal = open({ cols: 80, rows: 24, scrollback: 50 })
+    await print(terminal, `${'x'.repeat(80 * 200 - 9)} a@ex.com`)
+    const buffer = terminal.buffer.active
+    expect(buffer.length).toBe(74)
+    expect(buffer.getLine(0)!.isWrapped).toBe(true)
+    expectCovered(terminal, 1)
+    terminal.scrollLines(-10)
+    await settled()
+    expectCovered(terminal, 0)
+  })
+})
