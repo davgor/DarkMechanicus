@@ -114,6 +114,25 @@ it('tells every launch and exit listener past a failing one, and no listener onc
   expect(late).not.toHaveBeenCalled()
 })
 
+it('tells every turn-end listener past a failing one, once per idle of a Claude or OMP chat and never for Codex', async () => {
+  for (const kind of ['claude', 'omp'] as const) {
+    const r = rig(kind), chat = r.newChat()
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+    const turnEnded = vi.fn()
+    r.sessions.onTurnEnd(() => { throw new Error('turn listener failed') })
+    r.sessions.onTurnEnd(turnEnded)
+    await r.sessions.send(chat, { text: '[text] first' })
+    await eventually(() => turnEnded.mock.calls.length > 0)
+    expect(turnEnded).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: chat.id }))
+    await r.sessions.stop(chat)
+  }
+  const r = rig('codex'), chat = codexChat(r, '[text] hello'), turnEnded = vi.fn()
+  r.sessions.onTurnEnd(turnEnded)
+  await r.sessions.start(chat)
+  await eventually(() => r.sessions.snapshot(chat).status === 'idle')
+  expect(turnEnded).not.toHaveBeenCalled()
+})
+
 /**
  * The real Magos gate on the rig's sessions: a stub runner settling `verdict` (pending forever when omitted), or the
  * real runner over the fake CLI's arbiter mode when `real` is given.
