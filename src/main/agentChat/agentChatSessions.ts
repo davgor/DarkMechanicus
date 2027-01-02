@@ -219,6 +219,10 @@ export interface AgentChatSessions {
   onExit(listener: (chatId: string) => void): () => void
   /** Tells `listener` the chat id of every launch that has just started running (a new generation); the returned function stops that. */
   onLaunch(listener: (chatId: string) => void): () => void
+  /** Tells `listener` each Claude or OMP chat whose turn has just gone idle; the returned function stops that. */
+  onTurnEnd(listener: (chat: ChatRecord) => void): () => void
+  /** Tells `listener` each GUI chat whose process exits, with its record, however it ended; the returned function stops that. */
+  onChatExit(listener: (chat: ChatRecord) => void): () => void
 }
 interface Entry {
   chat: ChatRecord
@@ -392,7 +396,10 @@ class SessionManager {
   private closing = false
   /** `onExit` and `onLaunch` listeners: told each GUI process's exit and each launch that has started running. */
   private readonly exitListeners = new Set<(chatId: string) => void>()
+  private readonly chatExitListeners = new Set<(chat: ChatRecord) => void>()
   private readonly launchListeners = new Set<(chatId: string) => void>()
+  /** `onTurnEnd` listeners: told each Claude or OMP chat whose turn has just gone idle. */
+  private readonly turnListeners = new Set<(chat: ChatRecord) => void>()
   private disposing?: Promise<void>
 
   constructor(private readonly deps: AgentChatSessionsDeps) {}
@@ -426,6 +433,7 @@ class SessionManager {
       if (safe.status === 'idle') {
         entry.turnActive = false
         this.clearInterrupt(entry)
+        this.turnEnded(entry)
       }
       this.watchStall(entry)
     }
@@ -870,6 +878,7 @@ class SessionManager {
     void entry.ending.then(entry.completeClose, entry.rejectClose)
     // Told once per process, after `ending` is set, so a listener already sees the chat not running.
     this.tell(this.exitListeners, entry.chat.id)
+    this.tell(this.chatExitListeners, entry.chat)
     // Natural close can precede the transport's retained process-tree cleanup.
     void this.awaitCleanup(entry).catch(() => undefined)
     // Auth may require user/network time; it must never hold process shutdown open.
@@ -1281,11 +1290,15 @@ class SessionManager {
     this.firstTurn(entry, firstMessage)
     this.tell(this.launchListeners, entry.chat.id)
   }
-  /** A listener that throws never stands in the way of the exit or launch it is told of. */
-  private tell(listeners: ReadonlySet<(chatId: string) => void>, chatId: string): void {
+  /** A listener that throws never stands in the way of the exit, launch or turn end it is told of. */
+  private tell<T>(listeners: ReadonlySet<(told: T) => void>, told: T): void {
     for (const listener of listeners) {
-      try { listener(chatId) } catch { /* A listener's failure is its own. */ }
+      try { listener(told) } catch { /* A listener's failure is its own. */ }
     }
+  }
+  /** Tells the turn-end listeners of a Claude or OMP chat; a Codex turn end is never told. */
+  private turnEnded(entry: Entry): void {
+    if (entry.protocol !== 'codex') this.tell(this.turnListeners, entry.chat)
   }
   /** A desktop-control launch is a Skitarii chat's own fresh launch: never one already starting or running. */
   private assertComputerLaunch(chat: ChatRecord, computer: ComputerLaunch | undefined, reserved: Entry | undefined, previous: Entry | undefined): void {
@@ -1586,12 +1599,14 @@ class SessionManager {
     entry.grantIds.splice(index, 1)
     return true
   }
-  private listen(listeners: Set<(chatId: string) => void>, listener: (chatId: string) => void): () => void {
+  private listen<T>(listeners: Set<(told: T) => void>, listener: (told: T) => void): () => void {
     listeners.add(listener)
     return () => { listeners.delete(listener) }
   }
   onExit(listener: (chatId: string) => void): () => void { return this.listen(this.exitListeners, listener) }
   onLaunch(listener: (chatId: string) => void): () => void { return this.listen(this.launchListeners, listener) }
+  onTurnEnd(listener: (chat: ChatRecord) => void): () => void { return this.listen(this.turnListeners, listener) }
+  onChatExit(listener: (chat: ChatRecord) => void): () => void { return this.listen(this.chatExitListeners, listener) }
   async deleteChat(ref: ChatRef, remove: () => Promise<void>): Promise<void> {
     const chat = this.deps.store.getChat(ref)
     if (chat === null) return remove()
@@ -1671,5 +1686,6 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     generationOf: chatId => manager.generationOf(chatId), pidOf: chatId => manager.pidOf(chatId), isRunning: chatId => manager.isRunning(chatId),
     addComputerScreen: (chatId, bytes) => manager.addComputerScreen(chatId, bytes),
     attachGrant: (chatId, grantId) => manager.attachGrant(chatId, grantId), detachGrant: (chatId, grantId) => manager.detachGrant(chatId, grantId),
-    onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener) }
+    onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener),
+    onTurnEnd: listener => manager.onTurnEnd(listener), onChatExit: listener => manager.onChatExit(listener) }
 }

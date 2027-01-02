@@ -52,6 +52,8 @@ export default defineConfig(({ command }) => {
             workspaceOwner: 'src/main/desktop/workspaceOwner.ts',
             // The project utility's sync lane thread (`syncLane.ts`): reconcile on its own connection while the utility serves.
             syncLaneWorker: 'src/main/desktop/syncLaneWorker.ts',
+            // The usage collector's session reader thread (`sessionSamplesLane.ts`): parses one session's files off the main thread.
+            sessionSamplesWorker: 'src/main/usage/sessionSamplesWorker.ts',
             mcp: 'src/mcp/main.ts',
             // `cli` is the `dm` command: the same command table over a one-shot process.
             cli: 'src/cli/main.ts',
