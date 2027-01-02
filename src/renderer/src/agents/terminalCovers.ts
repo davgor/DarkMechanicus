@@ -229,15 +229,33 @@ function coversOf(buffer: IBuffer, rows: readonly Row[], range: Range, view: { t
 
 const keyOf = (line: number, { x, width }: Pick<Cover, 'x' | 'width'>, color: string): string => `${line} ${x} ${width} ${color}`
 
+/**
+ * Shows a cover's element on the alternate screen, over the cells of `place` in the row its marker is on. xterm hides
+ * the element there and no longer moves it, which leaves the cell's own colors to hide the letters: drawn in the
+ * cover's color on the cover's color, they still differ from it by a level where their edges are smoothed, enough to
+ * read them from a screenshot. The element is laid over `.xterm-screen`, which is as large as the rows and columns.
+ */
+function showOnAlternateScreen(terminal: CoveredTerminal, marker: IMarker, place: Pick<Cover, 'x' | 'width'>, element: HTMLElement): void {
+  const { cols, rows, buffer } = terminal
+  const row = marker.line - buffer.active.viewportY
+  if (buffer.active.type !== 'alternate' || row < 0 || row >= rows) return
+  element.style.display = 'block'
+  element.style.top = `${(row / rows) * 100}%`
+  element.style.height = `${100 / rows}%`
+  element.style.left = `${(place.x / cols) * 100}%`
+  element.style.width = `${(place.width / cols) * 100}%`
+}
+
 function draw(terminal: CoveredTerminal, { line, x, width }: Cover, color: string): DrawnCover {
   const { baseY, cursorY } = terminal.buffer.active
   const marker = terminal.registerMarker(line - baseY - cursorY)
-  // The letters take the cover's color too: the cell's background alone would leave them readable.
+  // The letters take the cover's color too: until the element is drawn over them, the cell's background alone would leave them readable.
   const decoration = terminal.registerDecoration({ marker, x, width, backgroundColor: color, foregroundColor: color, layer: 'top' })
   decoration?.onRender((element) => {
-    // Over an emoji, which keeps its own colors.
+    // Over the letters and the cursor, and over an emoji, which keeps its own colors.
     element.style.backgroundColor = color
     element.style.cursor = 'pointer'
+    showOnAlternateScreen(terminal, marker, { x, width }, element)
   })
   return { marker, decoration, x, width, color }
 }

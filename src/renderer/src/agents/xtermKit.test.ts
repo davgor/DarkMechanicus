@@ -40,9 +40,10 @@ class FakeDecoration {
     return { dispose: () => undefined }
   }
 
-  /** Draws it, as xterm does on its next frame. */
-  render(): HTMLElement {
+  /** Draws it, as xterm does on its next frame: shown (`block`), or hidden (`none`) off the visible rows and on the alternate screen. */
+  render(display: 'block' | 'none' = 'block'): HTMLElement {
     const element = document.createElement('div')
+    element.style.display = display
     for (const listener of this.rendered) listener(element)
     return element
   }
@@ -792,6 +793,40 @@ describe('xtermKit private details as the screen changes', () => {
     expect(covered()).toEqual([[1, 3, 8]])
     await print('\x1b[?1049l')
     expect(covered()).toEqual([[0, 0, 8]])
+  })
+})
+
+describe('xtermKit covers on the alternate screen, where xterm hides a decoration’s element and no longer moves it', () => {
+  /** Where the element of the one live cover is drawn, once xterm has rendered it hidden. */
+  const drawn = (): Partial<CSSStyleDeclaration> => {
+    const { display, top, left, width, height } = terminals[0]!.decorations.find(({ disposed }) => !disposed)!.render('none').style
+    return { display, top, left, width, height }
+  }
+
+  it('shows the element over the cover’s cells, so that nothing of the letters drawn under it is left', async () => {
+    openPrivate({ cols: 80, rows: 20 })
+    await print('\x1b[?1049h\x1b[5;1Hxx b@ex.com')
+    expect(covered()).toEqual([[4, 3, 8]])
+    expect(drawn()).toEqual({ display: 'block', top: '20%', left: '3.75%', width: '10%', height: '5%' })
+  })
+
+  it('moves the element with its row as a line above it is deleted, and places it again after a resize', async () => {
+    openPrivate({ cols: 80, rows: 20 })
+    await print('\x1b[?1049h\x1b[5;1Hxx b@ex.com\x1b[1;1H\x1b[M')
+    expect(covered()).toEqual([[3, 3, 8]])
+    expect(drawn()).toMatchObject({ display: 'block', top: '15%' })
+    Object.assign(terminals[0]!, { cols: 40, rows: 10 })
+    terminals[0]!.screen.resize(40, 10)
+    await settled()
+    expect(drawn()).toEqual({ display: 'block', top: '30%', left: '7.5%', width: '20%', height: '10%' })
+  })
+
+  it('leaves the element to xterm on the normal screen, shown or scrolled out of view', async () => {
+    openPrivate()
+    await print('a@ex.com')
+    const [cover] = terminals[0]!.decorations
+    expect(cover!.render('block').style).toMatchObject({ display: 'block', top: '', left: '', width: '', height: '' })
+    expect(cover!.render('none').style).toMatchObject({ display: 'none', top: '' })
   })
 })
 
