@@ -349,6 +349,18 @@ describe('agent chat wiring: a prompt is queued once per chat', () => {
   })
 })
 
+describe('agent chat wiring: the processes of the hosted chats', () => {
+  it('lists each running terminal and GUI chat with its pid, and drops a terminal that exited', async () => {
+    const state = open(), terminal = state.terminalChat(), gui = magosChat(state)
+    const { pty, pid } = await startTerminal(state.terminals, terminal)
+    await state.wiring.agentChats.start(gui)
+    expect(state.wiring.terminals.processes()).toEqual([{ chat: { folder: terminal.folder, id: terminal.id }, pid }])
+    expect(state.wiring.agentChats.processes()).toEqual([{ chat: { folder: gui.folder, id: gui.id }, pid: state.wiring.agentChats.pidOf(gui.id) }])
+    pty.exit()
+    await vi.waitFor(() => expect(state.wiring.terminals.processes()).toEqual([]), { timeout: 5_000 })
+  })
+})
+
 const siteItem = (chatId: string, promptId: string, title: string): AttentionItem =>
   ({ chatId, promptId, kind: 'site', threadId: null, callsign: null, arbitration: 'off', title, shown: true })
 const attentionPushes = (state: ReturnType<typeof app>) => state.gui.pushes.filter(event => event.type === 'attention')
