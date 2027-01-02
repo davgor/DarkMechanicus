@@ -8,7 +8,7 @@
 #                               then invokes its button named B; answers with the buttons seen and the click time
 #   {"op":"tree","pid":P}       P's descendant processes (pid, parent, name, start), each Windows PowerShell child
 #                               classed by the bundled source its -EncodedCommand runs (`esc-hook`, `mutex-probe`,
-#                               `agent-job`, else `other`); no command line is ever answered
+#                               `desktop-helper`, `agent-job`, else `other`); no command line is ever answered
 #   {"op":"hide","pid":P,"hwnd":H}  hides P's top-level window H (ShowWindow SW_HIDE), as something outside the app
 #                               would; answers the epoch ms right after the call
 #   {"op":"activate","pid":P,"x":X,"y":Y}  one SendInput left click at physical point X,Y, only when the window under
@@ -211,6 +211,7 @@ function Kind-Of($process) {
   $source = [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1]))
   if ($source.Contains('DmEscHook')) { return 'esc-hook' }
   if ($source.Contains('DmMutexProbe')) { return 'mutex-probe' }
+  if ($source.Contains('DmDesktopHelper')) { return 'desktop-helper' }
   if ($source.Contains('OwnedAgentJob')) { return 'agent-job' }
   return 'other'
 }

@@ -632,9 +632,15 @@ describe('antigravity steps (DM-1413)', () => {
     for (const agent of ['claude', 'omp', 'codex']) expect(parseArgs(['--out', 'x', '--agent', agent]).keys.filter((key) => key.startsWith('antigravity-'))).toEqual([])
   })
 
+  it('runs the desktop border step only when named and alone, since the other steps replace the native dialog it answers', () => {
+    expect(parseArgs(['--out', 'x', '--steps', 'antigravity-desktop-border'])).toMatchObject({ agent: 'antigravity', keys: ['ready', 'antigravity-desktop-border'] })
+    expect(() => parseArgs(['--out', 'x', '--steps', 'antigravity-chat,antigravity-desktop-border']))
+      .toThrow('antigravity-desktop-border answers the real native dialog: run it without the other antigravity steps.')
+  })
+
   it('refuses an unknown step, another fake\'s step and an antigravity step under another agent', () => {
     expect(() => parseArgs(['--out', 'x', '--agent', 'antigravity', '--steps', 'antigravity-nope'])).toThrow('Unknown step(s) antigravity-nope')
-    expect(() => parseArgs(['--out', 'x', '--agent', 'antigravity', '--steps', 'stream'])).toThrow(`--agent antigravity runs only ready, ${STEPS.join(', ')}; stream drive another fake.`)
+    expect(() => parseArgs(['--out', 'x', '--agent', 'antigravity', '--steps', 'stream'])).toThrow(`--agent antigravity runs only ready, ${STEPS.join(', ')}, antigravity-desktop-border; stream drive another fake.`)
     for (const agent of ['claude', 'omp']) expect(() => parseArgs(['--out', 'x', '--agent', agent, '--steps', 'antigravity-chat'])).toThrow('antigravity-chat drive the antigravity fake: use --agent antigravity.')
   })
 
@@ -1715,10 +1721,10 @@ describe('desktop steps: processes and kill timings', () => {
   it('find the controlling tree under main\'s job supervisor, and main\'s hook helpers and probes', () => {
     const processes = [
       { pid: 11, ppid: 1, kind: 'mutex-probe' }, { pid: 12, ppid: 1, kind: 'esc-hook' }, { pid: 13, ppid: 1, kind: 'agent-job' },
-      { pid: 14, ppid: 13, kind: 'other' }, { pid: 15, ppid: 14, kind: 'other' }, { pid: 16, ppid: 15, kind: 'other' },
+      { pid: 14, ppid: 13, kind: 'other' }, { pid: 15, ppid: 14, kind: 'other' }, { pid: 16, ppid: 15, kind: 'other' }, { pid: 17, ppid: 1, kind: 'desktop-helper' },
       { pid: 20, ppid: 1, kind: 'agent-job' }, { pid: 21, ppid: 20, kind: 'other' }
     ]
-    expect(ownerProcesses(processes, { appPid: 1, fakePid: 15 })).toEqual({ supervisor: 13, tree: [13, 14, 15, 16], hooks: [12], probes: [11] })
+    expect(ownerProcesses(processes, { appPid: 1, fakePid: 15 })).toEqual({ supervisor: 13, tree: [13, 14, 15, 16], hooks: [12], probes: [11], helpers: [17] })
     expect(() => ownerProcesses(processes, { appPid: 1, fakePid: 99 })).toThrow('runs under no job supervisor of the app 1')
     expect(() => ownerProcesses([{ pid: 5, ppid: 6, kind: 'other' }, { pid: 6, ppid: 5, kind: 'other' }], { appPid: 1, fakePid: 5 })).toThrow('no job supervisor')
   })

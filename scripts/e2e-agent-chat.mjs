@@ -56,6 +56,9 @@
  * and with `antigravity-wait` the ten-minute wait lasts 3 s. On macOS the wrapper ends the app at Electron's `quit` event
  * (`endAtQuit`) and the harness ends a helper that outlives it; each forced end is in the verdict's `forcedEnds`. The
  * verdict also names the `commit` the harness ran at and how many files were `uncommitted`.
+ * `antigravity-desktop-border` (DM-1249) runs only when named, on Windows and without the other antigravity steps: an
+ * Antigravity chat takes desktop control through the real native dialog, the toggle, the badge and the border with its
+ * note are captured, and Stop takes the border away. CI Checks runs it on a dispatch (`antigravity-desktop-windows`).
  *
  * The `polish-*` steps (the polished GUI chat: role picker, composer, Copy, multi-question forms, `Worked for`, untrack)
  * run only when named: `polish-picker` starts the chat the others drive, and `polish-untrack` seeds a second fixture
@@ -566,9 +569,9 @@ function createSession(out, exe, agent = 'claude', { keys = [], rehearse = false
   }
 }
 
-/** An antigravity run's dialog and clock seams (`installSeams`); null for any other run. */
+/** An antigravity run's dialog and clock seams (`installSeams`); null for any other run, and for its desktop step, which answers the real native dialog. */
 function antigravitySeams(root, keys) {
-  if (!keys.some((key) => STEPS[key].antigravity)) return null
+  if (!keys.some((key) => STEPS[key].antigravity && !STEPS[key].desktop)) return null
   return { log: join(root, 'dialogs.jsonl'), plans: join(root, 'dialog-plans.jsonl'), waitMs: keys.includes('antigravity-wait') ? SHORT_WAIT_MS : null }
 }
 
@@ -6128,7 +6131,8 @@ export function computerEnabled(overlay) {
 
 /**
  * The controlling chat's processes in the app's process tree (the helper's `tree` answer): the job supervisor main
- * spawned over the fake OMP process `fakePid` with everything under it, and main's ESC hook helpers and mutex probes.
+ * spawned over the fake agent process `fakePid` with everything under it, and main's ESC hook helpers, mutex probes and
+ * desktop helpers (an Antigravity owner's).
  */
 export function ownerProcesses(processes, { appPid, fakePid }) {
   const byPid = new Map(processes.map((entry) => [entry.pid, entry]))
@@ -6138,11 +6142,11 @@ export function ownerProcesses(processes, { appPid, fakePid }) {
     seen.add(supervisor.pid)
     supervisor = byPid.get(supervisor.ppid)
   }
-  if (supervisor === undefined || seen.has(supervisor.pid)) throw new Error(`The fake OMP process ${fakePid} runs under no job supervisor of the app ${appPid}.`)
+  if (supervisor === undefined || seen.has(supervisor.pid)) throw new Error(`The fake agent process ${fakePid} runs under no job supervisor of the app ${appPid}.`)
   const tree = [supervisor.pid]
   for (let index = 0; index < tree.length; index++) tree.push(...processes.filter((entry) => entry.ppid === tree[index]).map((entry) => entry.pid))
   const of = (kind) => processes.filter((entry) => entry.kind === kind && entry.ppid === appPid).map((entry) => entry.pid)
-  return { supervisor: supervisor.pid, tree, hooks: of('esc-hook'), probes: of('mutex-probe') }
+  return { supervisor: supervisor.pid, tree, hooks: of('esc-hook'), probes: of('mutex-probe'), helpers: of('desktop-helper') }
 }
 
 const tenth = (ms) => Math.round(ms * 10) / 10
@@ -6532,22 +6536,37 @@ function fakeOwnerLaunch(session, chat) {
   return { pid: live.launch.pid, argv: entry.argv }
 }
 
-/**
- * The controlling chat's processes once control is active: its one live agent (the fake's log names it, or the
- * session's `agentLaunches.owner` for the live desktop smoke's real omp), whose `--config` overlay must turn computer
- * use on as main wrote it; the job supervisor over it and everything under it; main's ESC hook helper and mutex probe.
- * The helper watches each, so its exit time stays readable.
- */
-async function ownerOf(session, chat) {
-  const launch = (session.agentLaunches?.owner ?? fakeOwnerLaunch)(session, chat)
+/** The run's one live `agy acp` fake, which serves its one GUI chat: agy's argv names no chat. */
+function agyOwnerLaunch(session) {
+  const live = antigravityLaunches(readLog(session)).gui.filter((launch) => isAlive(launch.pid))
+  if (live.length !== 1) throw new Error(`Expected one live agy acp: ${JSON.stringify(live)}`)
+  return live[0]
+}
+
+/** The chat's computer folder beside the `--config` overlay of an OMP launch, which must turn computer use on as main wrote it. */
+function ompComputerDir(launch) {
   const config = launch.argv[launch.argv.indexOf('--config') + 1]
   if (!computerEnabled(readFileSync(config, 'utf8'))) throw new Error(`The controlling launch's --config overlay ${config} does not turn computer use on.`)
+  return join(dirname(config), 'computer')
+}
+
+/**
+ * The controlling chat's processes once control is active: its one live agent (the fake's log names it, or the
+ * session's `agentLaunches.owner` for the live desktop smoke's real omp); the job supervisor over it and everything
+ * under it; main's ESC hook helper and mutex probe; and for Antigravity main's one desktop helper, where an OMP launch
+ * has its computer folder instead. The helper watches each, so its exit time stays readable.
+ */
+async function ownerOf(session, chat) {
+  const agy = session.agent === 'antigravity'
+  const launch = (session.agentLaunches?.owner ?? (agy ? agyOwnerLaunch : fakeOwnerLaunch))(session, chat)
+  const computerDir = agy ? null : ompComputerDir(launch)
   const appPid = session.child.pid
   const { processes } = await session.dialogs.request({ op: 'tree', pid: appPid })
   const owner = ownerProcesses(processes, { appPid, fakePid: launch.pid })
   if (owner.hooks.length !== 1) throw new Error(`Expected one ESC hook helper under the app: ${JSON.stringify(processes)}`)
-  for (const pid of [...owner.tree, ...owner.hooks, ...owner.probes]) await session.dialogs.request({ op: 'watch', pid }).catch(() => null)
-  return { fakePid: launch.pid, computerDir: join(dirname(config), 'computer'), ...owner }
+  if (owner.helpers.length !== (agy ? 1 : 0)) throw new Error(`Expected ${agy ? 'one desktop helper' : 'no desktop helper'} under the app: ${JSON.stringify(processes)}`)
+  for (const pid of [...owner.tree, ...owner.hooks, ...owner.probes, ...owner.helpers]) await session.dialogs.request({ op: 'watch', pid }).catch(() => null)
+  return { fakePid: launch.pid, computerDir, ...owner }
 }
 
 /**
@@ -6569,7 +6588,7 @@ async function enableControl(session, signal, { chat, via }) {
   await until(session, signal, desktopPhase, chat.folder, chat.id, 'active')
   const owner = await ownerOf(session, chat)
   desktop.owner = { chat, since, ...owner }
-  return { dialog: { buttons: dialog.buttons, clicked: dialog.clicked, png }, owner: { fakePid: owner.fakePid, supervisor: owner.supervisor, tree: owner.tree, hooks: owner.hooks } }
+  return { dialog: { buttons: dialog.buttons, clicked: dialog.clicked, png }, owner: { fakePid: owner.fakePid, supervisor: owner.supervisor, tree: owner.tree, hooks: owner.hooks, helpers: owner.helpers } }
 }
 
 /** `promise`, or the step's abort once its deadline passes. */
@@ -6679,21 +6698,23 @@ export function fakeShotsIn(dir, since = 0) {
 
 /** Screenshots the fake left: the chat's computer folder, and any `omp-computer-*.png` in the run's isolated TEMP. */
 function computerLeftovers(session, owner) {
-  return [...(existsSync(owner.computerDir) ? [owner.computerDir] : []), ...fakeShotsIn(session.env.TEMP)]
+  return [...(owner.computerDir !== null && existsSync(owner.computerDir) ? [owner.computerDir] : []), ...fakeShotsIn(session.env.TEMP)]
 }
 
 /**
- * After an end: no overlay window is listed; the hook helper has exited; no key reached the fixture after the kill was
+ * After an end: no overlay window is listed; the hook helper and any desktop helper have exited; no key reached the fixture after the kill was
  * triggered (`since`), so none after the tree ended; main logged no injected key after the exit; the chat's computer
  * folder and every fake screenshot are gone; and the lock is lifted. The owner is then cleared.
  */
 async function afterEnd(session, signal, since) {
   const owner = session.desktop.owner
   await windowsWhere(session, signal, (list) => ({ ok: overlayRows(list, session.child.pid).length === 0 }))
-  const hook = await waitFor(async () => {
-    const answer = await session.dialogs.request({ op: 'exitTime', pid: owner.hooks[0] })
+  const exitOf = (pid) => waitFor(async () => {
+    const answer = await session.dialogs.request({ op: 'exitTime', pid })
     return answer.exited && answer
   }, signal)
+  const hook = await exitOf(owner.hooks[0])
+  for (const pid of owner.helpers) await exitOf(pid)
   const late = keysAfter(session.desktop.fixture.read(), since)
   if (late.length > 0) throw new Error(`Keys reached the fixture after the kill: ${JSON.stringify(late)}`)
   if (injectedAfterExit(session)) throw new Error('Main logged an injected key after the controlling process exited.')
@@ -6717,7 +6738,8 @@ async function ensureOff(session, signal) {
 
 /**
  * The whole desktop (`screen.ps1`) cropped to the fixture window at the top centre, where the overlay's border and
- * note lie over it. The full capture is deleted unread: it may show other windows.
+ * note lie over it. The full capture is deleted unread, as it may show a person's other windows; on a GitHub runner,
+ * whose desktop is nobody's, it is kept beside the crop as `<name>-full.png` and shows the whole border.
  */
 async function captureOverlay(session, signal, name) {
   const full = join(session.root, 'desktop-full.png')
@@ -6726,6 +6748,7 @@ async function captureOverlay(session, signal, name) {
   const { x, y, width, height } = session.desktop.fixture.read().bounds.physical
   const area = ['-X', String(x - shot.virtual.x), '-Y', String(y - shot.virtual.y), '-W', String(width), '-H', String(height)]
   const cropped = await desktopProbe(session, 'crop.ps1', ['-In', full, '-Out', join(session.out, name), ...area], signal)
+  if (process.env.GITHUB_ACTIONS === 'true') copyFileSync(full, join(session.out, name.replace(/\.png$/, '-full.png')))
   rmSync(full, { force: true })
   return { file: name, png: `${cropped.width}x${cropped.height}`, fixture: { x, y, width, height }, captureMs: shot.captureMs }
 }
@@ -6738,7 +6761,11 @@ async function captureOverlay(session, signal, name) {
  */
 async function desktopEnable(session, signal) {
   const fixture = await desktopFixture(session, signal)
-  const chat = await desktopChat(session, signal)
+  return enabledFromHeader(session, signal, { fixture, chat: await desktopChat(session, signal) })
+}
+
+/** Control turned on from the shown chat's header toggle, with the toggle, the overlay over `fixture` and the badge captured. */
+async function enabledFromHeader(session, signal, { fixture, chat }) {
   await page(session, installDesktopRecorder)
   const off = await until(session, signal, desktopHeaderShows, chat.id, 'off')
   const offShots = await captureBothSizes(session, signal, 'e2e-desktop-off')
@@ -6749,6 +6776,28 @@ async function desktopEnable(session, signal) {
   return {
     chat, fixture: { pid: fixture.pid, title: fixture.title }, header: { off: off.off, badge: header.badge, stop: header.stop }, ...enabled,
     windows: { overlays: listed.overlays, fixtureZ: listed.fixtureZ }, overlay, screenshots: [...offShots, ...await captureBothSizes(session, signal, 'e2e-desktop-on')]
+  }
+}
+
+/**
+ * Antigravity desktop border (DM-1249): an Antigravity GUI chat takes control from its header toggle as desktop 1 does,
+ * with main's desktop helper running, and the overlay names an Antigravity agent. The header's Stop then ends control:
+ * every process of it exits, no overlay window is listed and the same part of the screen is captured without the border.
+ */
+async function antigravityDesktopBorder(session, signal) {
+  const fixture = await desktopFixture(session, signal)
+  await lockCheckFree(session, signal)
+  const { chat: opened } = await openAntigravityChat(session, signal, DESKTOP_CHAT_PROMPT)
+  const chat = { id: opened.id, folder: session.folderPath, sessionId: opened.sessionId }
+  const enabled = await enabledFromHeader(session, signal, { fixture, chat })
+  const { clickedAt } = await until(session, signal, clickDesktopButton, chat.id, 'Stop desktop control')
+  const end = await waitFor(() => desktopEnd(desktopRecordsOf(session), chat.id, clickedAt), signal)
+  if (end.reason !== 'stop') throw new Error(`Control ended with ${end.reason}, not stop: ${JSON.stringify(end)}`)
+  const after = await afterEnd(session, signal, clickedAt)
+  const header = await until(session, signal, desktopHeaderShows, chat.id, 'Ended: ')
+  return {
+    enabled, end: { reason: end.reason, overlayClosedMs: end.overlayClosedMs, treeExitedMs: end.treeExitedMs }, ...after, header: header.ended,
+    overlayGone: await captureOverlay(session, signal, 'e2e-desktop-overlay-gone.png'), screenshots: await captureBothSizes(session, signal, 'e2e-desktop-ended')
   }
 }
 
@@ -8171,6 +8220,8 @@ const STEPS = {
     ]
   },
   'antigravity-terminal-tools': { name: 'antigravity-terminal-tools', run: antigravityTerminalTools, antigravity: true, deadlineMs: 20_000 },
+  // Only when named, on Windows and alone: it answers the real native dialog, which the other steps' seams replace (DM-1249).
+  'antigravity-desktop-border': { name: 'antigravity-desktop-border', run: antigravityDesktopBorder, antigravity: true, desktop: true, deadlineMs: 90_000 },
   // The live Codex smoke (DM-1104): run only with --live, on the person's real, signed-in Codex Desktop CLI, which
   // live-codex-find connects. Fixed bounds that together stay inside the run's 30 minutes; never raised, never retried.
   'live-codex-find': { name: 'live-codex-find', run: liveFind, codex: true, live: true, deadlineMs: 60_000 },
@@ -8366,6 +8417,8 @@ function refuseOwnKind(keys, agent, kind) {
   if (other.length > 0) throw new Error(`--agent ${kind} runs only ${['ready', ...ownSteps(kind)].join(', ')}; ${other.join(', ')} drive another fake.`)
   const own = agent === kind ? [] : keys.filter((key) => STEPS[key][kind])
   if (own.length > 0) throw new Error(`${own.join(', ')} drive the ${kind} fake: use --agent ${kind}.`)
+  const desktop = agent === kind ? keys.filter((key) => STEPS[key].desktop) : []
+  if (desktop.length > 0 && keys.some((key) => key !== 'ready' && !STEPS[key].desktop)) throw new Error(`${desktop.join(', ')} answers the real native dialog: run it without the other ${kind} steps.`)
 }
 
 /**
@@ -8386,14 +8439,14 @@ function refuseOtherKind(keys, agent) {
 
 /**
  * The steps to run: `--steps`, else every step but the polish, image, coord, model, browser, repair, antics, codex,
- * antigravity and desktop ones (only OMP_STEPS for `--agent omp`, every step of its kind for `--agent codex` or
- * `antigravity`); unknown ones are refused, as are those the selected fake cannot drive. A list that neither starts the
+ * antigravity and desktop ones (only OMP_STEPS for `--agent omp`, every step of its kind but a desktop one for
+ * `--agent codex` or `antigravity`); unknown ones are refused, as are those the selected fake cannot drive. A list that neither starts the
  * app nor names `ready` gets `ready` first.
  */
 function stepKeys(requested, agent) {
   const groups = ['polish', 'image', 'skitarii', 'browser', 'repair', 'antics', 'codex', 'antigravity', 'desktop']
   const unnamed = Object.keys(STEPS).filter((key) => !groups.some((group) => STEPS[key][group]))
-  const defaults = { claude: unnamed, omp: OMP_STEPS, codex: ownSteps('codex'), antigravity: ownSteps('antigravity') }[agent]
+  const defaults = { claude: unnamed, omp: OMP_STEPS, codex: ownSteps('codex'), antigravity: ownSteps('antigravity').filter((key) => !STEPS[key].desktop) }[agent]
   const keys = requested?.split(',') ?? defaults
   const unknown = keys.filter((key) => !Object.hasOwn(STEPS, key))
   if (unknown.length > 0) throw new Error(`Unknown step(s) ${unknown.join(', ')}; known: ${Object.keys(STEPS).join(', ')}`)
