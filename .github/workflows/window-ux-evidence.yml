@@ -1,0 +1,31 @@
+# Temporary, on evidence branches only: never merged. Captures DM-1361's private-details states with made-up data.
+name: Window UX evidence
+
+on:
+  push:
+    branches: ['evidence/window-ux-**']
+
+permissions:
+  contents: read
+
+jobs:
+  private-window:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node node_modules/electron/install.js
+      - name: Capture private details in the window
+        run: node --import tsx scripts/native/privateDetailsEvidence.mjs out/private-details
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: private-window-windows-latest
+          path: out/private-details/
+          if-no-files-found: error
