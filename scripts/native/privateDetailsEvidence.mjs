@@ -2,14 +2,15 @@
  * Captures private-details mode in the built app, on macOS and Windows, with a disposable profile and made-up people.
  * Run after `npm run build`: node --import tsx scripts/native/privateDetailsEvidence.mjs [output directory]
  *
- * Each image is taken only after the window side (privateDetailsWindow.cjs) checked that bars are there, or are not.
+ * Each image is taken only after the window side (privateDetailsWindow.cjs) checked that bars are there, or are not. A run
+ * that fails leaves the images taken so far, `manifest.json` and the reason, `error.txt`, in the output directory.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { devNull, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { openWorkspace } from '../../src/core/workspace.ts'
@@ -35,16 +36,23 @@ const COMMITS = [
     `Built in /Users/sam/forge/gear and sent to orders@rivers.example.\n\nThe old key ${KEY} no longer works.\nThe printer is at 192.168.4.20.`]
 ]
 
+/** The commits' dates, a day apart and long past, so the History shows a date and not an age that changes meanwhile. */
+const commitDate = (index) => new Date(Date.UTC(2026, 0, 5 + index, 12)).toISOString()
+
 function commitAll(folder) {
+  // An empty file: git for Windows cannot open the null device as its configuration.
+  const noConfig = join(root, 'empty.gitconfig')
+  writeFileSync(noConfig, '')
   const git = (args, person = {}) => execFileSync('git', ['-C', folder, ...args], {
-    env: { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', ...person }, windowsHide: true
+    env: { ...process.env, GIT_CONFIG_GLOBAL: noConfig, GIT_CONFIG_NOSYSTEM: '1', ...person }, windowsHide: true
   })
   git(['init', '--quiet', '--initial-branch=main'])
-  for (const [name, email, summary, body] of COMMITS) {
+  for (const [index, [name, email, summary, body]] of COMMITS.entries()) {
+    const date = commitDate(index)
     writeFileSync(join(folder, 'gear.txt'), `${summary}\n`)
     git(['add', 'gear.txt'])
     git(['commit', '--quiet', '-m', summary, '-m', body],
-      { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email })
+      { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_AUTHOR_DATE: date, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email, GIT_COMMITTER_DATE: date })
   }
 }
 
@@ -95,11 +103,26 @@ function appEnv() {
 
 /** Stops the app this script started, and on Windows the helpers under it, which there outlive their parent. */
 async function stop(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return
+  // One that never started has no process to stop, and no exit to wait for.
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return
   const exited = once(child, 'exit')
   if (process.platform === 'win32') spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true })
   else child.kill('SIGKILL')
   await exited
+}
+
+/** Keeps why the run failed beside the images taken so far. */
+function saveError(error) {
+  writeFileSync(join(output, 'error.txt'), `${error.stack ?? error}\n`)
+}
+
+/** Deletes the disposable profile. A file Windows still holds is reported, and never hides how the run went. */
+function removeRoot() {
+  try {
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  } catch (error) {
+    console.warn(`The disposable profile ${root} could not be deleted: ${error.message}`)
+  }
 }
 
 /** Runs the app until it reports its captures; rejects when it fails, exits first or takes over three minutes. */
@@ -111,6 +134,10 @@ async function captureWindow() {
   try {
     const [report] = await Promise.race([once(child, 'message', { signal: AbortSignal.timeout(180_000) }), exited.then((result) => [result])])
     assert(report.ok, report.error)
+  } catch (error) {
+    // Before the app is stopped, so a stop that hangs cannot lose the reason.
+    saveError(error)
+    throw error
   } finally {
     await stop(child)
   }
@@ -118,11 +145,15 @@ async function captureWindow() {
 
 try {
   mkdirSync(output, { recursive: true })
+  for (const stale of ['error.txt', 'manifest.json', `failure-${process.platform}.png`]) rmSync(join(output, stale), { force: true })
   await seed()
   await captureWindow()
   const { captures, cost } = JSON.parse(readFileSync(join(output, 'manifest.json'), 'utf8'))
   console.log(`Captured ${captures.map(({ file }) => file).join(', ')} into ${output}`)
   console.log('Cost on a chat, by its messages:', cost)
+} catch (error) {
+  saveError(error)
+  throw error
 } finally {
-  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  removeRoot()
 }
