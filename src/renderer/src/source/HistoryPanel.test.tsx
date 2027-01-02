@@ -267,6 +267,85 @@ describe('a commit diff', () => {
   })
 })
 
+describe('History reads that fail or are held back', () => {
+  const boom = { ok: false, error: { code: 'git_failed', message: 'object file is empty' } } as const
+
+  it('says why a commit’s files cannot be read, and still reads those of another commit', async () => {
+    const read = git.getCommitFiles.bind(git)
+    git.getCommitFiles = (folder, oid) => (oid === commit(1).oid ? Promise.resolve(boom) : read(folder, oid))
+    await select()
+    expect(within(screen.getByLabelText('Commit')).getByRole('alert').textContent).toBe('object file is empty')
+    fireEvent.click(screen.getByRole('button', { name: /^Commit number 2/ }))
+    await settle()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText('This commit changes no files.')).toBeTruthy()
+  })
+
+  it('says why a file’s diff cannot be read, and keeps the commit’s files', async () => {
+    git.getCommitDiff = () => Promise.resolve(boom)
+    await select()
+    fireEvent.click(screen.getByRole('button', { name: /README\.md/ }))
+    await settle()
+    expect(screen.getByRole('alert').textContent).toBe('object file is empty')
+    expect(within(screen.getByRole('list', { name: 'Changed files' })).getAllByRole('listitem')).toHaveLength(2)
+  })
+
+  it('reads a large diff only once the person asks to see it anyway', async () => {
+    const read = git.getCommitDiff.bind(git)
+    git.getCommitDiff = async (folder, request) => {
+      const answer = await read(folder, request)
+      if (request.force) return answer
+      return { ok: true, data: { path: request.path, oldPath: null, oldMode: null, newMode: null, hash: 'h', kind: 'too_large', bytes: 3_000_000 } }
+    }
+    await select()
+    fireEvent.click(screen.getByRole('button', { name: /README\.md/ }))
+    await settle()
+    expect(screen.queryByText('readme line')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show anyway' }))
+    await settle()
+    expect(screen.getByText('readme line')).toBeTruthy()
+  })
+})
+
+describe('the History list: rows and later pages', () => {
+  it('opens the commit menu on a right click, in place of the browser’s own', async () => {
+    git.setState(FOLDER, repoState(FOLDER))
+    git.setHistory(FOLDER, [commit(1), commit(2)])
+    await mount()
+    await openHistory()
+    expect(fireEvent.contextMenu(screen.getByRole('button', { name: /^Commit number 2/ }))).toBe(false)
+    expect(screen.getAllByRole('menu').map((menu) => menu.getAttribute('aria-label'))).toEqual(['Actions for Commit number 2'])
+  })
+
+  it('dates a commit of over 30 days by its day, and one whose date cannot be read not at all', async () => {
+    const old = new Date(Date.now() - 31 * 86_400_000)
+    git.setState(FOLDER, repoState(FOLDER))
+    git.setHistory(FOLDER, [commit(29 * 24), commit(2, { authoredAt: old.toISOString() }), commit(3, { authoredAt: '' })])
+    await mount()
+    await openHistory()
+    const dates = within(screen.getByRole('list', { name: 'Commits' })).getAllByRole('listitem')
+      .map((row) => row.querySelector('.history-meta')?.textContent)
+    expect(dates).toEqual(['Ada · 29d ago', `Ada · ${old.toLocaleDateString()}`, 'Ada · '])
+  })
+
+  it('keeps the commits it has when the next page fails, says why, and does not ask on every scroll', async () => {
+    git.setState(FOLDER, repoState(FOLDER))
+    git.setHistory(FOLDER, Array.from({ length: 150 }, (_, index) => commit(index + 1)))
+    await mount()
+    await openHistory()
+    const failing = vi.fn(() => Promise.resolve({ ok: false, error: { code: 'git_failed', message: 'pack is missing' } } as const))
+    git.getHistory = failing
+    const list = screen.getByTestId('commit-scroll')
+    fireEvent.scroll(list)
+    await settle()
+    expect(within(list).getByRole('alert').textContent).toBe('pack is missing')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(100)
+    fireEvent.scroll(list)
+    await settle()
+    expect(failing).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('History with private details hidden', () => {
   afterEach(() => {
     act(() => setPrivateMode({ state: 'off' }))

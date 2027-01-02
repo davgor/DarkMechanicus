@@ -9,6 +9,7 @@ import { agentChatScenarios } from '../agentChat/__mocks__/agentChatScenario'
 import { AgentChat } from '../agentChat/AgentChat'
 import { ToastProvider } from '../app/toasts'
 import { KeyboardProvider } from '../keyboard/KeyboardProvider'
+import { usePrivateSwitch } from '../privacy/usePrivateSwitch'
 import { installHighlights } from '../privacy/__mocks__/fakeHighlights'
 import { PrivateBadge, PrivateDetails } from '../privacy/PrivateDetails'
 import { AppearanceProvider } from './appearance'
@@ -222,5 +223,40 @@ describe('Settings → Appearance: a private-details change that is not saved', 
     expect(screen.getByText('Private details are still hidden: the change was not saved. disk full')).toBeTruthy()
     expect(box.checked).toBe(true)
     expect(badge()).toBeTruthy()
+  })
+})
+
+describe('Settings → Appearance: choices before the settings are read, or made twice', () => {
+  it('saves nothing for a private-details flip before the settings are read, and flips normally after', async () => {
+    let answer = (): void => undefined
+    vi.spyOn(dm.settings, 'getAppearance').mockImplementationOnce(() => new Promise((resolve) => {
+      answer = () => resolve({ ok: true, data: DEFAULT_APPEARANCE_SETTINGS })
+    }))
+    let current!: ReturnType<typeof usePrivateSwitch>
+    function Probe(): null {
+      current = usePrivateSwitch()
+      return null
+    }
+    render(<ToastProvider scheduler={new ManualScheduler()}><AppearanceProvider><Probe /></AppearanceProvider></ToastProvider>)
+    act(() => current.flip())
+    await settle()
+    expect([current.on, current.saving, dm.settings.savedAppearance]).toEqual([null, false, []])
+    expect(screen.queryByText(/the change was not saved/)).toBeNull()
+    await act(async () => answer())
+    await settle()
+    act(() => current.flip())
+    await settle()
+    expect([current.on, dm.settings.savedAppearance]).toEqual([true, [HIDDEN]])
+  })
+
+  it('saves a backdrop once when it is picked again while the first pick is saved', async () => {
+    await mount()
+    await act(async () => {
+      fireEvent.click(radio(/^Gradient/))
+      fireEvent.click(radio(/^Gradient/))
+    })
+    await settle()
+    expect(dm.settings.savedAppearance).toEqual([{ ...DEFAULT_APPEARANCE_SETTINGS, backdrop: 'gradient' }])
+    expect(radio(/^Gradient/).checked).toBe(true)
   })
 })

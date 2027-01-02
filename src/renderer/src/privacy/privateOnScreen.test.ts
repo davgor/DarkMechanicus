@@ -277,3 +277,59 @@ describe('failures', () => {
     expect(document.documentElement.hasAttribute('data-private-blind')).toBe(true)
   })
 })
+
+describe('the tooltip as the pointer moves', () => {
+  const move = (target: EventTarget, clientX = 10) => target.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX, clientY: 10 }))
+  const tips = () => [...document.querySelectorAll('[role=tooltip]')]
+
+  it('says nothing over a detail a click showed, and speaks again once Esc hid it', () => {
+    draw('<p>jo@ex.com</p>')
+    on()
+    press(get('p'))
+    move(get('p'))
+    expect(tips()).toEqual([])
+    escape()
+    move(get('p'))
+    expect(tips()).toHaveLength(1)
+  })
+
+  it('keeps one tooltip: untouched along the same bar, with new words over another', () => {
+    draw('<p id="mail">jo@ex.com</p><p id="path">/Users/sam/a</p>')
+    on()
+    move(get('#mail'))
+    const [tip] = tips()
+    const written = new MutationObserver(() => undefined)
+    written.observe(tip!, { childList: true, characterData: true, subtree: true })
+    move(get('#mail'), 40)
+    expect(tips()).toEqual([tip])
+    expect(written.takeRecords()).toEqual([])
+    move(get('#path'))
+    expect(tips()).toEqual([tip])
+    expect(tip!.textContent).toBe('Hidden path in your home folder. Click to show it.')
+  })
+
+  it('goes away when the pointer leaves the page’s elements', () => {
+    draw('<p>jo@ex.com</p>')
+    on()
+    move(get('p'))
+    expect(tips()).toHaveLength(1)
+    move(document)
+    expect(tips()).toEqual([])
+  })
+
+  it('offers no click while it is not known what to hide', () => {
+    draw('<p>jo@ex.com</p>')
+    setPrivateMode({ state: 'unread' })
+    expect(covered(highlights)).toEqual(['jo@ex.com'])
+    move(get('p'))
+    expect(tips()).toEqual([])
+  })
+})
+
+it('covers a detail as one around a comment or an empty text inside it', () => {
+  draw('<p id="comment">jo@<!-- -->ex.com</p><p id="empty">ann@</p>')
+  get('#empty').append('', 'ex.com')
+  expect([get('#comment').childNodes.length, get('#empty').childNodes.length]).toEqual([3, 3])
+  on()
+  expect(covered(highlights)).toEqual(['jo@ex.com', 'ann@ex.com'])
+})

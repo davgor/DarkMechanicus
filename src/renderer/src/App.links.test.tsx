@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AppHarness } from './__mocks__/appHarness'
 import { FakeTerminals } from './__mocks__/fakeTerminals'
-import { agentView, chatRecord, folderView } from './__mocks__/fixtures'
+import { agentView, chatRecord, epicSummary, folderView } from './__mocks__/fixtures'
 import { settle } from './__mocks__/settle'
 
 let h: AppHarness
@@ -63,4 +63,49 @@ it('takes the epic host source-file landing once, then does not repeat it on ret
   await settle()
   expect(screen.queryByText('This file has no uncommitted changes')).toBeNull()
   expect(h.git.calls.filter(call => call.method === 'getWorkingDiff')).toEqual([])
+})
+
+describe('what the epic view asks of the shell', () => {
+  const host = () => h.epicProps.at(-1)!
+  const workspace = () => within(screen.getByRole('main', { name: 'Workspace' }))
+
+  beforeEach(async () => {
+    h.dm.folders = [...h.dm.folders, folderView({ path: '/b', name: 'beta', displayPath: '~/code/beta' })]
+    h.dm.chats.chats = [CHAT, chatRecord({ id: 'chat_b', folder: '/b', title: 'Techmarine', agent: 'claude', updatedAt: AT })]
+    window.localStorage.setItem('dm.selection', JSON.stringify({ folderPath: '/a', epicId: EPIC }))
+    h.mount()
+    await settle()
+  })
+
+  it('lists the folder’s chats again once the view started one', async () => {
+    expect(host().orchestration.chats.map(({ id }) => id)).toEqual(['chat_a'])
+    h.dm.chats.chats = [...h.dm.chats.chats, chatRecord({ id: 'chat_new', folder: '/a', title: 'Run #2', agent: 'claude', updatedAt: AT })]
+    await act(() => host().orchestration.onChatsChanged())
+    await settle()
+    expect(host().orchestration.chats.map(({ id }) => id).sort()).toEqual(['chat_a', 'chat_new'])
+  })
+
+  it('opens a chat of another folder in that folder', async () => {
+    act(() => host().orchestration.onOpenChatIn('/b', 'chat_b'))
+    await settle()
+    expect(workspace().getByRole('heading', { level: 1, name: 'Techmarine' })).toBeTruthy()
+    expect(terminals.calls).toEqual([['/b', 'chat_b']])
+  })
+
+  it('opens an epic of another folder in that folder', async () => {
+    act(() => host().onOpenFolderEpic!('/b', 'ep_other'))
+    await settle()
+    expect(screen.getByTestId('epic-stub').textContent).toMatch(/^beta\|ep_other\|/)
+  })
+
+  it('lists the epics of another folder again once the view changed them', async () => {
+    const correction = () => screen.queryByRole('button', { name: /Correct the importer/ })
+    h.epics['/b'] = [epicSummary({ id: 'ep_fix', title: 'Correct the importer', status: 'in_progress' })]
+    await settle()
+    expect(correction()).toBeNull()
+    act(() => host().onFolderChanged!('/b'))
+    await settle()
+    expect(correction()).toBeTruthy()
+    expect(screen.getByTestId('epic-stub').textContent).toMatch(/^alpha\|/)
+  })
 })

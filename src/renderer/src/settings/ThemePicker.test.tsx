@@ -531,3 +531,12 @@ describe('appearance saves that have nothing to save', () => {
     expect(dm.settings.savedAppearance).toEqual([])
   })
 })
+
+it('lists no moved colors for a theme whose picked colors are all readable', async () => {
+  await mount()
+  await click(screen.getByRole('button', { name: 'Make your own' }))
+  expect(within(form()).getByRole('list', { name: 'Moved colors' })).toBeTruthy()
+  await click(within(form()).getByRole('radio', { name: 'Light' }))
+  expect(within(form()).queryByRole('list', { name: 'Moved colors' })).toBeNull()
+  expect(within(form()).queryByText(/Moved lighter or darker/)).toBeNull()
+})

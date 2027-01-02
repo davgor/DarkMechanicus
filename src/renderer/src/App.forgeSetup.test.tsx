@@ -585,3 +585,15 @@ it.each([null, 'The agent is waiting for attention.'])('reports an unconfirmed s
   expect(h.dm.chats.callsOf('create')).toEqual([])
   expect(setup.run).not.toHaveBeenCalled()
 })
+
+it('opens a tracked repository from its Forge World page, as main lists it now', async () => {
+  const { h } = harness()
+  h.dm.folders = [forgeWorld, forgeMember]
+  h.mount()
+  await settle()
+  h.dm.folders = [forgeWorld, { ...forgeMember, name: 'Alpha renamed' }]
+  fireEvent.click(within(screen.getByRole('main', { name: 'Workspace' })).getByRole('button', { name: 'Alpha' }))
+  await settle()
+  expect(screen.getByRole('heading', { level: 1, name: 'Alpha renamed' })).toBeTruthy()
+  expect(JSON.parse(window.localStorage.getItem('dm.selection') ?? '{}')).toEqual({ folderPath: forgeMember.path, epicId: null })
+})

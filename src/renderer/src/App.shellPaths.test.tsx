@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AppHarness } from './__mocks__/appHarness'
 import { agentView, chatRecord, folderView } from './__mocks__/fixtures'
 import { fakeForgeSetup } from './__mocks__/forgeSetup'
-import { metricsSummary } from './__mocks__/metricsFixtures'
+import { metricsSummary, ticketRef } from './__mocks__/metricsFixtures'
 import { settle } from './__mocks__/settle'
 import { FakeBoard, cardView } from './kanban/__mocks__/fixtures'
 
@@ -135,4 +135,43 @@ describe('App Forge World creation without a folder to open', () => {
     expect(screen.queryByRole('dialog', { name: 'Create a Forge World' })).toBeNull()
     expect(screen.getByRole('heading', { level: 1, name: 'alpha' })).toBeTruthy()
   })
+})
+
+describe('App Metrics dashboard links', () => {
+  const landing = (): unknown => JSON.parse(screen.getByTestId('epic-landing').textContent ?? '')
+
+  beforeEach(async () => {
+    const failure = { epicId: 'ep_1', runId: 'rn_9', runNumber: 9, ticketId: 'tk_9', ticket: ticketRef('tk_9', 'DM-9', null), attemptId: null, reason: 'mandatory_failure', evidence: [] }
+    h.dm.responses.getMetricsSummary = metricsSummary({ gaps: { lowestComponents: [], failures: [failure], rework: [] } })
+    await mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Metrics' }))
+    await settle()
+  })
+
+  it('opens an epic’s row on its Scorecard', async () => {
+    fireEvent.click(workspace().getByRole('button', { name: 'Search tuning' }))
+    await settle()
+    expect(stored()).toEqual({ folderPath: '/a', epicId: 'ep_1' })
+    expect(landing()).toEqual({ kind: 'epicScorecard', epicId: 'ep_1' })
+  })
+
+  it('opens a gap’s ticket on the grade of the run that failed', async () => {
+    fireEvent.click(workspace().getByRole('button', { name: 'DM-9 Scorecard' }))
+    await settle()
+    expect(stored()).toEqual({ folderPath: '/a', epicId: 'ep_1' })
+    expect(landing()).toEqual({ kind: 'ticketScorecard', epicId: 'ep_1', ticketId: 'tk_9', runId: 'rn_9', ticketKey: 'DM-9' })
+  })
+})
+
+it('still asks for a first prompt when the folder’s default agent cannot be read', async () => {
+  connectClaude()
+  h.dm.folderDefaultAgent = () => Promise.reject(new Error('channel closed'))
+  await mount()
+  fireEvent.click(sidebar().getByRole('button', { name: 'New chat in alpha' }))
+  await settle()
+  const dialog = within(screen.getByRole('dialog', { name: 'Start a new chat' }))
+  fireEvent.change(dialog.getByRole('textbox', { name: 'First prompt' }), { target: { value: 'Tidy up' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Start' }))
+  await settle()
+  expect(h.dm.chats.callsOf('create')).toEqual([[expect.objectContaining({ folder: '/a', agent: 'claude', firstPrompt: 'Tidy up' })]])
 })

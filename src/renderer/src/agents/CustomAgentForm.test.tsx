@@ -152,3 +152,22 @@ describe('CustomAgentForm: main’s answer', () => {
     expect(dm.agentCallsOf('addCustomAgent')).toEqual([])
   })
 })
+
+it('reports a call that failed, keeps what was typed and can be sent again', async () => {
+  dm.addCustomAgent = () => Promise.reject(new Error('ipc closed'))
+  const form = await openForm()
+  type(form, 'Name', 'My Agent')
+  await choose(form)
+  expect(errors).toEqual(['ipc closed'])
+  expect(form.queryByText('Not connected')).toBeNull()
+  expect((form.getByLabelText('Name') as HTMLInputElement).value).toBe('My Agent')
+  expect((form.getByRole('button', { name: 'Choose executable…' }) as HTMLButtonElement).disabled).toBe(false)
+})
+
+it('sends nothing when the form is submitted with a blank name', async () => {
+  const form = await openForm()
+  type(form, 'Name', '   ')
+  fireEvent.submit(screen.getByRole('form', { name: 'Custom CLI' }))
+  await settle()
+  expect(dm.agentCallsOf('addCustomAgent')).toEqual([])
+})

@@ -322,3 +322,25 @@ describe('AddAgentPane download failures', () => {
     expect((screen.getByRole('button', { name: 'Download Codex' }) as HTMLButtonElement).disabled).toBe(false)
   })
 })
+
+describe('AddAgentPane sign-in states that change or cannot be told', () => {
+  it('shows an agent signed in once Check again says so', async () => {
+    dm.agents = [claude]
+    dm.agentStatuses.claude = { state: 'unknown', reason: 'The status command did not answer.' }
+    await mount()
+    dm.agentStatuses.claude = { state: 'signed_in', reason: 'Signed in.' }
+    fireEvent.click(card('Claude Code').getByRole('button', { name: 'Check again' }))
+    await settle()
+    expect(card('Claude Code').getByText('Signed in')).toBeTruthy()
+    expect(card('Claude Code').queryByRole('button', { name: 'Check again' })).toBeNull()
+  })
+
+  it('says the sign-in is not checked, and offers no sign-in, for an agent the app cannot check', async () => {
+    dm.agents = [{ ...claude, version: null }]
+    dm.agentStatuses.claude = { state: 'unchecked', reason: 'The app cannot check it.' }
+    await mount()
+    expect(card('Claude Code').getByText('Connected')).toBeTruthy()
+    expect(card('Claude Code').getByText('Sign-in not checked')).toBeTruthy()
+    expect(card('Claude Code').queryByRole('button', { name: /Sign in|Check again/ })).toBeNull()
+  })
+})

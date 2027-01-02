@@ -6,10 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_APPEARANCE_SETTINGS, type AppearanceSettings } from '../shared/desktop/appearanceSettings'
 import type { startDesktopBridge } from './desktop/bootstrap'
 
+interface WindowListener {
+  name: string
+  listener(event: { preventDefault(): void }): void
+}
+
 /** A main window as the app drives it. */
 interface OpenedWindow {
   /** Each background it was given after it opened. */
   backgrounds: string[]
+  /** What the app listens to on it. */
+  listeners: WindowListener[]
   close(): void
 }
 
@@ -38,7 +45,17 @@ const startup = vi.hoisted(() => ({
   appearance: undefined as AppearanceSettings | undefined,
   appearanceListeners: new Set<(settings: AppearanceSettings) => void>(),
   nativeTheme: { themeSource: 'system' as NativeTheme['themeSource'] },
-  windows: [] as OpenedWindow[]
+  windows: [] as OpenedWindow[],
+  /** What the window's contents do with a link that leaves the app. */
+  openLink: undefined as ((url: string) => void) | undefined,
+  /** Each address given to the system browser, and why it refuses them, if it does. */
+  browserLinks: [] as string[],
+  browserRefusal: undefined as Error | undefined,
+  /** What the IPC guard tells of a refused call, and the handlers registered through it. */
+  onRefused: undefined as ((channel: string, senderUrl: string) => void) | undefined,
+  handlers: new Map<string, () => unknown>(),
+  /** Each warning and error logged, as its arguments. */
+  logged: [] as unknown[][]
 }))
 
 vi.mock('electron', () => ({
@@ -65,15 +82,15 @@ vi.mock('electron', () => ({
     static getAllWindows(): OpenedWindow[] { return startup.windows }
     webContents = {}
     backgrounds: string[] = []
-    private readonly closed: (() => void)[] = []
+    readonly listeners: WindowListener[] = []
     constructor(options: BrowserWindowConstructorOptions) {
       startup.options.push(options)
       startup.windows.push(this)
     }
-    on(name: string, listener: () => void): void { if (name === 'closed') this.closed.push(listener) }
+    on(name: string, listener: WindowListener['listener']): void { this.listeners.push({ name, listener }) }
     close(): void {
       startup.windows = startup.windows.filter((window) => window !== this)
-      for (const listener of this.closed) listener()
+      for (const { name, listener } of this.listeners) if (name === 'closed') listener({ preventDefault: () => {} })
     }
     setBackgroundColor(color: string): void { this.backgrounds.push(color) }
     loadURL(url: string): void { startup.loadedUrls.push(url) }
@@ -87,7 +104,7 @@ vi.mock('electron', () => ({
   ipcMain: { handle: () => {} },
   nativeTheme: startup.nativeTheme,
   protocol: { registerSchemesAsPrivileged: () => {} },
-  shell: {}
+  shell: { openExternal: async (url: string) => { startup.browserLinks.push(url); if (startup.browserRefusal) throw startup.browserRefusal } }
 }))
 vi.mock('./autoUpdate', () => ({ initAutoUpdate: () => {}, registerAutoUpdateHandlers: () => {} }))
 vi.mock('./desktop/bootstrap', () => ({
@@ -112,9 +129,20 @@ vi.mock('./desktop/bootstrap', () => ({
     } satisfies ReturnType<typeof startDesktopBridge>['appearance']
   })
 }))
-vi.mock('./desktop/navigation', () => ({ resolveAppUrl: () => 'file:///app/index.html', hardenWebContents: () => {} }))
-vi.mock('./ipcGuard', () => ({ guardIpc: () => ({ handle: () => {} }) }))
-vi.mock('./logger', () => ({ setupGlobalErrorLogging: () => {}, logger: { warn: () => {}, error: () => {} } }))
+vi.mock('./desktop/navigation', () => ({
+  resolveAppUrl: () => 'file:///app/index.html',
+  hardenWebContents: (_contents: unknown, options: { openExternal(url: string): void }) => { startup.openLink = options.openExternal }
+}))
+vi.mock('./ipcGuard', () => ({
+  guardIpc: (_ipc: unknown, options: { onRefused(channel: string, senderUrl: string): void }) => {
+    startup.onRefused = options.onRefused
+    return { handle: (channel: string, handler: () => unknown) => void startup.handlers.set(channel, handler) }
+  }
+}))
+vi.mock('./logger', () => ({
+  setupGlobalErrorLogging: () => {},
+  logger: { warn: (...args: unknown[]) => void startup.logged.push(args), error: (...args: unknown[]) => void startup.logged.push(args) }
+}))
 
 beforeEach(() => {
   vi.resetModules()
@@ -139,6 +167,12 @@ beforeEach(() => {
   startup.appearanceListeners = new Set()
   startup.nativeTheme.themeSource = 'system'
   startup.windows = []
+  startup.openLink = undefined
+  startup.browserLinks = []
+  startup.browserRefusal = undefined
+  startup.onRefused = undefined
+  startup.handlers = new Map()
+  startup.logged = []
   vi.stubEnv('ELECTRON_RENDERER_URL', '')
   vi.stubEnv('DARKMECHANICUS_HOME', '')
 })
@@ -342,4 +376,86 @@ it('exits a duplicate desktop launch before registering handlers or creating a w
   expect(startup.ready).toBeUndefined()
   expect(startup.listeners.size).toBe(0)
   expect(startup.options).toHaveLength(0)
+})
+
+it('serves a legacy MCP launch from the MCP bundle beside it, without claiming the desktop', async () => {
+  // Losing the desktop claim would quit, so no quit means the claim was never made.
+  startup.ownsLock = false
+  const argv = process.argv
+  process.argv = [argv[0], join(__dirname, 'mcp.js')]
+  try {
+    // The bundle exists only in a build, so loading it here fails by its name.
+    await expect(import('./index')).rejects.toThrow(/Cannot find module .*mcp\.js/)
+  } finally {
+    process.argv = argv
+  }
+  expect(startup.quits).toBe(0)
+  expect(startup.ready).toBeUndefined()
+})
+
+describe('desktop window links and title', () => {
+  it('gives a link that leaves the app to the system browser, and logs one the system cannot open', async () => {
+    await import('./index')
+    await readyAndOpened()
+    startup.openLink!('https://example.com/docs')
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(startup.browserLinks).toEqual(['https://example.com/docs'])
+    expect(startup.logged).toEqual([])
+
+    startup.browserRefusal = new Error('no browser')
+    startup.openLink!('mailto:ada@example.com')
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(startup.browserLinks).toEqual(['https://example.com/docs', 'mailto:ada@example.com'])
+    expect(startup.logged).toEqual([[expect.any(String), startup.browserRefusal]])
+  })
+
+  it("keeps the window's own title when the page sets another", async () => {
+    await import('./index')
+    await readyAndOpened()
+    let prevented = false
+    for (const { name, listener } of startup.windows[0].listeners) {
+      if (name === 'page-title-updated') listener({ preventDefault: () => { prevented = true } })
+    }
+    expect(prevented).toBe(true)
+  })
+})
+
+describe('desktop IPC registration', () => {
+  it('answers the app version through the guard, and logs a refused call with its channel and sender', async () => {
+    await import('./index')
+    await readyAndOpened()
+    expect(startup.handlers.get('app:getVersion')?.()).toBe('0.6.0')
+    startup.onRefused!('dm:command', 'https://evil.example/')
+    expect(startup.logged).toHaveLength(1)
+    expect(String(startup.logged[0][0])).toContain('dm:command')
+    expect(String(startup.logged[0][0])).toContain('https://evil.example/')
+  })
+})
+
+describe('desktop quit: edges', () => {
+  it('logs stores that cannot be closed, and still quits', async () => {
+    const failure = new Error('database is locked')
+    startup.storeRelease = Promise.reject(failure)
+    startup.storeRelease.catch(() => {})
+    await import('./index')
+    await readyAndOpened()
+    expect(emitBeforeQuit()).toBe(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(startup.logged).toEqual([[expect.any(String), failure]])
+    expect(startup.quits).toBe(1)
+    expect(emitBeforeQuit()).toBe(false)
+  })
+
+  it.each([['darwin', 0], ['win32', 1], ['linux', 1]] as const)('on %s quits %i times when the last window closes', async (name, quits) => {
+    await import('./index')
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { ...platform, value: name })
+    try {
+      for (const listener of startup.listeners.get('window-all-closed') ?? []) listener({ preventDefault: () => {} })
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
+    expect(startup.listeners.get('window-all-closed')).toHaveLength(1)
+    expect(startup.quits).toBe(quits)
+  })
 })

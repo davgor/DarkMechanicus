@@ -209,3 +209,21 @@ describe('App chat terminal: a browser site prompt', () => {
     expect(workspace().queryByRole('alertdialog')).toBeNull()
   })
 })
+
+it('shows the agent signed in in the sidebar once a chat’s own sign-in card signed it in, and starts the chat', async () => {
+  h.dm.agentStatuses.claude = { state: 'signed_out', reason: 'not signed in' }
+  terminals.outcomes.chat_a = { state: 'signed_out', message: 'Claude Code is signed out.' }
+  h.mount()
+  await settle()
+  const agentRow = () => within(sidebar().getByRole('button', { name: /^Claude Code/ }))
+  await openChat()
+  expect(agentRow().queryByText('Signed in')).toBeNull()
+  fireEvent.click(workspace().getByRole('button', { name: 'Sign in' }))
+  await settle()
+  h.dm.agentStatuses.claude = { state: 'signed_in', reason: 'ok' }
+  delete terminals.outcomes.chat_a
+  act(() => terminals.latestSignIn().emitExit({ exitCode: 0, signal: null, message: null, resumed: false }))
+  await settle()
+  expect(agentRow().getByText('Signed in')).toBeTruthy()
+  expect(liveDot(/^Fix the build/)).toBeTruthy()
+})
