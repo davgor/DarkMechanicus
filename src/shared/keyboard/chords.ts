@@ -15,7 +15,7 @@ export interface KeyChord {
   shift: boolean
 }
 
-export type Modifiers = Partial<Omit<KeyChord, 'key'>>
+type Modifiers = Partial<Omit<KeyChord, 'key'>>
 
 export function keyChord(key: string, modifiers: Modifiers = {}): KeyChord {
   return { key, meta: false, ctrl: false, alt: false, shift: false, ...modifiers }
@@ -45,7 +45,7 @@ export function isChordKey(key: string): boolean {
 }
 
 /** The keyboard event fields a chord reads; a DOM `KeyboardEvent` has them all. */
-export interface KeyboardEventLike {
+interface KeyboardEventLike {
   code: string
   metaKey: boolean
   ctrlKey: boolean
@@ -86,7 +86,7 @@ export function chordLabel(chord: KeyChord, system: KeyboardSystem): string {
 }
 
 /** Equal for two chords exactly when they are the same keystroke. */
-export function chordId(chord: KeyChord): string {
+function chordId(chord: KeyChord): string {
   return `${chord.key}|${chord.meta ? 1 : 0}${chord.ctrl ? 1 : 0}${chord.alt ? 1 : 0}${chord.shift ? 1 : 0}`
 }
 

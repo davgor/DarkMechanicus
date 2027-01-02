@@ -13,7 +13,7 @@ import {
 } from './catalog'
 import { chordLabel, chordsEqual, isChordKey, keyChord, type KeyChord, type KeyboardSystem } from './chords'
 
-export const MAX_BINDINGS_PER_COMMAND = 4
+const MAX_BINDINGS_PER_COMMAND = 4
 
 /** Chords the system or the text fields own; a command may not take them. */
 const RESERVED: Readonly<Record<KeyboardSystem, readonly { chord: KeyChord; owner: string }[]>> = {
@@ -66,7 +66,7 @@ export const savedKeymapSchema = z
   .strict()
 
 /** The saved overrides: command id to its chords, null for no keys. A command absent here keeps its catalog keys. */
-export type KeymapOverrides = Partial<Record<KeyboardCommandId, readonly KeyChord[] | null>>
+type KeymapOverrides = Partial<Record<KeyboardCommandId, readonly KeyChord[] | null>>
 
 /** The keymap as stored and sent over IPC. */
 export interface SavedKeymap {
@@ -87,7 +87,7 @@ export function toSavedKeymap(overrides: KeymapOverrides): SavedKeymap {
   return { version: 1, commands }
 }
 
-export interface ReadKeymapResult {
+interface ReadKeymapResult {
   keymap: SavedKeymap
   /** One message per dropped entry. */
   problems: string[]
