@@ -12,8 +12,8 @@
  * `--show-notification` also lets the system draw the notification and captures the whole screen: use it only where the
  * screen shows nothing private, such as a CI runner. Without it nothing leaves the app's window. That step passes only
  * when Electron reports the notification shown and not failed, and its texts are found on the screen: through UI
- * Automation on Windows (`drawn-notification.ps1`), in the captured image on macOS (`screen-text.jxa`). Otherwise the
- * screen is kept as `notification-missing.png`.
+ * Automation on Windows (`drawn-notification.ps1`), in the captured image on macOS (`screen-text.jxa`). Otherwise
+ * every screen it took is kept in `notification-missing/`.
  *
  * Windows draws a notification only for an AppUserModelID it knows, and only with do not disturb off. The isolated app has
  * an id of its own, which the run registers for the current user (a registry key) and removes at its end.
@@ -22,7 +22,7 @@
  * copy of Electron instead of the one in `node_modules`, set ELECTRON_OVERRIDE_DIST_PATH to the folder that holds it.
  */
 import { execFile, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
@@ -188,10 +188,10 @@ async function unregisterAppId(id) {
 }
 
 /** Starts watching for the notification before it is asked for (PowerShell starts slowly), and answers once it watches. */
-async function watchWindows(session, file, signal) {
+async function watchWindows(session, screens, signal) {
   const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(SCRIPTS, 'drawn-notification.ps1')]
   const programs = join(session.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs')
-  const child = spawn('powershell.exe', [...args, '-AppPid', session.child.pid, '-Title', SHOWN.title, '-Body', SHOWN.body, '-Out', file, '-IsolatedPrograms', programs], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal })
+  const child = spawn('powershell.exe', [...args, '-AppPid', session.child.pid, '-Title', SHOWN.title, '-Body', SHOWN.body, '-Screens', screens, '-IsolatedPrograms', programs], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal })
   let stderr = ''
   // The step's end stops a watch that still runs, which reports it as an error.
   child.on('error', (error) => { stderr += error.message })
@@ -208,22 +208,17 @@ async function watchWindows(session, file, signal) {
 
 const letters = (text) => text.toLowerCase().replace(/[^a-z]/g, '')
 
-/** Takes the screens first, since reading them outlasts the banner, then keeps the first that shows the notification. */
-async function watchMac(session, file, signal) {
-  const screens = []
-  for (let index = 0; index < MAC_SCREENS; index++) {
-    const screen = join(session.root, `screen-${index}.png`)
-    await run('/usr/sbin/screencapture', ['-x', screen], { signal })
-    screens.push(screen)
+/** Takes the screens first, since reading them outlasts the banner, then looks for the first that shows the notification. */
+async function watchMac(screens, signal) {
+  const names = Array.from({ length: MAC_SCREENS }, (_, index) => `${String(index).padStart(2, '0')}.png`)
+  for (const name of names) {
+    await run('/usr/sbin/screencapture', ['-x', join(screens, name)], { signal })
     await delay(500, undefined, { signal })
   }
-  const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', join(SCRIPTS, 'screen-text.jxa'), ...screens], { signal })
+  const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', join(SCRIPTS, 'screen-text.jxa'), ...names.map((name) => join(screens, name))], { signal })
   const read = JSON.parse(stdout)
   const shown = read.findIndex((lines) => Object.values(SHOWN).every((text) => letters(lines.join('')).includes(letters(text))))
-  // Without it, the screen with the most text: it holds what macOS drew instead, such as its permission request.
-  const kept = shown >= 0 ? shown : read.indexOf(read.toSorted((a, b) => b.length - a.length)[0])
-  copyFileSync(screens[kept], file)
-  return { drawn: shown >= 0, screen: kept, lines: read[kept] }
+  return shown >= 0 ? { drawn: true, screen: names[shown], lines: read[shown] } : { drawn: false, lines: read }
 }
 
 /** Raises the approval notification of the chat named with an email, with the mode on. */
@@ -236,8 +231,9 @@ async function notification(session, signal, { log, show }) {
   await session.page.call('Runtime.evaluate', { expression: `Object.assign(window.__e2e, { turnEnded: ${turnEnded.toString()}, replyAfter: ${replyAfter.toString()} })` })
   const chat = await harness.openFolderChat(session, signal, 'hello first')
   await harness.until(session, signal, rename, session.folderPath, chat.id, EMAIL_CHAT)
-  const file = join(session.out, 'notification-on.png')
-  const watch = show && WINDOWS ? await watchWindows(session, file, signal) : () => watchMac(session, file, signal)
+  const screens = join(session.root, 'screens')
+  mkdirSync(screens)
+  const watch = show && WINDOWS ? await watchWindows(session, screens, signal) : () => watchMac(screens, signal)
   await harness.until(session, signal, harness.composeAndSend, chat.id, '[approval]')
   const on = await waitFor(() => {
     session.lastProbe = { events: eventsIn(log) }
@@ -249,9 +245,10 @@ async function notification(session, signal, { log, show }) {
   session.lastProbe = { events, screen }
   const reported = events.filter((entry) => entry.notification === on.notification).map(({ event }) => event)
   if (!screen.drawn || !reported.includes('show') || reported.includes('failed')) {
-    renameSync(file, join(session.out, 'notification-missing.png'))
+    cpSync(screens, join(session.out, 'notification-missing'), { recursive: true })
     throw new Error(`The system did not draw the notification: Electron reported ${reported.slice(1).join(', ') || 'nothing'}, and it was ${screen.drawn ? '' : 'not '}found on the screen.`)
   }
+  copyFileSync(join(screens, screen.screen), join(session.out, 'notification-on.png'))
   return { on, events, screen, files: ['notification-on.png'] }
 }
 
