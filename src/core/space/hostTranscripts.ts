@@ -78,6 +78,12 @@ interface TranscriptReadOptions {
   asOf: number
   /** How long a thread must be quiet before its last, possibly unfinished, message counts. */
   settleMs: number
+  /**
+   * For a reader that stores each message once and never updates it: in a Claude Code thread that has not settled, the
+   * last message counts only once its latest line names a `stop_reason`, whatever line follows it (its counts can
+   * still grow until then, and never do after).
+   */
+  finalOnly?: true
 }
 
 const ID_BODY = '[0-9a-hjkmnp-tv-z]{26}'
@@ -300,6 +306,8 @@ function isPrompt(line: Record<string, unknown>): boolean {
 interface ClaudeReader {
   thread: HostThread
   messages: Map<string, ClaudeMessage>
+  /** The message of the latest assistant line. */
+  latest: ClaudeMessage | null
   calls: Map<string, ToolCall>
   promptSeen: boolean
   /** Tool calls not answered yet, by id, with the time they were made; a running one keeps its span open. */
@@ -315,7 +323,8 @@ function claudeAssistant(reader: ClaudeReader, line: Record<string, unknown>, at
   const message = record(line.message)
   const key = messageKey(line)
   // Every content block of one message repeats its usage; the latest line holds the final counts.
-  reader.messages.set(key, { key, at, holder: message })
+  reader.latest = { key, at, holder: message }
+  reader.messages.set(key, reader.latest)
   let waits = false
   for (const item of Array.isArray(message.content) ? message.content : []) {
     const call = record(item)
@@ -363,10 +372,16 @@ function activeGap(line: Record<string, unknown>, next: Record<string, unknown>,
   return !turnOver && !waits && !isPrompt(next)
 }
 
+/** The key of the message left for a later read: the thread's last one, while it may still grow; null when none is. */
+function unfinishedKey(reader: ClaudeReader, last: { line: Record<string, unknown>; at: number } | undefined, options: TranscriptReadOptions): string | null {
+  if (last === undefined || options.asOf - last.at >= options.settleMs) return null
+  if (options.finalOnly !== true) return last.line.type === 'assistant' ? messageKey(last.line) : null
+  return reader.latest === null || text(reader.latest.holder.stop_reason) !== '' ? null : reader.latest.key
+}
+
 /** The thread's messages as usage samples; the last one, still streaming while the thread has not settled, waits. */
 function claudeUsage(reader: ClaudeReader, last: { line: Record<string, unknown>; at: number } | undefined, options: TranscriptReadOptions): void {
-  const settled = options.asOf - (last?.at ?? 0) >= options.settleMs
-  const unfinished = last?.line.type === 'assistant' && !settled ? messageKey(last.line) : null
+  const unfinished = unfinishedKey(reader, last, options)
   for (const message of reader.messages.values()) {
     if (message.key === unfinished) reader.thread.pendingUsage = true
     else reader.thread.usage.push(sample(message.key, message.at, 'anthropic_messages', message.holder))
@@ -379,7 +394,7 @@ function claudeThread(name: string, lines: readonly Record<string, unknown>[], o
     const at = msOf(line.timestamp)
     return at === null ? [] : [{ line, at }]
   })
-  const reader: ClaudeReader = { thread: emptyThread(name, name === 'main' ? null : 'main', timed[0]?.at ?? 0), messages: new Map(), calls: new Map(), promptSeen: false, pending: new Map() }
+  const reader: ClaudeReader = { thread: emptyThread(name, name === 'main' ? null : 'main', timed[0]?.at ?? 0), messages: new Map(), latest: null, calls: new Map(), promptSeen: false, pending: new Map() }
   timed.forEach(({ line, at }, index) => {
     let waits = false
     if (line.type === 'assistant') waits = claudeAssistant(reader, line, at)
