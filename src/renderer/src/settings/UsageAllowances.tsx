@@ -116,7 +116,6 @@ function Meter({ meter }: { meter: MeterView }): JSX.Element {
       aria-describedby={`${id}-reset`}
       data-level={level}
       data-pace={ahead === null ? undefined : ahead ? 'ahead' : 'within'}
-      data-stale={ageText === null ? undefined : true}
     >
       <div className="usage-meter-line">
         <span className="usage-name">{label}</span>

@@ -176,7 +176,7 @@ async function drive(): Promise<void> {
   reachState()
   await tick()
   document.querySelector('[aria-labelledby="settings-usage"]')?.scrollIntoView({ block: 'start' })
-  if (state === 'meters') document.querySelector<HTMLElement>('.usage-meter[data-stale]')?.focus()
+  if (state === 'meters') document.querySelector<HTMLElement>('.usage-meter:has(.usage-age)')?.focus()
   await tick()
   document.getElementById('root')?.setAttribute('data-ready', state)
 }

@@ -418,7 +418,7 @@ The closest pair improves from 0.064 (failed/blocked) to 0.096 (review/ready, wh
 
 Values are rounded to two decimals, and bold marks a failing value. The smallest margins in 5.1–5.5 are `--st-waiting` inside its pill (4.66 against 4.5) and `--faint` on `--panel-2` (3.29 against 3).
 
-**Thresholds:** 4.5:1 for body text and state labels; 3:1 for `--faint` (decorative) and for non-text indicators (`--ring`, edges).
+**Thresholds:** 4.5:1 for body text and state labels; 3:1 for `--faint` (decorative) and for non-text indicators (`--ring`, edges, allowance bars).
 
 `theme.contrast.test.ts` enforces every pair in 5.1–5.5 on both themes, and holds the light ratios in 5.7 to what it computes. The pair list and the math are in `src/shared/desktop/contrast.ts`, which `deriveTheme` shares. The pairs in 5.6 are recommended checks.
 

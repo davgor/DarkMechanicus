@@ -18,7 +18,7 @@ const OMP = 'Skitarii (OMP)'
 const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
-/** A reading older than this names its age and is dimmed. */
+/** A reading older than this names its age. */
 const STALE_AFTER_MS = 15 * MINUTE_MS
 
 const integers = new Intl.NumberFormat('en-US')

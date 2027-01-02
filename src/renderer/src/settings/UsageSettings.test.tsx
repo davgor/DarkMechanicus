@@ -262,12 +262,13 @@ describe('Settings → Usage: reading', () => {
 })
 
 describe('Settings → Usage: allowances', () => {
-  it('shows a stale reading with its share left, pace, age and reset, dimmed', async () => {
+  it('shows a stale reading with its share left, pace, age and reset', async () => {
     await mount()
     const meter = screen.getByRole('meter', { name: 'Claude 5 Hour' })
     expect(meter.getAttribute('aria-valuenow')).toBe('30')
     expect(meter.getAttribute('aria-valuetext')).toBe('30% left, Low, Ahead of an even pace, as of 3h ago')
-    expect({ ...meter.dataset }).toEqual({ level: 'low', pace: 'ahead', stale: 'true' })
+    expect({ ...meter.dataset }).toEqual({ level: 'low', pace: 'ahead' })
+    expect(within(meter).getByText('as of 3h ago')).toBeTruthy()
     expect(meter.tabIndex).toBe(0)
     expect(document.getElementById(meter.getAttribute('aria-describedby')!)!.textContent).toMatch(/^Resets .+ in 2h$/)
   })

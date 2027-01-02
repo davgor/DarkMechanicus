@@ -94,7 +94,7 @@ One card each for Claude and Codex, with a meter for every window the CLI report
 | A running Claude Code GUI chat | When the CLI reports its limits |
 | A running Codex GUI chat | When the CLI reports its limits |
 
-Nothing reads allowances on a timer, so an app left open can show an old reading. A reading older than 15 minutes is dimmed and says how old it is ("as of 3h ago"). A window is dropped once its reset has passed. The last readings survive a restart.
+Nothing reads allowances on a timer, so an app left open can show an old reading. A reading older than 15 minutes says how old it is ("as of 3h ago"). A window is dropped once its reset has passed. The last readings survive a restart.
 
 If **Refresh** gets no report, the screen says "Could not read the allowances." and keeps the last readings. Accounts are shown as **Account 1**, **Account 2** (a live chat's reading beside several accounts is **Current session**); no name or email is kept.
 
