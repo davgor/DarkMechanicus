@@ -13,6 +13,7 @@ import { antigravityModelId, antigravityModelOptions, type ChatModelOption } fro
 import type { AgentId } from '../../shared/desktop/api'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 import { liftToolImages, type ToolResultBlob, type TurnImage } from './toolResultImages'
+import { offloadedFileName, offloadSafeEnd, withoutOffload } from './offloadedImages'
 import { threadClaim, type ThreadClaimEvent } from './translatorEvents'
 
 type Payload<T> = T extends unknown ? Omit<T, 'folder' | 'chatId'> : never
@@ -174,10 +175,11 @@ function summaryInput(input: JsonObject): Tool['input'] {
 // ---- Streams -------------------------------------------------------------------------------------------------
 
 function flush({ events }: Reduction, id: string, stream: Stream, final: boolean): void {
-  const end = final ? stream.text.length : safeEnd(stream.text)
-  if (end <= stream.emitted) return
-  events.push({ type: 'delta', itemId: id, kind: stream.kind, text: mask(stream.text.slice(stream.emitted, end)) })
-  stream.emitted = end
+  const held = stream.text.slice(stream.emitted)
+  const end = final ? held.length : offloadSafeEnd(held.slice(0, safeEnd(held)))
+  stream.emitted += end
+  const text = withoutOffload(held.slice(0, end))
+  if (text) events.push({ type: 'delta', itemId: id, kind: stream.kind, text: mask(text) })
 }
 /** Closes a stream: a reply is stored whole, thinking just ends. */
 function closeStream(context: Reduction, id: string): void {
@@ -185,7 +187,8 @@ function closeStream(context: Reduction, id: string): void {
   context.state.streams.delete(id)
   flush(context, id, stream, true)
   if (stream.kind === 'thinking') { context.events.push({ type: 'stream_end', itemId: id }); return }
-  if (stream.text) item(context.events, { kind: 'assistant_text', id, at: context.at, text: stream.text })
+  const text = withoutOffload(stream.text)
+  if (text) item(context.events, { kind: 'assistant_text', id, at: context.at, text })
 }
 function closeStreams(context: Reduction): void {
   for (const id of Array.from(context.state.streams.keys())) closeStream(context, id)
@@ -213,7 +216,7 @@ function contentBlocks(call: JsonObject): JsonObject[] {
   return objects(call.content).map(entry => entry.type === 'content' ? object(entry.content) ?? {} : entry)
 }
 function outputText(call: JsonObject): string {
-  return contentBlocks(call).filter(block => block.type === 'text').map(block => string(block.text)).filter(Boolean).join('\n')
+  return contentBlocks(call).filter(block => block.type === 'text').map(block => withoutOffload(string(block.text))).filter(Boolean).join('\n')
 }
 function imageBlocks(call: JsonObject): { mime: unknown; data: unknown }[] {
   return contentBlocks(call).filter(block => block.type === 'image').map(block => ({ mime: block.mimeType, data: block.data }))
@@ -223,15 +226,20 @@ function diffs(call: JsonObject): { path: string; old_string: string; new_string
     .map(entry => ({ path: string(entry.path), old_string: string(entry.oldText), new_string: string(entry.newText) }))
 }
 const BRIDGE_SERVER = 'darkmechanicus'
+const MCP_SERVER_KEYS = ['ServerName', 'server', 'server_name', 'serverName', 'mcp_server']
 const BRIDGE_TOOL = /^mcp__?darkmechanicus__?(.+)$/
 function firstString(source: JsonObject, keys: string[]): string { return keys.reduce((found, key) => found || string(source[key]), '') }
-/** A call to the bridge MCP server, as `call_mcp_tool` or `mcp_darkmechanicus_<tool>`, is the bare tool: null for anything else. */
+/**
+ * A call to the bridge MCP server is the bare tool; null for anything else. agy 1.5.27 sends `{ServerName, ToolName,
+ * Arguments}` as an `execute` call titled `MCP Tool <tool>` (docs/reports/antigravity-desktop-backend.md, K3); the other
+ * spellings are `call_mcp_tool` and `mcp_darkmechanicus_<tool>`.
+ */
 function bridgeTool(name: string, raw: JsonObject): { name: string; input: JsonObject } | null {
   const direct = BRIDGE_TOOL.exec(name)
   if (direct) return { name: direct[1], input: raw }
-  if (name !== 'call_mcp_tool' || firstString(raw, ['server', 'server_name', 'serverName', 'mcp_server']) !== BRIDGE_SERVER) return null
-  const tool = firstString(raw, ['tool', 'tool_name', 'toolName', 'name'])
-  return tool ? { name: tool, input: object(raw.arguments) ?? {} } : null
+  if ((name !== 'call_mcp_tool' && !raw.ServerName) || firstString(raw, MCP_SERVER_KEYS) !== BRIDGE_SERVER) return null
+  const tool = firstString(raw, ['ToolName', 'tool', 'tool_name', 'toolName', 'name'])
+  return tool ? { name: tool, input: object(raw.Arguments) ?? object(raw.arguments) ?? {} } : null
 }
 function diffShape(changed: ReturnType<typeof diffs>): { name: string; input: JsonObject } {
   const [first, ...rest] = changed
@@ -241,12 +249,24 @@ function plainShape(call: JsonObject, raw: JsonObject): { name: string; input: J
   const kind = string(call.kind), title = string(call.title)
   const name = kind && kind !== 'other' ? kind : title || 'tool'
   const fallback = title ? { title } : {}
-  return bridgeTool(name, raw) ?? bridgeTool(title, raw) ?? { name, input: Object.keys(raw).length ? raw : fallback }
+  return { name, input: Object.keys(raw).length ? raw : fallback }
+}
+/**
+ * The tool card of a read names an offloaded image by its file alone. Only the card: an approval shows the call as agy
+ * sent it.
+ */
+function shownCall(call: JsonObject): JsonObject {
+  const raw = object(call.rawInput) ?? {}
+  if (call.kind !== 'read' || Object.keys(raw).some(key => /^command/i.test(key))) return call
+  const short = (value: unknown) => typeof value === 'string' ? offloadedFileName(value) : value
+  return { ...call, title: short(call.title), rawInput: Object.fromEntries(Object.entries(raw).map(([key, value]) => [key, short(value)])) }
 }
 /** The card's name and input: a command is `shell`, a diff is an `edit` (or a `write` for a new file) the Changes card reads. */
 function toolShape(call: JsonObject): { name: string; input: JsonObject } {
   const raw = object(call.rawInput) ?? {}, changed = diffs(call)
   if (changed.length) return diffShape(changed)
+  const bridged = bridgeTool(string(call.title), raw)
+  if (bridged) return bridged
   if (string(call.kind) !== 'execute') return plainShape(call, raw)
   return { name: 'shell', input: { command: string(raw.command) || string(call.title), ...(raw.cwd ? { cwd: raw.cwd } : {}) } }
 }
@@ -264,7 +284,7 @@ function toolCall(context: Reduction, update: JsonObject, created: boolean): voi
   const merged = mask({ ...state.tools.get(id), ...Object.fromEntries(Object.entries(update).filter(([, value]) => value !== undefined && value !== null)) })
   state.tools.set(id, merged)
   const status = TOOL_STATUS[string(merged.status)] ?? 'running'
-  const output = outputText(merged), { name, input } = toolShape(merged)
+  const output = outputText(merged), { name, input } = toolShape(shownCall(merged))
   const images = liftImages(context, id, status, merged)
   const summary = [output.slice(0, OUTPUT_KEEP), ...images.notes].filter(Boolean).join('\n')
   const previous = state.toolItems.get(id)
@@ -304,7 +324,7 @@ function subagentEntries(input: JsonObject): JsonObject[] {
 }
 function subagentLabel(entry: JsonObject): string {
   const candidates = [entry.description, entry.name, entry.subagent_type, entry.prompt].map(value =>
-    [...mask(string(value))].filter(char => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127).join('').trim())
+    [...mask(withoutOffload(string(value)))].filter(char => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127).join('').trim())
   return (candidates.find(value => value.length > 0) ?? 'Subagent').slice(0, 120)
 }
 /**
@@ -334,7 +354,7 @@ function subagents(context: Reduction, { toolId, parentItemId, input, raw, statu
 const PLAN_STATUS: Record<string, AgentTodoPhase['tasks'][number]['status']> = { pending: 'pending', in_progress: 'in_progress', completed: 'completed' }
 function plan(context: Reduction, update: JsonObject): void {
   const tasks = objects(update.entries).filter(entry => string(entry.content).trim()).slice(0, 100)
-    .map(entry => ({ id: null, content: clip(string(entry.content), 500), status: PLAN_STATUS[string(entry.status)] ?? 'pending' }))
+    .map(entry => ({ id: null, content: clip(withoutOffload(string(entry.content)), 500), status: PLAN_STATUS[string(entry.status)] ?? 'pending' }))
   context.events.push({ type: 'todos', threadId: null, phases: [{ name: '', tasks }] })
 }
 /** The `configOptions` of a session result or `config_option_update`: each one present replaces what the state knew. */
@@ -393,6 +413,8 @@ interface Shown { category: ApprovalCategory; tool: string; input?: JsonObject }
 function hold(context: Reduction, held: HeldPrompt, { category, tool, input }: Shown): void {
   const { prompt } = held
   if (context.state.pending.has(prompt.id)) return
+  // The person reads what was said so far, held-back text too, before answering.
+  closeStreams(context)
   context.state.pending.set(prompt.id, { ...held, prompt: mask(prompt) })
   item(context.events, { kind: 'approval_request', id: `approval:${prompt.id}`, at: context.at, requestId: prompt.id, category, tool, summary: prompt.title,
     ...(input ? { input: input as Tool['input'] } : {}), ...(prompt.kind === 'question' ? { question: true } : {}) })
@@ -575,7 +597,7 @@ function promptDone(context: Reduction, result: JsonObject): void {
   nextTurn(context)
 }
 function requestFailed(context: Reduction, method: string, error: JsonObject): void {
-  const { state } = context, message = clip(string(error.message) || 'Antigravity reported an error.', 2048)
+  const { state } = context, message = clip(withoutOffload(string(error.message)) || 'Antigravity reported an error.', 2048)
   if (error.code === AUTH_REQUIRED) { signedOut(context, message); return }
   if (method === 'session/resume' && error.code === -32603 && message.startsWith(MISSING_SESSION)) {
     item(context.events, { kind: 'context_reset', id: nextItemId(context, 'context_reset'), at: context.at, reason: 'session_lost', message: ACP_SESSION_LOST_MESSAGE })

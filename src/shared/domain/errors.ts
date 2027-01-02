@@ -26,6 +26,13 @@ export const DOMAIN_ERROR_CODES = [
   /** A summoned agent tried a child-chat operation, or named a child its chat did not summon (`childChatControl.ts`). */
   'child_caller',
   'not_your_child',
+  /** Main refused a computer operation, or the desktop helper could not do it (`src/shared/desktop/desktopActions.ts`). */
+  'computer_off',
+  'no_screenshot',
+  'outside_image',
+  'no_window',
+  'desktop_blocked',
+  'computer_failed',
   'not_found',
   'invalid_input',
   'conflict',

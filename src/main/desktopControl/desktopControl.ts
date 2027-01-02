@@ -48,7 +48,7 @@ export interface DesktopControlOverlay {
 }
 
 /** The one owner (D §4): `pid` is the controlling OMP process's once it runs. */
-interface DesktopControlOwnerRecord {
+export interface DesktopControlOwnerRecord {
   folder: string | null
   chatId: string
   pid: number | null

@@ -258,9 +258,12 @@ export interface DmClientDescriptor {
   mailbox?: true
   /** Set for the main chat of a launch that may summon agents on other hosts: no parent, not a cult member. */
   summon?: true
+  /** Set for an Antigravity chat launched with desktop control: its chat bridge then serves the computer tools. */
+  computer?: true
 }
 
 const DESCRIPTOR_KEYS = ['version', 'chatId', 'generation', 'folder', 'command', 'args', 'cwd', 'env', 'inherit'] as const
+const OPTIONAL_DESCRIPTOR_KEYS = ['recoveryAddress', 'cultRole', 'mailbox', 'summon', 'computer'] as const
 const RUNTIME_ENV_KEYS: ReadonlySet<string> = new Set(['ELECTRON_RUN_AS_NODE', 'DARKMECHANICUS_HOME'])
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 const ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -305,13 +308,12 @@ function pinnedArgsOk(d: Record<string, unknown>): boolean {
 function optionalValuesOk(d: Record<string, unknown>): boolean {
   return (d.recoveryAddress === undefined || typeof d.recoveryAddress === 'string') &&
     (d.cultRole === undefined || d.cultRole === 'magos' || d.cultRole === 'acolyte') &&
-    (d.mailbox === undefined || d.mailbox === true) &&
-    (d.summon === undefined || d.summon === true)
+    [d.mailbox, d.summon, d.computer].every((flag) => flag === undefined || flag === true)
 }
 
 function keysOk(d: Record<string, unknown>): boolean {
   const keys = Object.keys(d)
-  const optional = (d.recoveryAddress === undefined ? 0 : 1) + (d.cultRole === undefined ? 0 : 1) + (d.mailbox === undefined ? 0 : 1) + (d.summon === undefined ? 0 : 1)
+  const optional = OPTIONAL_DESCRIPTOR_KEYS.filter((key) => d[key] !== undefined).length
   return keys.length === DESCRIPTOR_KEYS.length + optional && DESCRIPTOR_KEYS.every((key) => keys.includes(key)) && optionalValuesOk(d)
 }
 

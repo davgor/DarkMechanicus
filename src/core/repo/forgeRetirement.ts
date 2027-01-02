@@ -47,6 +47,17 @@ function assertForeignSessionsClosed(original: RepoLayout): void {
   } finally { db.close() }
 }
 
+/** Rebuilds the private backup database, complete and on disk before any original record moves. An interrupted attempt
+ * can leave an unflushed, unreadable file, so nothing of it is reused: the checkpoint holds every row, and the original
+ * database stays in the source's local/ throughout. */
+function rebuildBackup(dbFile: string, records: string): void {
+  for (const leftover of [dbFile, `${dbFile}-wal`, `${dbFile}-shm`]) fs.remove(leftover)
+  const rebuilt = rebuildCheckpoint(dbFile, records)
+  // Closing hides a failed checkpoint; this one throws.
+  try { rebuilt.exec('PRAGMA wal_checkpoint(TRUNCATE)') } finally { rebuilt.close() }
+  fs.fsyncFile(dbFile)
+}
+
 /** The original SQLite handle can remain open on Windows. Keep it ignored and fenced;
  * reconstruct its verified checkpoint privately, then retire unlocked portable paths one at a time. */
 export function retireForcedStore(home: string, source: string, member: string, mode?: StorageMode): void {
@@ -67,7 +78,7 @@ export function retireForcedStore(home: string, source: string, member: string, 
   const checkpoint = join(destination.localDir, 'migration-records.json')
   assertContained(destination, fs, checkpoint)
   assertContained(destination, fs, backup.dbFile)
-  rebuildCheckpoint(backup.dbFile, fs.readFile(checkpoint)).close()
+  rebuildBackup(backup.dbFile, fs.readFile(checkpoint))
   if (fs.exists(original.machineFile)) {
     assertContained(original, fs, original.machineFile)
     writeFileSafely(env, backup.machineFile, fs.readFile(original.machineFile))

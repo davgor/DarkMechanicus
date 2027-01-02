@@ -34,6 +34,7 @@ import { acpInitLines, createAcpState, encodeAcpCommand, translateAcpLine, type 
 import { claudeInitLines, claudeInputClipped, createClaudeProtocolState, encodeClaudeCommand, translateClaudeLine, type ClaudeProtocolState } from './claudeProtocol'
 import { codexInitLines, codexStderrDetail, createCodexProtocolState, encodeCodexCommand, translateCodexLine, type CodexProtocolState } from './codexProtocol'
 import { createOmpState, encodeOmpCommand, initLines, translateOmpLine, type OmpEvent, type OmpRequest, type OmpState } from './ompProtocol'
+import { withoutOffload } from './offloadedImages'
 import { PendingPrompts, type ArbitrationGate, type AttentionEvent } from './pendingPrompts'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 import { desktopEndText } from '../../shared/agents/desktopControlEnd'
@@ -228,10 +229,10 @@ export interface AgentChatSessions {
   /** True while the chat's GUI process runs (from spawn until its exit). */
   isRunning(chatId: string): boolean
   /**
-   * Keeps a desktop-control screenshot (`desktopScreens.ts`) as a tool image of the running process's `eval` item: the
-   * one still running, else the latest (the call can end before its file is read). Stored and capped like every tool
+   * Keeps a desktop-control screenshot (`desktopScreens.ts`, `desktopActions.ts`) as a tool image of the running
+   * process's `eval` or `computer_screenshot` item: the one still running, else the latest (the call can end before its file is read). Stored and capped like every tool
    * image, so the item names it by id only; bytes the intake refuses are dropped and the item notes it. False, and
-   * nothing kept, when no process runs or it has no `eval` item.
+   * nothing kept, when no process runs or it has no such item.
    */
   addComputerScreen(chatId: string, bytes: Uint8Array): boolean
   /**
@@ -331,6 +332,8 @@ interface HeldToolImages { images: NonNullable<ToolCallItem['images']>; invalid:
 interface ToolImageBytes { itemId: string; bytes: Uint8Array }
 /** Transcript items hold at most 8 images (`chat.ts`). */
 const IMAGES_PER_ITEM = 8
+/** The calls that take a desktop-control screenshot: OMP's `eval` and the chat bridge's own tool. */
+const SCREEN_TOOLS: ReadonlySet<string> = new Set(['eval', 'computer_screenshot'])
 const INVALID_IMAGE_NOTE = 'image not shown (invalid)'
 const imagesRef = (chat: ChatRecord): ChatImagesRef => ({ folder: chat.folder, chatId: chat.id })
 /** The item with the tool images kept for it, and the invalid-image note once (`withToolImages` is idempotent). */
@@ -1292,12 +1295,13 @@ class SessionManager {
   }
   /**
    * The status an exit leaves: an interrupt that timed out fails, agy's sign-in refusal is `signed_out`, otherwise by
-   * exit code with the stderr tail (masked, at most 2 KiB; Codex's own detail rule).
+   * exit code with the stderr tail (masked, at most 2 KiB, agy's without an offloaded image's path; Codex's own detail rule).
    */
   private exitStatus(entry: Entry, exit: AgentProcessExit): { status: AgentChatSnapshot['status']; detail?: string } {
     if (entry.interruptFailure) return { status: 'failed', detail: entry.interruptFailure }
     if (entry.signedOut !== undefined) return { status: 'signed_out', detail: entry.signedOut.detail }
-    const detail = entry.protocol === 'codex' ? codexStderrDetail(exit.stderr) : Buffer.from(mask(exit.stderr)).subarray(-2048).toString('utf8')
+    const stderr = entry.protocol === 'antigravity' ? withoutOffload(exit.stderr) : exit.stderr
+    const detail = entry.protocol === 'codex' ? codexStderrDetail(stderr) : Buffer.from(mask(stderr)).subarray(-2048).toString('utf8')
     return { status: exit.code === 0 || entry.cancelled ? 'exited' : 'failed', detail }
   }
   private stopEntry(entry: Entry): Promise<void> {
@@ -2138,7 +2142,7 @@ class SessionManager {
     if (entry === null) return false
     let latest: ToolCallItem | undefined, running: ToolCallItem | undefined
     for (const item of entry.toolCalls.values()) {
-      if (item.name !== 'eval') continue
+      if (!SCREEN_TOOLS.has(item.name)) continue
       latest = item
       if (item.status === 'running') running = item
     }

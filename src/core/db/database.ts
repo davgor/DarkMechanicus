@@ -35,7 +35,8 @@ export interface OpenDatabaseOptions {
   contentionTimeoutMs?: number
   /**
    * SQLite's synchronous setting (default 'full': a commit is on disk before it returns). 'off' leaves syncing to the
-   * operating system; only test harnesses, whose databases are thrown away, pass it.
+   * operating system: for test harnesses, whose databases are thrown away, and for an unpublished copy that is flushed
+   * once when complete (`rebuildCheckpoint`).
    */
   synchronous?: 'full' | 'off'
   /** Open an existing database without permission to create or mutate it. */
@@ -90,10 +91,11 @@ export function isBusyError(error: unknown): boolean {
 
 function applyPragmas(db: DatabaseSync, path: string, options: OpenDatabaseOptions): void {
   db.exec('PRAGMA foreign_keys = ON')
+  // Before the switch to WAL, which writes a new database's header and flushes it under the setting in force.
+  db.exec(options.synchronous === 'off' ? 'PRAGMA synchronous = OFF' : 'PRAGMA synchronous = FULL')
   if (path !== ':memory:' && options.readOnly !== true) {
     db.exec('PRAGMA journal_mode = WAL')
   }
-  db.exec(options.synchronous === 'off' ? 'PRAGMA synchronous = OFF' : 'PRAGMA synchronous = FULL')
 }
 
 class SqliteDb implements Db {

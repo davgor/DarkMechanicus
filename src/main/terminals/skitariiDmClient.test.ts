@@ -313,6 +313,7 @@ describe('the DM client descriptor: shapes main never writes', () => {
     ['another runtime switch', (d) => (d['env'] = { ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '--inspect' })],
     ['a provider key to inherit', (d) => (d['inherit'] = ['PATH', 'ANTHROPIC_API_KEY'])],
     ['runtime injection to inherit', (d) => (d['inherit'] = ['NODE_OPTIONS'])],
+    ['a computer flag that is not true', (d) => (d['computer'] = 'yes')],
     ['the grant to inherit', (d) => (d['inherit'] = ['dm_session_token'])]
   ])('is refused with %s', async (what, change) => {
     if (what === 'not JSON') writeFileSync(descriptor, '{"version":1,')
