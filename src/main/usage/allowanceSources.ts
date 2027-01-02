@@ -69,7 +69,8 @@ const OMP_CODEX_SECONDARY = 'openai-codex:secondary'
 /**
  * `omp usage` names the main Codex windows by slot (`openai-codex:primary`, `7 days`), so they are named here by
  * duration, as the live stream's are. Every other limit keeps its id and label: Claude's, a Codex window without a
- * duration, and an extra Codex limit (`openai-codex:<slug>:<slot>`), whose slug is not the stream's limit id.
+ * duration, and an extra Codex limit (`openai-codex:<slug>:<slot>`). OMP derives that slug from the limit's name or
+ * feature, and no recorded session shows that it equals the stream's limit id, so the two are kept apart.
  */
 function ompName(limit: OmpLimit, limits: readonly OmpLimit[]): WindowName {
   const durationMs = limit.window?.durationMs
