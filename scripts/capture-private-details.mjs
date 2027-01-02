@@ -15,6 +15,9 @@
  * Automation on Windows (`drawn-notification.ps1`), in the captured image on macOS (`screen-text.jxa`). Otherwise the
  * screen is kept as `notification-missing.png`.
  *
+ * Windows draws a notification only for an AppUserModelID it knows, and only with do not disturb off. The isolated app has
+ * an id of its own, which the run registers for the current user (a registry key) and removes at its end.
+ *
  * macOS draws one only for an app that is signed and installed, and that the person allowed to notify. To run a signed
  * copy of Electron instead of the one in `node_modules`, set ELECTRON_OVERRIDE_DIST_PATH to the folder that holds it.
  */
@@ -169,10 +172,26 @@ async function rename(_h, folder, chatId, title) {
 
 const eventsIn = (log) => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [])
 
+/** The registry keys of the isolated app's id: the one that makes it known to Windows, and the settings Windows then keeps. */
+const appIdKeys = (id) => [`HKCU\\Software\\Classes\\AppUserModelId\\${id}`, `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\${id}`]
+
+/** Makes the isolated app's id known to Windows, as the installer's shortcut does for the installed app's. */
+async function registerAppId(log) {
+  const { id } = eventsIn(log).find(({ event }) => event === 'appUserModelId')
+  await run('reg.exe', ['add', appIdKeys(id)[0], '/v', 'DisplayName', '/d', 'Dark Mechanicus', '/f'])
+  return id
+}
+
+async function unregisterAppId(id) {
+  // Windows keeps settings only for an id that notified, so that key may not exist.
+  for (const key of appIdKeys(id)) await run('reg.exe', ['delete', key, '/f']).catch(() => {})
+}
+
 /** Starts watching for the notification before it is asked for (PowerShell starts slowly), and answers once it watches. */
 async function watchWindows(session, file, signal) {
   const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(SCRIPTS, 'drawn-notification.ps1')]
-  const child = spawn('powershell.exe', [...args, '-AppPid', session.child.pid, '-Title', SHOWN.title, '-Body', SHOWN.body, '-Out', file], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal })
+  const programs = join(session.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs')
+  const child = spawn('powershell.exe', [...args, '-AppPid', session.child.pid, '-Title', SHOWN.title, '-Body', SHOWN.body, '-Out', file, '-IsolatedPrograms', programs], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal })
   let stderr = ''
   // The step's end stops a watch that still runs, which reports it as an error.
   child.on('error', (error) => { stderr += error.message })
@@ -200,9 +219,11 @@ async function watchMac(session, file, signal) {
   }
   const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', join(SCRIPTS, 'screen-text.jxa'), ...screens], { signal })
   const read = JSON.parse(stdout)
-  const at = read.findIndex((lines) => Object.values(SHOWN).every((text) => letters(lines.join('')).includes(letters(text))))
-  copyFileSync(screens.at(at), file)
-  return { drawn: at >= 0, lines: read.at(at) }
+  const shown = read.findIndex((lines) => Object.values(SHOWN).every((text) => letters(lines.join('')).includes(letters(text))))
+  // Without it, the screen with the most text: it holds what macOS drew instead, such as its permission request.
+  const kept = shown >= 0 ? shown : read.indexOf(read.toSorted((a, b) => b.length - a.length)[0])
+  copyFileSync(screens[kept], file)
+  return { drawn: shown >= 0, screen: kept, lines: read[kept] }
 }
 
 /** Raises the approval notification of the chat named with an email, with the mode on. */
@@ -242,6 +263,7 @@ async function main(argv) {
   const session = harness.createSession(out, null)
   const log = join(session.root, 'notifications.jsonl')
   const steps = []
+  let appId = null
   const step = async (name, task, deadlineMs = 60_000) => {
     if (steps.every(({ ok }) => ok)) steps.push(await runStep(name, task, { deadlineMs, onFailure: async () => ({ lastProbe: session.lastProbe, stderr: session.stderr.slice(-2_000) }) }))
   }
@@ -252,6 +274,7 @@ async function main(argv) {
       writeFileSync(session.wrapper, prelude(log, show) + readFileSync(session.wrapper, 'utf8'))
     })
     await step('app ready', (signal) => harness.appReady(session, signal, WINDOW))
+    if (show && WINDOWS) await step('register the app id', async () => { appId = await registerAppId(log); return { appId } })
     await step('terminal', (signal) => terminal(session, signal))
     await step('notification', (signal) => notification(session, signal, { log, show }), 240_000)
     if (harness.isRunning(session.child)) steps.push(await runStep('quit', (signal) => harness.quit(session, signal), { deadlineMs: 30_000 }))
@@ -259,6 +282,7 @@ async function main(argv) {
     harness.forceKill(session.child)
     harness.closeSocket(session)
     harness.stopDialogHelper(session)
+    if (appId !== null) await unregisterAppId(appId)
     harness.removeIsolatedState(session)
   }
   writeFileSync(join(out, 'observations.json'), `${JSON.stringify({ platform: process.platform, steps }, null, 2)}\n`)
