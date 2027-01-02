@@ -13,6 +13,7 @@ import { antigravityModelId, antigravityModelOptions, type ChatModelOption } fro
 import type { AgentId } from '../../shared/desktop/api'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 import { liftToolImages, type ToolResultBlob, type TurnImage } from './toolResultImages'
+import { offloadedFileName, offloadSafeEnd, withoutOffload } from './offloadedImages'
 import { threadClaim, type ThreadClaimEvent } from './translatorEvents'
 
 type Payload<T> = T extends unknown ? Omit<T, 'folder' | 'chatId'> : never
@@ -174,10 +175,11 @@ function summaryInput(input: JsonObject): Tool['input'] {
 // ---- Streams -------------------------------------------------------------------------------------------------
 
 function flush({ events }: Reduction, id: string, stream: Stream, final: boolean): void {
-  const end = final ? stream.text.length : safeEnd(stream.text)
-  if (end <= stream.emitted) return
-  events.push({ type: 'delta', itemId: id, kind: stream.kind, text: mask(stream.text.slice(stream.emitted, end)) })
-  stream.emitted = end
+  const held = stream.text.slice(stream.emitted)
+  const end = final ? held.length : offloadSafeEnd(held.slice(0, safeEnd(held)))
+  stream.emitted += end
+  const text = withoutOffload(held.slice(0, end))
+  if (text) events.push({ type: 'delta', itemId: id, kind: stream.kind, text: mask(text) })
 }
 /** Closes a stream: a reply is stored whole, thinking just ends. */
 function closeStream(context: Reduction, id: string): void {
@@ -185,7 +187,8 @@ function closeStream(context: Reduction, id: string): void {
   context.state.streams.delete(id)
   flush(context, id, stream, true)
   if (stream.kind === 'thinking') { context.events.push({ type: 'stream_end', itemId: id }); return }
-  if (stream.text) item(context.events, { kind: 'assistant_text', id, at: context.at, text: stream.text })
+  const text = withoutOffload(stream.text)
+  if (text) item(context.events, { kind: 'assistant_text', id, at: context.at, text })
 }
 function closeStreams(context: Reduction): void {
   for (const id of Array.from(context.state.streams.keys())) closeStream(context, id)
@@ -213,7 +216,7 @@ function contentBlocks(call: JsonObject): JsonObject[] {
   return objects(call.content).map(entry => entry.type === 'content' ? object(entry.content) ?? {} : entry)
 }
 function outputText(call: JsonObject): string {
-  return contentBlocks(call).filter(block => block.type === 'text').map(block => string(block.text)).filter(Boolean).join('\n')
+  return contentBlocks(call).filter(block => block.type === 'text').map(block => withoutOffload(string(block.text))).filter(Boolean).join('\n')
 }
 function imageBlocks(call: JsonObject): { mime: unknown; data: unknown }[] {
   return contentBlocks(call).filter(block => block.type === 'image').map(block => ({ mime: block.mimeType, data: block.data }))
@@ -248,6 +251,16 @@ function plainShape(call: JsonObject, raw: JsonObject): { name: string; input: J
   const fallback = title ? { title } : {}
   return { name, input: Object.keys(raw).length ? raw : fallback }
 }
+/**
+ * A read of an offloaded image is shown by its file name. Everything else a call says of itself stays as agy sent it: a
+ * person approves it by that text.
+ */
+function shownCall(call: JsonObject): JsonObject {
+  const raw = object(call.rawInput) ?? {}
+  if (call.kind !== 'read' || Object.keys(raw).some(key => /^command/i.test(key))) return call
+  const short = (value: unknown) => typeof value === 'string' ? offloadedFileName(value) : value
+  return { ...call, title: short(call.title), rawInput: Object.fromEntries(Object.entries(raw).map(([key, value]) => [key, short(value)])) }
+}
 /** The card's name and input: a command is `shell`, a diff is an `edit` (or a `write` for a new file) the Changes card reads. */
 function toolShape(call: JsonObject): { name: string; input: JsonObject } {
   const raw = object(call.rawInput) ?? {}, changed = diffs(call)
@@ -271,7 +284,7 @@ function toolCall(context: Reduction, update: JsonObject, created: boolean): voi
   const merged = mask({ ...state.tools.get(id), ...Object.fromEntries(Object.entries(update).filter(([, value]) => value !== undefined && value !== null)) })
   state.tools.set(id, merged)
   const status = TOOL_STATUS[string(merged.status)] ?? 'running'
-  const output = outputText(merged), { name, input } = toolShape(merged)
+  const output = outputText(merged), { name, input } = toolShape(shownCall(merged))
   const images = liftImages(context, id, status, merged)
   const summary = [output.slice(0, OUTPUT_KEEP), ...images.notes].filter(Boolean).join('\n')
   const previous = state.toolItems.get(id)
@@ -311,7 +324,7 @@ function subagentEntries(input: JsonObject): JsonObject[] {
 }
 function subagentLabel(entry: JsonObject): string {
   const candidates = [entry.description, entry.name, entry.subagent_type, entry.prompt].map(value =>
-    [...mask(string(value))].filter(char => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127).join('').trim())
+    [...mask(withoutOffload(string(value)))].filter(char => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127).join('').trim())
   return (candidates.find(value => value.length > 0) ?? 'Subagent').slice(0, 120)
 }
 /**
@@ -341,7 +354,7 @@ function subagents(context: Reduction, { toolId, parentItemId, input, raw, statu
 const PLAN_STATUS: Record<string, AgentTodoPhase['tasks'][number]['status']> = { pending: 'pending', in_progress: 'in_progress', completed: 'completed' }
 function plan(context: Reduction, update: JsonObject): void {
   const tasks = objects(update.entries).filter(entry => string(entry.content).trim()).slice(0, 100)
-    .map(entry => ({ id: null, content: clip(string(entry.content), 500), status: PLAN_STATUS[string(entry.status)] ?? 'pending' }))
+    .map(entry => ({ id: null, content: clip(withoutOffload(string(entry.content)), 500), status: PLAN_STATUS[string(entry.status)] ?? 'pending' }))
   context.events.push({ type: 'todos', threadId: null, phases: [{ name: '', tasks }] })
 }
 /** The `configOptions` of a session result or `config_option_update`: each one present replaces what the state knew. */
@@ -415,7 +428,7 @@ function category(call: JsonObject, name: string): ApprovalCategory {
 }
 /** `session/request_permission` (D6, synthetic): held until answered. Without an allow-once option nothing could be allowed: refused. */
 function permissionRequest(context: Reduction, id: RequestId, params: JsonObject): void {
-  const call = object(params.toolCall) ?? {}, offered = objects(params.options)
+  const call = shownCall(object(params.toolCall) ?? {}), offered = objects(params.options)
   const pick = (...kinds: string[]) => offered.filter(option => kinds.includes(string(option.kind))).map(option => string(option.optionId)).find(Boolean)
   const choices: HeldPrompt['choices'] = { allow_once: pick('allow_once'), allow_chat: pick('allow_always'), deny: pick('reject_once', 'reject_always') }
   if (!choices.allow_once) { unsupported(context, id, 'session/request_permission'); return }
@@ -582,7 +595,7 @@ function promptDone(context: Reduction, result: JsonObject): void {
   nextTurn(context)
 }
 function requestFailed(context: Reduction, method: string, error: JsonObject): void {
-  const { state } = context, message = clip(string(error.message) || 'Antigravity reported an error.', 2048)
+  const { state } = context, message = clip(withoutOffload(string(error.message)) || 'Antigravity reported an error.', 2048)
   if (error.code === AUTH_REQUIRED) { signedOut(context, message); return }
   if (method === 'session/resume' && error.code === -32603 && message.startsWith(MISSING_SESSION)) {
     item(context.events, { kind: 'context_reset', id: nextItemId(context, 'context_reset'), at: context.at, reason: 'session_lost', message: ACP_SESSION_LOST_MESSAGE })
@@ -623,23 +636,11 @@ function dispatch(context: Reduction, frame: JsonObject): void {
   else context.state.skipped++
 }
 
-/**
- * agy keeps an image an MCP tool returned as a file below the person's home folder, puts `[Resource offloaded to
- * file:///…]` in its place, and its model may open that file again (docs/reports/antigravity-desktop-backend.md, K3 and
- * K4). Neither the note nor the path is ever shown: DM stores its own copy of a screenshot.
- */
-const OFFLOAD = /system_generated|Resource offloaded/
-const OFFLOAD_NOTE = /^\[Resource offloaded to [^\n]*\n?|\n?\[Resource offloaded to [^\n]*/g
-const OFFLOAD_PATH = /(?:file:|[a-z]:|\.\.)?[\\/][^\n]*?[\\/]\.system_generated[\\/]steps[\\/]\d+[\\/](media_\d+\.\w+)/gi
-function withoutOffload(_key: string, value: unknown): unknown {
-  return typeof value === 'string' ? value.replace(OFFLOAD_NOTE, '').replace(OFFLOAD_PATH, '$1') : value
-}
-
 /** Translate one stdout line. An unknown notification or malformed line is skipped without throwing. */
 export function translateAcpLine(line: string, previous: AcpProtocolState, at: string): AcpTranslation {
   const context: Reduction = { state: structuredClone(previous), events: [], lines: [], internalEvents: [], blobs: [], at }
   let frame: JsonObject | null
-  try { frame = object(JSON.parse(line, OFFLOAD.test(line) ? withoutOffload : undefined)) } catch { frame = null }
+  try { frame = object(JSON.parse(line)) } catch { frame = null }
   if (frame) dispatch(context, frame)
   else context.state.skipped++
   return { ...context, events: mask(context.events) }

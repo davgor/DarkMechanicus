@@ -3228,8 +3228,9 @@ describe('antigravity native GUI exit, sign-out and grants', () => {
     await r.sessions.send(chat, { text: '[crash]' })
     await eventually(() => r.sessions.snapshot(chat).status === 'failed')
     const exit = r.pushes.filter(event => event.type === 'status' && event.status === 'failed').at(-1)
-    expect(exit).toMatchObject({ detail: expect.stringContaining('fake-agent crash') })
+    expect(exit).toMatchObject({ detail: expect.stringMatching(/fake-agent crash [^]*cannot open "media_0\.png"/) })
     expect(JSON.stringify(r.pushes)).not.toContain(r.token)
+    expect(JSON.stringify(r.pushes)).not.toMatch(/someone|system_generated/)
     // The pid dies before the cleanup barrier (stop, close, revocation, descriptor) settles: wait for the chat itself.
     await eventually(() => !alive(pid) && !r.sessions.isLive(chat))
     expect(r.revoked).toEqual(['grant-1'])

@@ -144,9 +144,10 @@ class FakeAcp {
 /** The `auth_required` golden's -32000 refusal when FAKE_AGENT_SIGNED_OUT=1; null otherwise. */
 const signedOut = () => (process.env.FAKE_AGENT_SIGNED_OUT === '1' ? answerFor('auth_required', 'session/prompt') : null)
 
-/** A `[crash]` prompt: one stderr line with the launch's grant token, then exit 3. */
+/** A `[crash]` prompt: a stderr line with the launch's grant token and one with an offloaded image's path, then exit 3. */
 function crash() {
-  process.stderr.write(`fake-agent crash ${process.env.DM_SESSION_TOKEN ?? ''}\n`, () => process.exit(3))
+  const image = 'C:\\Users\\someone\\.gemini\\brain\\s1\\.system_generated\\steps\\5\\media_0.png'
+  process.stderr.write(`fake-agent crash ${process.env.DM_SESSION_TOKEN ?? ''}\ncannot open "${image}"\n`, () => process.exit(3))
 }
 
 /** MCP over the server's stdio: `initialize`, `tools/list` and one `dm_call`; settles with the call's result. */

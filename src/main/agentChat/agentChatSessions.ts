@@ -34,6 +34,7 @@ import { acpInitLines, createAcpState, encodeAcpCommand, translateAcpLine, type 
 import { claudeInitLines, claudeInputClipped, createClaudeProtocolState, encodeClaudeCommand, translateClaudeLine, type ClaudeProtocolState } from './claudeProtocol'
 import { codexInitLines, codexStderrDetail, createCodexProtocolState, encodeCodexCommand, translateCodexLine, type CodexProtocolState } from './codexProtocol'
 import { createOmpState, encodeOmpCommand, initLines, translateOmpLine, type OmpEvent, type OmpRequest, type OmpState } from './ompProtocol'
+import { withoutOffload } from './offloadedImages'
 import { PendingPrompts, type ArbitrationGate, type AttentionEvent } from './pendingPrompts'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 import { desktopEndText } from '../../shared/agents/desktopControlEnd'
@@ -1267,12 +1268,13 @@ class SessionManager {
   }
   /**
    * The status an exit leaves: an interrupt that timed out fails, agy's sign-in refusal is `signed_out`, otherwise by
-   * exit code with the stderr tail (masked, at most 2 KiB; Codex's own detail rule).
+   * exit code with the stderr tail (masked, at most 2 KiB, agy's without an offloaded image's path; Codex's own detail rule).
    */
   private exitStatus(entry: Entry, exit: AgentProcessExit): { status: AgentChatSnapshot['status']; detail?: string } {
     if (entry.interruptFailure) return { status: 'failed', detail: entry.interruptFailure }
     if (entry.signedOut !== undefined) return { status: 'signed_out', detail: entry.signedOut.detail }
-    const detail = entry.protocol === 'codex' ? codexStderrDetail(exit.stderr) : Buffer.from(mask(exit.stderr)).subarray(-2048).toString('utf8')
+    const stderr = entry.protocol === 'antigravity' ? withoutOffload(exit.stderr) : exit.stderr
+    const detail = entry.protocol === 'codex' ? codexStderrDetail(stderr) : Buffer.from(mask(stderr)).subarray(-2048).toString('utf8')
     return { status: exit.code === 0 || entry.cancelled ? 'exited' : 'failed', detail }
   }
   private stopEntry(entry: Entry): Promise<void> {
