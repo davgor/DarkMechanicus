@@ -53,8 +53,8 @@ describe('ompAllowances', () => {
 
 describe('codexAllowance', () => {
   it('returns null for a snapshot without a window that has a usage figure', () => {
-    expect(codexAllowance(null, T0)).toBeNull()
-    expect(codexAllowance({ primary: 'x', secondary: { windowDurationMins: 300, resetsAt: 1 } }, T0)).toBeNull()
+    expect(codexAllowance(null, T0, new Map())).toBeNull()
+    expect(codexAllowance({ primary: 'x', secondary: { windowDurationMins: 300, resetsAt: 1 } }, T0, new Map())).toBeNull()
   })
 
   it('names windows in hours and minutes, gives their ids in the omp form, and keeps the plan', () => {
@@ -62,15 +62,33 @@ describe('codexAllowance', () => {
       planType: 'pro',
       primary: { usedPercent: 40, windowDurationMins: 300, resetsAt: 1000 },
       secondary: { usedPercent: 10, windowDurationMins: 45, resetsAt: 2000 }
-    }, T0)
+    }, T0, new Map())
     expect(reading).toMatchObject({ provider: 'codex', account: 'Account 1', plan: 'pro', source: 'codex_stream', status: 'ok' })
     expect(reading?.windows.map(window => window.label)).toEqual(['Codex 5 Hour', 'Codex 45 Min'])
     expect(reading?.windows[0]).toEqual({ id: 'openai-codex:5h', label: 'Codex 5 Hour', usedFraction: 0.4, resetsAt: 1000000, durationMs: 18000000, measuredAt: T0 })
   })
 
   it('keeps a window whose reset is absent, and clamps usage above the window to full', () => {
-    const reading = codexAllowance({ primary: { usedPercent: 140, windowDurationMins: 10080 }, secondary: null }, T0)
+    const reading = codexAllowance({ primary: { usedPercent: 140, windowDurationMins: 10080 }, secondary: null }, T0, new Map())
     expect(reading?.windows[0]).toEqual({ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 1, durationMs: 604800000, measuredAt: T0 })
+  })
+
+  it('labels a named limit by its own name and id, so it never takes the main window id', () => {
+    const reading = codexAllowance({
+      limitId: 'codex-spark', limitName: 'Spark', primary: { usedPercent: 20, windowDurationMins: 10080, resetsAt: 1000 }, secondary: null
+    }, T0, new Map())
+    expect(reading?.windows[0]).toEqual({ id: 'openai-codex:codex-spark:7d', label: 'Spark 7 Day', usedFraction: 0.2, resetsAt: 1000000, durationMs: 604800000, measuredAt: T0 })
+  })
+
+  it('takes a window with usage but no duration from the last named window of its slot', () => {
+    const slots = new Map()
+    codexAllowance({ primary: { usedPercent: 10, windowDurationMins: 10080, resetsAt: 1000 }, secondary: null }, T0, slots)
+    const reading = codexAllowance({ primary: { usedPercent: 30, resetsAt: 2000 }, secondary: null }, T0 + 1000, slots)
+    expect(reading?.windows[0]).toEqual({ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.3, resetsAt: 2000000, durationMs: 604800000, measuredAt: T0 + 1000 })
+  })
+
+  it('omits a window with usage but no duration when its slot was never named', () => {
+    expect(codexAllowance({ primary: { usedPercent: 30, resetsAt: 2000 }, secondary: null }, T0, new Map())).toBeNull()
   })
 })
 

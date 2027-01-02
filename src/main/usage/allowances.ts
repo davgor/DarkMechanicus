@@ -71,11 +71,9 @@ function mergeReading(held: Stored['readings'], reading: AllowanceReading): Stor
   const windows = new Map((existing?.windows ?? []).map((window) => [window.id, window]))
   for (const window of reading.windows) {
     const previous = windows.get(window.id)
-    windows.set(window.id, {
-      ...window,
-      resetsAt: window.resetsAt ?? previous?.resetsAt,
-      durationMs: window.durationMs ?? previous?.durationMs
-    })
+    const carried = previous?.resetsAt !== undefined && previous.resetsAt > reading.measuredAt ? previous : undefined
+    const resetsAt = window.resetsAt ?? carried?.resetsAt
+    windows.set(window.id, { ...window, resetsAt, durationMs: window.durationMs ?? (resetsAt === undefined ? undefined : carried?.durationMs) })
   }
   const next: Stored['readings'][number] = {
     provider: reading.provider,
@@ -117,10 +115,14 @@ export function createAllowances(deps: AllowanceDeps): Allowances {
   let inFlight: Promise<void> | null = null
 
   function save(): void {
-    deps.db.run(
-      'INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
-      KEY, JSON.stringify(state)
-    )
+    try {
+      deps.db.run(
+        'INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+        KEY, JSON.stringify(state)
+      )
+    } catch {
+      deps.log('allowance readings were not saved')
+    }
   }
 
   async function runOmp(): Promise<void> {

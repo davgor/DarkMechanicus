@@ -201,3 +201,37 @@ describe('usage allowances across restarts', () => {
     expect(store(async () => null, () => T0).read()).toEqual([])
   })
 })
+
+describe('usage allowances: sparse updates, failed saves and several accounts', () => {
+  it('does not carry a reset that has passed into a newer sparse update', () => {
+    const allowances = store(async () => null, () => T0 + 10 * MINUTE)
+    allowances.ingest(codexStream([{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.1, resetsAt: T0 + 5 * MINUTE, durationMs: 604800000, measuredAt: T0 }], T0))
+    allowances.ingest(codexStream([{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.4, measuredAt: T0 + 10 * MINUTE }], T0 + 10 * MINUTE))
+    expect(allowances.read()[0].windows[0]).toEqual({ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.4, measuredAt: T0 + 10 * MINUTE })
+  })
+
+  it('does not let refresh or ingest reject when the database write fails, and logs without content', async () => {
+    const log = vi.fn()
+    const allowances = createAllowances({ db, readOmpUsage: async () => OMP_USAGE, log, now: () => T0 })
+    vi.spyOn(db, 'run').mockImplementation(() => { throw new Error(`write failed for ${EMAIL}`) })
+    await expect(allowances.refresh()).resolves.toBeUndefined()
+    expect(() => allowances.ingest(codexStream([{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.3, measuredAt: T0 }], T0))).not.toThrow()
+    expect(log).toHaveBeenCalledWith('allowance readings were not saved')
+    for (const call of log.mock.calls) expect(call[0]).not.toContain(EMAIL)
+  })
+
+  it('keeps every OMP account window when a live stream reports one of the accounts', async () => {
+    const codexReport = (usedFraction: number) => ({
+      provider: 'openai-codex', fetchedAt: T0,
+      limits: [{ id: 'openai-codex:7d', label: 'Codex 7 Day', window: { resetsAt: CODEX_RESET, durationMs: 604800000 }, amount: { usedFraction } }]
+    })
+    const allowances = store(async () => ({ reports: [codexReport(0.2), codexReport(0.6)] }), () => T0)
+    await allowances.refresh()
+    allowances.ingest(codexStream([{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.3, measuredAt: T0 + MINUTE }], T0 + MINUTE))
+    const codex = allowances.read().filter(reading => reading.provider === 'codex')
+    expect(codex.map(reading => [reading.account, reading.source, reading.windows.map(window => window.usedFraction)])).toEqual([
+      ['Account 2', 'omp_usage', [0.6]],
+      ['Account 1', 'codex_stream', [0.3]]
+    ])
+  })
+})

@@ -9,7 +9,7 @@ import { pendingPromptSchema, type AgentChatAnswer, type AgentTodoPhase, type Ch
 import type { ChatItem } from '../../shared/agents/chat'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 import type { AgentChatLaunchSpec } from './agentChatLaunch'
-import { codexAllowance } from '../usage/allowanceSources'
+import { codexAllowance, type CodexSlots } from '../usage/allowanceSources'
 import type { AllowanceReading } from '../../shared/usage/allowance'
 
 type Payload<T> = T extends unknown ? Omit<T, 'folder' | 'chatId'> : never
@@ -54,6 +54,8 @@ export type CodexProtocolState = {
   pending: Map<string, HeldPrompt>
   sequence: number
   skipped: number
+  /** The last named window of each Codex limit slot; a sparse later update takes its name from here. */
+  allowanceSlots: CodexSlots
 }
 /** What a chat launch gives the init lines: DM's version and the launch spec's `codexThread` (its stored thread id: resume). */
 type CodexStart = { clientVersion: string; thread: NonNullable<AgentChatLaunchSpec['codexThread']> }
@@ -85,7 +87,7 @@ export function createCodexProtocolState(idNamespace = ''): CodexProtocolState {
   return { namespace: idNamespace, nextId: 1, sent: new Map(), thread: {}, ready: false, threadId: null, turnId: null,
     turnActive: false, turnFailed: false, stopPending: false, overrides: {}, models: { done: 0, data: [], error: null, pages: null },
     queue: [], streams: new Map(), tools: new Map(),
-    outputs: new Map(), pending: new Map(), sequence: 0, skipped: 0 }
+    outputs: new Map(), pending: new Map(), sequence: 0, skipped: 0, allowanceSlots: new Map() }
 }
 
 function object(value: unknown): JsonObject | null {
@@ -291,7 +293,7 @@ function resolved(context: Reduction, params: JsonObject): void {
 
 const NOTIFICATIONS: Record<string, (context: Reduction, params: JsonObject) => void> = {
   'account/rateLimits/updated': (context, params) => {
-    const reading = codexAllowance(params.rateLimits, Date.parse(context.at))
+    const reading = codexAllowance(params.rateLimits, Date.parse(context.at), context.state.allowanceSlots)
     if (reading) context.allowances.push(reading)
   },
   'turn/started': (context, params) => turnKnown(context, string(object(params.turn)?.id)),

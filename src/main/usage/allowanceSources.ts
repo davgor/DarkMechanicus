@@ -58,31 +58,56 @@ export function ompAllowances(document: unknown): AllowanceReading[] | null {
 }
 
 const codexWindow = z.object({ usedPercent: z.number().nonnegative().nullish(), windowDurationMins: z.number().positive().nullish(), resetsAt: z.number().nullish() })
-const codexSnapshot = z.object({ primary: z.unknown(), secondary: z.unknown(), planType: z.string().nullish() })
+const codexSnapshot = z.object({
+  limitId: z.string().nullish(), limitName: z.string().nullish(),
+  primary: z.unknown(), secondary: z.unknown(), planType: z.string().nullish()
+})
+
+/** A named Codex window: the id and label `omp usage` would give it, and its length. */
+export interface CodexSlot { id: string; label: string; durationMs: number }
+/**
+ * The last named window of each Codex limit slot, keyed `<limit id>:<primary|secondary>`. An update that leaves the
+ * duration out takes its name from here, and is left out when its slot was never named.
+ */
+export type CodexSlots = Map<string, CodexSlot>
 
 /**
- * The Codex reading of an `account/rateLimits/updated` snapshot: its `primary` and `secondary` windows (percent; reset in
- * seconds) and the plan it reports. Null when no window has a usage figure.
+ * The Codex reading of an `account/rateLimits/updated` snapshot: the `primary` and `secondary` windows of each limit
+ * (percent; reset in seconds) and the plan it reports. Null when no window has a usage figure.
  */
-export function codexAllowance(rateLimits: unknown, measuredAt: number): AllowanceReading | null {
+export function codexAllowance(rateLimits: unknown, measuredAt: number, slots: CodexSlots): AllowanceReading | null {
   const snapshot = codexSnapshot.safeParse(rateLimits)
   if (!snapshot.success) return null
-  const windows = [snapshot.data.primary, snapshot.data.secondary].flatMap((window): AllowanceWindow[] => {
-    const parsed = codexWindow.safeParse(window)
-    if (!parsed.success) return []
-    const used = parsed.data.usedPercent
-    const minutes = parsed.data.windowDurationMins
-    if (!present(used) || !present(minutes)) return []
-    const reset = parsed.data.resetsAt
-    return [{
-      id: `openai-codex:${durationId(minutes)}`, label: `Codex ${durationName(minutes)}`,
-      usedFraction: Math.min(1, used / 100), resetsAt: present(reset) ? reset * 1000 : undefined,
-      durationMs: minutes * 60_000, measuredAt
-    }]
-  })
+  const limit = { id: snapshot.data.limitId ?? 'codex', name: snapshot.data.limitName ?? null }
+  const windows = (['primary', 'secondary'] as const).flatMap((slot) => codexWindowAt(limit, slot, snapshot.data[slot], measuredAt, slots))
   if (windows.length === 0) return null
   const plan = snapshot.data.planType
   return { provider: 'codex', account: 'Account 1', plan: present(plan) ? plan : undefined, source: 'codex_stream', status: 'ok', measuredAt, windows }
+}
+
+function codexWindowAt(
+  limit: { id: string; name: string | null }, slot: string, raw: unknown, measuredAt: number, slots: CodexSlots
+): AllowanceWindow[] {
+  const parsed = codexWindow.safeParse(raw)
+  if (!parsed.success) return []
+  const key = `${limit.id}:${slot}`
+  const minutes = parsed.data.windowDurationMins
+  if (present(minutes)) slots.set(key, codexSlotOf(limit, minutes))
+  const known = slots.get(key)
+  const used = parsed.data.usedPercent
+  if (!known || !present(used)) return []
+  const reset = parsed.data.resetsAt
+  return [{
+    id: known.id, label: known.label, usedFraction: Math.min(1, used / 100),
+    resetsAt: present(reset) ? reset * 1000 : undefined, durationMs: known.durationMs, measuredAt
+  }]
+}
+
+/** The main limit is `openai-codex:<duration>`; any other limit is named by its id and label, so it never shares a main window's id. */
+function codexSlotOf(limit: { id: string; name: string | null }, minutes: number): CodexSlot {
+  const durationMs = minutes * 60_000
+  if (limit.id === 'codex') return { id: `openai-codex:${durationId(minutes)}`, label: `Codex ${durationName(minutes)}`, durationMs }
+  return { id: `openai-codex:${limit.id}:${durationId(minutes)}`, label: `${limit.name ?? limit.id} ${durationName(minutes)}`, durationMs }
 }
 
 const claudeInfo = z.object({ rateLimitType: z.string(), utilization: z.number().nonnegative().nullish(), resetsAt: z.number().nullish() })

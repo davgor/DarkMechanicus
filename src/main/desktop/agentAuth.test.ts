@@ -5,7 +5,7 @@ import { DomainError } from '../../core/errors'
 import type { AgentAuthStatus, AgentView, BuiltInAgentKind } from '../../shared/desktop/api'
 import { builtInAgent } from '../agents/__mocks__/chatFixtures'
 import { DOCTOR_NO_PROFILE, DOCTOR_SIGNED_OUT } from './__mocks__/autonomousDoctor'
-import { createAgentAuthHandlers, getAgentAuthStatus } from './agentAuth'
+import { createAgentAuthHandlers, getAgentAuthStatus, readOmpUsageDocument } from './agentAuth'
 import type { FileCheck, ProbeLaunch, ProcessOutcome } from './agentProbe'
 
 /**
@@ -624,5 +624,25 @@ describe('agents:status inputs', () => {
     )
 
     expect(message).not.toContain('sk-ant-secret')
+  })
+})
+
+describe('readOmpUsageDocument', () => {
+  const USAGE_DOCUMENT = '\u001b[2m{"reports":[{"provider":"anthropic","fetchedAt":1793527200000,"limits":[]}]}\u001b[0m\n'
+
+  it('parses the JSON document of a successful run, with terminal colour codes removed', async () => {
+    const { deps } = statusWorld(exited(0, USAGE_DOCUMENT))
+    await expect(readOmpUsageDocument(POSIX_PATHS.omp, deps)).resolves.toEqual({
+      reports: [{ provider: 'anthropic', fetchedAt: 1793527200000, limits: [] }]
+    })
+  })
+
+  it.each([
+    ['the run timed out', { kind: 'timed_out' } as ProcessOutcome],
+    ['the process did not start', { kind: 'spawn_failed', code: 'ENOENT', message: 'not found' } as ProcessOutcome],
+    ['the output holds no document', exited(0, 'no usage here')]
+  ])('returns null when %s', async (_name, outcome) => {
+    const { deps } = statusWorld(outcome)
+    await expect(readOmpUsageDocument(POSIX_PATHS.omp, deps)).resolves.toBeNull()
   })
 })
