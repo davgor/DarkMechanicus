@@ -5,6 +5,7 @@
  */
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
+import { resultText } from './fakeAgyHost.mjs'
 
 /**
  * An MCP client of the session's server over its stdio, started as agy starts it: its tools' names once it listed them,
@@ -44,8 +45,6 @@ async function mcpClient(server) {
   }
 }
 
-const resultText = (result) => (result?.content ?? []).map((part) => part.text ?? '').filter(Boolean).join('\n')
-
 /** The permission requests the client has not answered, by id: only this turn asks with ids from 9001. */
 const asked = new Map()
 let nextAskId = 9001
@@ -81,8 +80,8 @@ export function computerKeyword(prompt) {
 }
 
 /** One computer tool call as agy 1.5.27 makes it in its default mode (docs/reports/antigravity-desktop-backend.md, K4): shown, asked for, then made. */
-async function computerCall(acp, { client, sessionId, count }, name, args) {
-  const toolCallId = `tc-computer-${count}`, rawInput = { ServerName: acp.mcpServers[0].name, ToolName: name, Arguments: args }
+async function computerCall(acp, { client, server, sessionId, count }, name, args) {
+  const toolCallId = `tc-computer-${count}`, rawInput = { ServerName: server.name, ToolName: name, Arguments: args }
   const call = { toolCallId, title: `MCP Tool ${name}`, kind: 'execute', rawInput }
   const update = (body) => acp.write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: body } })
   update({ sessionUpdate: 'tool_call', ...call, status: 'in_progress' })
@@ -90,7 +89,7 @@ async function computerCall(acp, { client, sessionId, count }, name, args) {
     options: [{ optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' }] })
   const result = allowed ? await client.call(name, args) : { isError: true, content: [{ type: 'text', text: 'The permission was refused.' }] }
   // agy shows the client an image only as the file it wrote.
-  const text = [resultText(result), ...(result.content ?? []).some((part) => part.type === 'image') ? ['[Resource offloaded to media_0.png]'] : []].join('\n')
+  const text = [resultText(result), ...(result.content ?? []).some((part) => part.type === 'image') ? ['[Resource offloaded to media_0.png]'] : []].filter(Boolean).join('\n')
   update({ sessionUpdate: 'tool_call_update', ...call, status: result.isError ? 'failed' : 'completed', rawOutput: text, content: [{ type: 'content', content: { type: 'text', text } }] })
   return { ok: result.isError !== true, text }
 }
@@ -100,10 +99,10 @@ async function computerCall(acp, { client, sessionId, count }, name, args) {
  * Escape through the bridge's computer tools. Each input is sent only while the last answer named the fixture as the
  * window in front; the turn's reply says what was sent and why it stopped.
  */
-export async function computerTurn(acp, id, sessionId, { title }) {
+export async function computerTurn(acp, { id, sessionId, server }, { title }) {
   acp.currentId = id
-  const client = await mcpClient(acp.mcpServers?.[0])
-  const run = { client, sessionId, count: 0 }, sent = []
+  const client = await mcpClient(server)
+  const run = { client, server, sessionId, count: 0 }, sent = []
   const drive = async () => {
     if (!client.tools.includes('computer_screenshot')) return 'this session has no computer tools'
     let front = ''

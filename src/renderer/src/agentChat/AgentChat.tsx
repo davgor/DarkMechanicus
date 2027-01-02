@@ -211,7 +211,7 @@ function ChatView({
           <TodoCard chatId={chatId} state={state} />
           {stop && <Composer chatId={chatId} folderKey={folderKey} agentLabel={agentLabel} agentChip={agentChip} context={context} state={state}
             command={command} images={images} send={send} stop={stop}
-            model={<ModelSlot catalog={modelCatalog} state={state} chips={{ models, setModel, setMode, transfer }} />} />}
+            model={<ModelSlot catalog={modelCatalog} state={state} chips={{ models, setModel, setMode, transfer }} cultMember={chat.cultRunId !== undefined} />} />}
           </ChatMain>
         </div>
         {showRail && <div id={railId} className="agent-chat-rail">
@@ -244,10 +244,10 @@ type ModelChips = Pick<ReturnType<typeof useAgentChat>, 'models' | 'setModel' | 
  * The composer's model chip, with an Antigravity chat's permission mode chip before it (no other host has one); none
  * for a chat without an app-side model catalog.
  */
-function ModelSlot({ catalog, state, chips }: { catalog: ChatModelCatalog | null | undefined; state: ChatState; chips: ModelChips }): JSX.Element | null {
+function ModelSlot({ catalog, state, chips, cultMember }: { catalog: ChatModelCatalog | null | undefined; state: ChatState; chips: ModelChips; cultMember: boolean }): JSX.Element | null {
   if (!catalog) return null
   return <>
-    {catalog === 'antigravity' ? <ModeChip state={state} choose={chips.setMode} /> : null}
+    {catalog === 'antigravity' ? <ModeChip state={state} choose={chips.setMode} cultMember={cultMember} /> : null}
     <ModelPicker key={catalog} state={state} load={chips.models} choose={chips.setModel} transfer={chips.transfer} catalog={catalog} />
   </>
 }

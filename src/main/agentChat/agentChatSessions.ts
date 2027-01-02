@@ -275,6 +275,8 @@ interface Entry {
   status: AgentChatSnapshot['status']
   /** The detail of the status last emitted (a failed start's reason, an exit's stderr tail). */
   statusDetail?: string
+  /** The `transfer` last pushed for the chat (`tellTransfer`). */
+  transferTold?: string
   /** Started by a host move (`transfer`), which holds the chat's other starts off until it has settled. */
   moving?: boolean
   prompts?: PendingPrompts
@@ -592,11 +594,29 @@ class SessionManager {
     }
     if (safe.type === 'status') this.statusChanged(entry, safe.status, safe.detail)
     if (safe.type === 'queued') entry.queued = safe.count
-    if (safe.type === 'todos') {
-      if (safe.phases.length) entry.todos.set(safe.threadId, safe.phases)
-      else entry.todos.delete(safe.threadId)
-    }
+    if (safe.type === 'todos') this.keepTodos(entry, safe)
     this.deps.push(mask({ ...safe, folder: entry.chat.folder, chatId: entry.chat.id }))
+    if (['status', 'queued'].includes(safe.type)) this.tellTransfer(entry.chat.id)
+  }
+  private keepTodos(entry: Entry, { threadId, phases }: Extract<OmpEvent, { type: 'todos' }>): void {
+    if (phases.length) entry.todos.set(threadId, phases)
+    else entry.todos.delete(threadId)
+  }
+  /** Publishes the chat's pending prompt (the FIFO head), which also decides whether it may move. */
+  private pushPending(chat: ChatRecord, prompt: AgentChatSnapshot['pending']): void {
+    this.deps.push(mask({ type: 'pending', folder: chat.folder, chatId: chat.id, prompt }))
+    this.tellTransfer(chat.id)
+  }
+  /** Pushes the chat's `transfer` once it changed: the window reads a snapshot rarely, and what it says of a turn goes stale. */
+  private tellTransfer(chatId: string): void {
+    const entry = this.startingEntries.get(chatId) ?? this.entries.get(chatId)
+    const chat = entry === undefined ? null : this.deps.store.getChat(entry.chat)
+    const transfer = chat === null ? undefined : this.transferOf(chat).transfer
+    if (entry === undefined || transfer === undefined) return
+    const told = JSON.stringify(transfer)
+    if (entry.transferTold === told) return
+    entry.transferTold = told
+    this.deps.push(mask({ type: 'transfer', folder: entry.chat.folder, chatId, ...transfer }))
   }
   snapshot(ref: ChatRef): AgentChatSnapshot {
     const chat = this.chatFor(ref), entry = this.entries.get(chat.id)
@@ -902,10 +922,12 @@ class SessionManager {
       this.assertOpen(chat)
       if (this.deps.terminalLive(chat)) throw new DomainError('busy_elsewhere', 'The chat is running in its terminal.')
       await this.applySwitch(ref, choice, option, to)
-      return this.snapshot(ref)
     } finally {
       this.modelSwitches.delete(chat.id)
+      this.tellTransfer(chat.id)
     }
+    // Read once the switch is over: a snapshot taken during it says the chat may not move.
+    return this.snapshot(ref)
   }
   /** A stopped chat switches its record; a live Skitarii or Codex session its own way; a starting or stopping one not at all. */
   private async applySwitch(ref: ChatRef, choice: AgentChatModelChoice, option: ChatModelOption, to: string): Promise<void> {
@@ -987,15 +1009,17 @@ class SessionManager {
     if (this.modeSwitches.has(chat.id)) throw new DomainError('busy', 'The chat is already switching its mode.')
     this.assertModeKeepsControl(chat, mode)
     this.modeSwitches.add(chat.id)
+    let inPlace: boolean
     try {
       this.assertOpen(chat)
       if (this.deps.terminalLive(chat)) throw new DomainError('busy_elsewhere', 'The chat is running in its terminal.')
-      const inPlace = await this.applyMode(ref, mode)
-      // An in-place switch is answered by agy after this returns: the snapshot already says the mode asked for.
-      return inPlace ? { ...this.snapshot(ref), mode } : this.snapshot(ref)
+      inPlace = await this.applyMode(ref, mode)
     } finally {
       this.modeSwitches.delete(chat.id)
+      this.tellTransfer(chat.id)
     }
+    // An in-place switch is answered by agy after this returns: the snapshot already says the mode asked for.
+    return inPlace ? { ...this.snapshot(ref), mode } : this.snapshot(ref)
   }
   /**
    * A stopped chat stores the mode its next launch asks for; a live one switches in place (true) or, around unattended,
@@ -1027,9 +1051,11 @@ class SessionManager {
   }
   /**
    * Unattended is agy's skip-permissions flag on argv: the chat, idle and with nothing pending or queued, stores the mode,
-   * stops its process and starts it again, which resumes the same session (and applies the stored model).
+   * stops its process and starts it again, which resumes the same session (and applies the stored model). A cult member
+   * is never restarted: its supervisor reads the exit as the member leaving, and a Magos leaving fails the run.
    */
   private async relaunchForMode(entry: Entry, mode: ChatPermissionMode): Promise<void> {
+    if (entry.chat.cultRunId !== undefined) throw new DomainError('unsupported', 'A cult member cannot switch to or from Unattended: that restarts it, which would end its service.')
     const { acp } = entry
     if (acp.turnActive || acp.queue.length > 0 || acp.pending.size > 0 || entry.status !== 'idle') {
       throw new DomainError('busy', 'Switching to or from Unattended restarts Antigravity: wait for the chat to be idle, or stop it first.')
@@ -1055,6 +1081,7 @@ class SessionManager {
       await this.move(ref, to)
     } finally {
       this.moves.delete(chat.id)
+      this.tellTransfer(chat.id)
     }
     return this.snapshot(ref)
   }
@@ -1764,7 +1791,7 @@ class SessionManager {
     const agent = { ...found, kind: gui, executablePath }
     entry.protocol = agent.kind
     entry.prompts = new PendingPrompts({
-      publish: prompt => deps.push(mask({ type: 'pending', folder: chat.folder, chatId: chat.id, prompt })),
+      publish: prompt => this.pushPending(chat, prompt),
       ...(deps.arbitrate ? { arbitrate: prompt => this.childGate(entry.chat, deps.arbitrate!({ ref: { folder: chat.folder, id: chat.parentChatId ?? chat.id }, chat: entry.chat, agent, prompt,
         // OMP and Codex prompts carry no translator-clipped input record: count them as clipped (neither is arbitrated: `arbitrationRules`).
         inputClipped: entry.protocol === 'claude' ? claudeInputClipped(entry.claude, prompt.id) : true })) } : {}),
@@ -1855,6 +1882,7 @@ class SessionManager {
       entry.starting = undefined
       // A move's start is let through only while it starts; the running entry is held to the chat's other rules.
       entry.moving = false
+      this.tellTransfer(chat.id)
     })
     this.emit(entry, { type: 'status', status: 'starting' })
     return entry.starting
@@ -2121,10 +2149,11 @@ class SessionManager {
       if (surface === 'gui' && this.deps.terminalLive(chat)) throw new DomainError('busy', 'An earlier terminal for this chat is still stopping.')
       this.deps.store.updateChat(this.chatFor(ref), { surface })
       this.deps.onChatChanged?.(ref)
-      return this.snapshot(ref)
     } finally {
       this.switching.delete(chat.id)
+      this.tellTransfer(chat.id)
     }
+    return this.snapshot(ref)
   }
   async stop(ref: ChatRef): Promise<void> {
     await this.stopChat(this.chatFor(ref), 'chat-stop')

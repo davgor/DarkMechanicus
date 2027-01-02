@@ -74,7 +74,7 @@ function seed(runs: CultRunDetail[], cult = cultView()): void {
 async function show(props: { openMember?: { chatId: string } | null } = {}): Promise<void> {
   render(
     <ClockContext.Provider value={clock}>
-      <CultPage cultId="cult_1" agentName="OMP" scheduler={new ManualScheduler()} {...props} />
+      <CultPage cultId="cult_1" agentName={(agent) => (agent === 'omp' ? 'OMP' : 'Antigravity')} scheduler={new ManualScheduler()} {...props} />
     </ClockContext.Provider>
   )
   await settle()
@@ -338,6 +338,17 @@ describe('CultPage comms pane', () => {
   })
 })
 
+describe('CultPage comms pane of an Antigravity cult', () => {
+  it('names the host an Antigravity cult runs on and gives its Magos that host’s controls, never Skitarii’s', async () => {
+    seed([running()], cultView({ agent: 'antigravity', magosModelId: 'gemini-4-neon' }))
+    await show()
+    const chat = within(screen.getByRole('region', { name: 'Magos Vettius chat' }))
+    expect(chat.getByText('Magos · Antigravity')).toBeTruthy()
+    expect(chat.queryByText('Magos · OMP')).toBeNull()
+    expect(chat.getByRole('button', { name: /^Mode:/ })).toBeTruthy()
+  })
+})
+
 describe('CultPage Jobs tab (DM-1135 c3)', () => {
   const tabNames = (): string[] => within(screen.getByRole('tablist', { name: 'Comms channels' })).getAllByRole('tab').map((tab) => tab.textContent ?? '')
 
@@ -544,7 +555,7 @@ describe('CultPage Plan Forge council', () => {
     const opened: string[] = []
     render(
       <ClockContext.Provider value={clock}>
-        <CultPage cultId="cult_1" agentName="OMP" scheduler={new ManualScheduler()} onOpenEpic={(folder, id) => opened.push(`${folder}:${id}`)} />
+        <CultPage cultId="cult_1" agentName={(agent) => (agent === 'omp' ? 'OMP' : 'Antigravity')} scheduler={new ManualScheduler()} onOpenEpic={(folder, id) => opened.push(`${folder}:${id}`)} />
       </ClockContext.Provider>
     )
     await settle()

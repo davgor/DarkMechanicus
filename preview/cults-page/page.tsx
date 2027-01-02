@@ -382,7 +382,7 @@ const cultPage = (
       onTrack={noop} onClone={noop} onAddAgent={noop} onSelectAgent={noop} onSelectCult={noop} onOpenCultMember={noop} onAgentStatus={noop}
       onSelectFolder={noop} onSelectEpic={noop} kanbanCounts={{}} onSelectKanban={noop} onRequestUntrack={noop} />
     <main className="app-main" aria-label="Workspace">
-      <CultPage cultId="cult_1" agentName="OMP" scheduler={browserScheduler} />
+      <CultPage cultId="cult_1" agentName={() => 'OMP'} scheduler={browserScheduler} />
     </main>
   </div>
 )
