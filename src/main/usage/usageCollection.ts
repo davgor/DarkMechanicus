@@ -76,7 +76,6 @@ export function startUsageCollection(deps: UsageCollectionDeps): UsageCollection
   }
 
   function onTurnEnd(chat: ChatRecord): void {
-    if (closed) return
     clearTimeout(turnTimers.get(chat.id))
     turnTimers.set(chat.id, setTimeout(() => {
       turnTimers.delete(chat.id)
@@ -85,12 +84,12 @@ export function startUsageCollection(deps: UsageCollectionDeps): UsageCollection
   }
 
   function onExit(chat: ChatRecord): void {
-    if (!closed) void queue(chat)
+    void queue(chat)
   }
 
   const unsubscribes = [deps.onTurnEnd(onTurnEnd), deps.onExit(onExit)]
   const interval = setInterval(() => {
-    if (!closed) for (const chat of deps.running()) void queue(chat)
+    for (const chat of deps.running()) void queue(chat)
   }, TERMINAL_INTERVAL_MS)
   const startup = startupPass(deps, queue, () => closed)
 

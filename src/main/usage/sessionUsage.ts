@@ -149,12 +149,16 @@ async function resolveTicketKeys(options: SessionUsageOptions, known: Map<string
   }
 }
 
-/** Records every sample; one the ledger refuses does not stop the rest. */
-function recordAll({ ledger, log }: SessionUsageOptions, ticketKeys: ReadonlyMap<string, string>, chat: ChatRecord, samples: readonly SessionSample[]): CollectResult {
+/** Rows recorded between two yields to the event loop: about 13 ms of ledger work each on a typical machine. */
+const RECORD_BATCH = 100
+
+/** Records every sample, yielding to the event loop between batches so one long chat does not hold the main thread; one the ledger refuses does not stop the rest. */
+async function recordAll({ ledger, log }: SessionUsageOptions, ticketKeys: ReadonlyMap<string, string>, chat: ChatRecord, samples: readonly SessionSample[]): Promise<CollectResult> {
   let recorded = 0
   let refused = 0
   let refusal = ''
-  for (const sample of samples) {
+  for (const [index, sample] of samples.entries()) {
+    if (index > 0 && index % RECORD_BATCH === 0) await new Promise(resolve => setImmediate(resolve))
     const ticketKey = sample.attemptId === null ? null : (ticketKeys.get(sample.attemptId) ?? null)
     try {
       if (ledger.record(rowOf(chat, sample, ticketKey)).recorded) recorded += 1
@@ -188,7 +192,7 @@ export function createSessionUsage(options: SessionUsageOptions): SessionUsage {
     const { samples, problem } = await samplesOf(options, host, chat)
     report(chat, problem)
     await resolveTicketKeys(options, ticketKeys, chat.folder, samples)
-    return recordAll(options, ticketKeys, chat, samples)
+    return await recordAll(options, ticketKeys, chat, samples)
   }
 
   return {

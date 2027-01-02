@@ -122,6 +122,24 @@ describe('usage collection: quit and failures', () => {
     expect(r.collect).not.toHaveBeenCalled()
   })
 
+  it('starts no collect queued before quit, and lets the running one finish', async () => {
+    const chat = chatOf('gui'), started: string[] = []
+    const gate = deferred()
+    const r = rig({ collect: async (collected) => {
+      started.push(collected.id)
+      await gate.promise
+      return { recorded: 0, skipped: 0 }
+    } })
+    const collection = startUsageCollection(r.deps)
+    r.exit(chat)
+    r.exit(chat)
+    await vi.advanceTimersByTimeAsync(0)
+    const closing = collection.close()
+    gate.resolve()
+    await closing
+    expect(started).toEqual(['gui'])
+  })
+
   it('logs a failed collect with the chat id and error code only, and keeps collecting', async () => {
     const chat = chatOf('gui')
     let failing = true
