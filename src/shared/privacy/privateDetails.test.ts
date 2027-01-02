@@ -235,3 +235,28 @@ describe('characters of several bytes, and percent signs, written encoded', () =
     expect(withoutPrivateDetails('a%2Fb?at=%2FUsers%2Fsam%2Fx;ok', SAM)).toBe('a%2Fb?at=[hidden path];ok')
   })
 })
+
+describe('a detail that a space runs through, with characters encoded again', () => {
+  const JOSE = { homeDir: '/srv/my people/josé', userName: 'josé', fullName: 'José Ángel Díaz' }
+
+  it.each([
+    ['a name', 'Jos%25C3%25A9 %25C3%2581ngel D%25C3%25ADaz', 'user'],
+    ['a name whose later words start with plain letters', 'José Ángel D%25C3%25ADaz', 'user'],
+    ['a folder with a space in its name', '/srv/my people/jos%25C3%25A9/a', 'path'],
+    ['a space after a backslash', String.raw`/srv/my people/jos%25C3%25A9/a\ x/b`, 'path'],
+    ['a space after an encoded backslash', '/srv/my people/jos%25C3%25A9/a%5C x/b', 'path']
+  ])('finds %s whole', (_what, text, kind) => {
+    expect(found(`on ${text}`, JOSE)).toEqual([`${kind}:${text}`])
+  })
+
+  it('finds those far apart in one text, and the plain ones between them', () => {
+    const path = '/srv/my people/jos%25C3%25A9/a'
+    const words = ' (words) '.repeat(50)
+    expect(found(`${path}${words}10.0.0.1${words}${path}`, JOSE)).toEqual([`path:${path}`, 'ip:10.0.0.1', `path:${path}`])
+  })
+})
+
+it('reads a run of encoded characters longer than a pattern can repeat', () => {
+  const text = `${'%2F'.repeat(4_500_000)}Users%2Fsam%2Fa`
+  expect(findPrivateDetails(text, SAM)).toEqual([{ start: text.length - '%2F%2F%2FUsers%2Fsam%2Fa'.length, end: text.length, kind: 'path' }])
+})

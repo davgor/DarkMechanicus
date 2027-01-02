@@ -58,8 +58,11 @@ const COLOR = '\0'
 const ONE_BYTE = '[0-7][0-9A-Fa-f]'
 const MORE_BYTES = `(?:${['[CDcd][0-9A-Fa-f]', '[Ee][0-9A-Fa-f]', '[Ff][0-4]']
   .map((first, more) => `${first}(?:%(?:25)*[89ABab][0-9A-Fa-f]){${more + 1}}`).join('|')})`
-/** Several one-byte characters in a row, read in one step; a `%25` may belong to what follows it. */
-const RUN = `(?:%(?!25)${ONE_BYTE}){5,}`
+/**
+ * Several one-byte characters in a row, read in one step; a `%25` may belong to what follows it. Bounded, as a pattern
+ * that repeats a group millions of times runs out of stack.
+ */
+const RUN = `(?:%(?!25)${ONE_BYTE}){5,1000}`
 /** One character takes no more than this, unless its percent signs are encoded again; a `RUN` takes more. */
 const LONGEST_CHARACTER = '%F0%9F%98%80'.length
 const IN_CODE = String.raw`\\{1,4}u[0-9A-Fa-f]{4}|\\{1,4}x[0-9A-Fa-f]{2}`
@@ -72,7 +75,7 @@ const ENCODED = new RegExp(`${RUN}|%(?:25)*${ONE_BYTE}|%${MORE_BYTES}|${IN_CODE}
 /** The same, but `%25C3%25A9` is the longer character encoded again. */
 const ENCODED_AGAIN = new RegExp(`${RUN}|%(?:25)*(?:${MORE_BYTES}|${ONE_BYTE})|${IN_CODE}`, 'g')
 /** Where the two read a text differently. */
-const LONGER_AGAIN = new RegExp(`%(?:25)+${MORE_BYTES}`)
+const LONGER_AGAIN = new RegExp(`%(?:25)+${MORE_BYTES}`, 'g')
 /** A space that was written encoded: part of the path or name around it, as `%20` is, yet no part of a word. */
 const ENCODED_SPACE = '\uE020'
 
@@ -142,6 +145,7 @@ const TILDE_PATHS: readonly PathStart[] = [
 interface PersonPatterns {
   paths: readonly PathStart[]
   names: RegExp | null
+  gap: RegExp
 }
 
 function escaped(text: string): string {
@@ -200,13 +204,28 @@ function personNames({ userName, fullName = '' }: PrivacyContext): RegExp | null
   return new RegExp(`${WORD_START}(?:${spelled})(?!${WORD})`, 'giu')
 }
 
+/**
+ * A space that no find reaches across, however the text is read, so what is on one side never changes what is found on
+ * the other. Only a shell's `\ `, a name and a folder's name hold a space. So it is none after a backslash, written as it
+ * is or encoded (`%5C`, `\x5c`), nor before what may start a later word of a name: one of its first letters, more space or
+ * an encoded character.
+ */
+function gapBetweenFinds({ homeDir, userName, fullName = '' }: PrivacyContext): RegExp {
+  // Each word of a name, as another order of them is a name too; of a folder, what follows its spaces.
+  const names = [userName.trim(), fullName.trim()].filter((name) => name !== '').map((name) => ` ${name}`)
+  const starts = [...names, homeDir, 'Documents and Settings'].flatMap((text) => [...text.matchAll(/\s+([^\s\\/]?)/gu)])
+    // A folder's name that ends in a space goes on with anything.
+    .map(([, start]) => (start === '' ? String.raw`\s\S` : String.raw`\u{${start!.codePointAt(0)!.toString(16)}}`))
+  return new RegExp(String.raw` (?<![\\c] )(?=[^\s%\\${ENCODED_SPACE}${starts.join('')}])`, 'iuy')
+}
+
 /** A context's patterns, built once: one context serves every text of a window. */
 const personPatterns = new WeakMap<PrivacyContext, PersonPatterns>()
 
 function patternsOf(context: PrivacyContext): PersonPatterns {
   let patterns = personPatterns.get(context)
   if (patterns === undefined) {
-    patterns = { paths: [...homePaths(context), ...TILDE_PATHS], names: personNames(context) }
+    patterns = { paths: [...homePaths(context), ...TILDE_PATHS], names: personNames(context), gap: gapBetweenFinds(context) }
     personPatterns.set(context, patterns)
   }
   return patterns
@@ -419,15 +438,44 @@ function search(text: string, context: PrivacyContext): PrivateDetail[] {
   return finds
 }
 
+function isGap(text: string, gap: RegExp, at: number): boolean {
+  gap.lastIndex = at
+  return gap.test(text)
+}
+
+/**
+ * `text` up to the last character that may be encoded again, with spaces in place of all that no such character shares
+ * the text between two gaps with: both readings find the same there. Null when there is no such character.
+ */
+function readAgain(text: string, gap: RegExp): string | null {
+  let result = ''
+  let end = 0
+  LONGER_AGAIN.lastIndex = 0
+  for (let match = LONGER_AGAIN.exec(text); match !== null; match = LONGER_AGAIN.exec(text)) {
+    let start = text.lastIndexOf(' ', match.index)
+    while (start > end && !isGap(text, gap, start)) start = text.lastIndexOf(' ', start - 1)
+    start = Math.max(start, end)
+    let next = text.indexOf(' ', LONGER_AGAIN.lastIndex)
+    while (next !== -1 && !isGap(text, gap, next)) next = text.indexOf(' ', next + 1)
+    if (next === -1) next = text.length
+    result += ' '.repeat(start - end) + text.slice(start, next)
+    end = next
+    LONGER_AGAIN.lastIndex = end
+  }
+  if (end === 0) return null
+  // With the gap itself, as a token may be one cut short where a text ends.
+  return end < text.length ? `${result} ` : result
+}
+
 /**
  * Every private detail in `text`, in order and none overlapping. Text with encoded characters is read as it is and
- * decoded, and in both ways when a longer character may be encoded again, as either can hold a detail the other breaks.
+ * decoded, and in both ways where a longer character may be encoded again, as either can hold a detail the other breaks.
  */
 export function findPrivateDetails(text: string, context: PrivacyContext): PrivateDetail[] {
   const read = text.replace(TERMINAL_CODE, (code) => COLOR.repeat(code.length))
   const finds = [search(read, context)]
-  for (const encoded of LONGER_AGAIN.test(read) ? [ENCODED, ENCODED_AGAIN] : [ENCODED]) {
-    const plain = decoded(read, encoded)
+  const again = readAgain(read, patternsOf(context).gap)
+  for (const plain of [decoded(read, ENCODED), again === null ? null : decoded(again, ENCODED_AGAIN)]) {
     if (plain !== null) finds.push(inWritten(search(plain.text, context), plain))
   }
   return merged(finds.flat())
