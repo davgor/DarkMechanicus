@@ -277,6 +277,24 @@ describe('killProcessTree on macOS and Linux: the group and what is left of it',
     expect(w.sleeps).toEqual([10, 10, 10])
   })
 
+  it('keeps checking while macOS refuses the check (EPERM): the members have ended but are not collected yet', async () => {
+    const w = world('darwin')
+    const answers = ['EPERM', 'EPERM', 'ESRCH']
+    w.deps.signalGroup = (_pgid, signal) => {
+      if (signal === 0) {
+        throw Object.assign(new Error('kill'), { code: answers.shift() })
+      }
+    }
+    const child = new FakeProcess(4242)
+
+    const result = killProcessTree(child.asChild(), w.deps)
+    child.end()
+
+    expect(await result).toBe(true)
+    expect(answers).toEqual([])
+    expect(w.sleeps).toEqual([10, 10])
+  })
+
   it('reports a group that never empties as not gone, after a bounded number of checks', async () => {
     const w = world('linux', { groupLives: Number.POSITIVE_INFINITY })
     const child = new FakeProcess(4242)
