@@ -14,7 +14,8 @@ export function PrivateDetailsSwitch(): JSX.Element {
           Hide private details
           <span id={`${id}-help`} className="field-hint settings-help settings-choice-help">
             Hide emails, keys, home paths and your user name for screen sharing. Text inside images and web pages in the Browser panel is
-            not covered.
+            not covered. Messages sent to Telegram are not hidden by this mode: choose Generic only under Notifications in the sidebar to
+            keep their content out.
           </span>
         </span>
       </label>

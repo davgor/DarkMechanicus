@@ -178,7 +178,9 @@ const HIDDEN = { ...DEFAULT_APPEARANCE_SETTINGS, privateDetails: true }
 describe('Settings → Appearance: private details', () => {
   it('saves the switch, says what is not covered, and shows the badge while on', async () => {
     const box = await mountPrivate()
-    expect(screen.getByText(/Text inside images and web pages in the Browser panel is not covered\./)).toBeTruthy()
+    expect(screen.getByText(/Text inside images and web pages in the Browser panel is not covered\./).textContent).toContain(
+      'Messages sent to Telegram are not hidden by this mode: choose Generic only under Notifications in the sidebar to keep their content out.'
+    )
     expect([box.checked, badge()]).toEqual([false, null])
     fireEvent.click(box)
     await settle()
