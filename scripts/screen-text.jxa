@@ -1,0 +1,23 @@
+// The text in the top right corner of screenshots, where macOS draws its notifications, read by macOS's own Vision
+// framework for scripts/capture-private-details.mjs:
+//   osascript -l JavaScript scripts/screen-text.jxa <png>...
+// Answers a JSON list with the lines found in each file, in the files' order.
+ObjC.import('Foundation')
+ObjC.import('Vision')
+
+/** Shares of the screen, from its bottom left corner. */
+const CORNER = $.NSMakeRect(0.5, 0.6, 0.5, 0.4)
+
+function linesIn(file) {
+  const request = $.VNRecognizeTextRequest.alloc.init
+  request.usesLanguageCorrection = false
+  request.regionOfInterest = CORNER
+  const handler = $.VNImageRequestHandler.alloc.initWithURLOptions($.NSURL.fileURLWithPath(file), $.NSDictionary.dictionary)
+  const error = Ref()
+  if (!handler.performRequestsError($.NSArray.arrayWithObject(request), error)) throw new Error(ObjC.unwrap(error[0].localizedDescription))
+  return ObjC.unwrap(request.results).map((line) => ObjC.unwrap(line.topCandidates(1).objectAtIndex(0).string))
+}
+
+function run(files) {
+  return JSON.stringify(files.map(linesIn))
+}
