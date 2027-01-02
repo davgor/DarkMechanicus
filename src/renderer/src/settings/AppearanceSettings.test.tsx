@@ -9,6 +9,7 @@ import { agentChatScenarios } from '../agentChat/__mocks__/agentChatScenario'
 import { AgentChat } from '../agentChat/AgentChat'
 import { ToastProvider } from '../app/toasts'
 import { AppearanceProvider } from './appearance'
+import { KeyboardProvider } from '../keyboard/KeyboardProvider'
 import { SettingsView } from './SettingsView'
 
 let dm: FakeDm
@@ -52,7 +53,7 @@ async function mount(): Promise<HTMLElement> {
   render(
     <ToastProvider scheduler={new ManualScheduler()}>
       <AppearanceProvider>
-        <SettingsView />
+        <KeyboardProvider><SettingsView /></KeyboardProvider>
         <AgentChat folder="/work/dm" chatId="chat_1" agentLabel="Magos" api={dm.agentChat} scheduler={new ManualScheduler()} />
       </AppearanceProvider>
     </ToastProvider>
