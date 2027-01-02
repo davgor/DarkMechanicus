@@ -6,24 +6,28 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import type { PrivacyContext } from '../../../shared/privacy/privateDetails'
 import { CommandError } from '../api/dm'
+import { useLatest } from '../app/useLatest'
 import { Button } from '../components/Button'
 import { useCommand } from '../keyboard/KeyboardProvider'
 import { useAppearance } from '../settings/appearance'
 import { setPrivateMode } from './privateOnScreen'
-import { privateState, usePrivateVersion, type PrivateMode } from './privateState'
+import { coversFailed, privateState, usePrivateVersion, type PrivateMode } from './privateState'
 import { usePrivateSwitch } from './usePrivateSwitch'
 
 const OFF: PrivateMode = { state: 'off' }
 const UNREAD: PrivateMode = { state: 'unread' }
 
-/** Whose details to hide, read when the app starts so the switch acts at once; read again when it turns on without. */
+/**
+ * Whose details to hide, read when the app starts so the switch acts at once. It is read again when the mode turns on
+ * without it, or without the full name, which main leaves empty when the system did not tell it in time.
+ */
 function usePrivacyContext(on: boolean): { context: PrivacyContext | null; failed: boolean; retry(): void } {
   const [context, setContext] = useState<PrivacyContext | null>(null)
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
-  const known = context !== null
+  const held = useLatest(context)
   useEffect(() => {
-    if (known) return undefined
+    if (held.current !== null && (!on || held.current.fullName)) return undefined
     let live = true
     setFailed(false)
     window.dm.settings
@@ -38,7 +42,7 @@ function usePrivacyContext(on: boolean): { context: PrivacyContext | null; faile
     return () => {
       live = false
     }
-  }, [known, on, attempt])
+  }, [held, on, attempt])
   return { context, failed, retry: useCallback(() => setAttempt((count) => count + 1), []) }
 }
 
@@ -76,6 +80,7 @@ export function PrivateDetails(): JSX.Element | null {
     enabled: on !== null || shown, refusal: 'The Appearance settings are not read yet.'
   })
   const { context } = person
+  usePrivateVersion()
   const mode = useMemo<PrivateMode>(() => {
     if (on === false || (on === null && shown)) return OFF
     return on === null || context === null ? UNREAD : { state: 'on', context }
@@ -86,6 +91,10 @@ export function PrivateDetails(): JSX.Element | null {
   if (load.kind === 'failed' && !shown) {
     return <Notice words="Dark Mechanicus could not read whether to hide private details, so all text is hidden." onRetry={retry}
       other="Show all text" onOther={() => setShown(true)} />
+  }
+  if (on === true && coversFailed()) {
+    return <Notice words="Private details could not be covered, so all text is hidden." onRetry={() => setPrivateMode(mode)}
+      other="Turn off Private details" onOther={flip} />
   }
   if (on !== true || context !== null) return null
   if (person.failed) {

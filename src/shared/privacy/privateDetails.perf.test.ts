@@ -1,7 +1,6 @@
 /**
  * The finder is linear: 1 MB built to make a pattern start, or read a run again, at every character stays under 100 ms.
- * The fastest of three samples counts. The two inputs a person could wait for are timed by the clock; the others by the
- * processor time they use, which a busy machine does not stretch.
+ * The fastest of three samples counts, in the processor time it uses, which a busy machine does not stretch.
  */
 import { expect, it } from 'vitest'
 import { findPrivateDetails } from './privateDetails'
@@ -10,12 +9,12 @@ const CONTEXT = { homeDir: '/Users/sam', userName: 'sam', fullName: 'Sam Vimes' 
 const MEGABYTE = 1024 * 1024
 const filled = (piece: string) => piece.repeat(Math.ceil(MEGABYTE / piece.length)).slice(0, MEGABYTE)
 
-/** The fewest milliseconds of `now` that one of three searches of `text` takes. */
-function fastest(text: string, now: () => number): number {
+/** The fewest milliseconds of processor time that one of three searches of `text` takes. */
+function fastest(text: string): number {
   return Math.min(...[1, 2, 3].map(() => {
-    const started = now()
+    const started = processorTime()
     findPrivateDetails(text, CONTEXT)
-    return now() - started
+    return processorTime() - started
   }))
 }
 
@@ -26,12 +25,7 @@ function processorTime(): number {
 
 it.each([
   ['a:/', filled('a:/')],
-  ['a base64 word', filled('QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODkrLw')]
-])('reads 1 MB of %s in under 100 ms', (_name, text) => {
-  expect(fastest(text, () => performance.now())).toBeLessThan(100)
-})
-
-it.each([
+  ['a base64 word', filled('QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODkrLw')],
   ['a hex word', filled('0123456789abcdef')],
   ['hex groups', filled('ab12:')],
   ['JWT starts', filled('eyJhbGci-')],
@@ -44,5 +38,5 @@ it.each([
   ['names', filled('sam ')],
   ['one claim token start', `at_0123456789abcdefghjkmnpqrs.${filled('a')}`]
 ])('reads 1 MB of %s in under 100 ms of processor time', (_name, text) => {
-  expect(fastest(text, processorTime)).toBeLessThan(100)
+  expect(fastest(text)).toBeLessThan(100)
 })

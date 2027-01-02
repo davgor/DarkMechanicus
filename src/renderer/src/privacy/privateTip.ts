@@ -7,6 +7,7 @@ const WORDS: Record<ScreenDetailKind, string> = {
   path: 'Hidden path in your home folder. Click to show it.',
   user: 'Hidden user name. Click to show it.',
   ip: 'Hidden network address. Click to show it.',
+  cut: 'Hidden word that was cut short. Click to show it.',
   unread: 'Hidden text: it could not be checked for private details.'
 }
 /** Kept between the tooltip and the bar, and the window's edges. */

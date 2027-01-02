@@ -6,6 +6,9 @@
  * Text is read by block (`blockOf`), so a detail drawn in several inline elements is found whole, and a change costs one
  * block however long the page is. Terminals draw their own covers and are left out.
  *
+ * What fails stays covered: a block that cannot be read is covered whole, and when no bar can be drawn, or a change cannot
+ * be read at all, the whole window is hidden (`hideWindow`).
+ *
  * A click that starts and ends on a bar shows its words everywhere, and does nothing else; Esc hides all shown words
  * first, and reaches a dialog only when there were none.
  */
@@ -110,9 +113,23 @@ function draw(details: readonly Hidden[]): void {
   }
 }
 
+/** All the text of `block`, for when its details cannot be told. */
+function wholeBlock(block: Element): Hidden[] {
+  return runsOf(block).map((run) => ({
+    text: run.map((node) => node.data).join(''),
+    kind: 'unread',
+    range: new StaticRange({ startContainer: run[0]!, startOffset: 0, endContainer: run.at(-1)!, endOffset: run.at(-1)!.length })
+  }))
+}
+
 function readBlock(block: Element): void {
+  let details: Hidden[]
+  try {
+    details = runsOf(block).flatMap(detailsIn)
+  } catch {
+    details = wholeBlock(block)
+  }
   forget(block)
-  const details = runsOf(block).flatMap(detailsIn)
   if (details.length === 0) return
   blocks.set(block, details)
   draw(details)
@@ -159,7 +176,7 @@ function collectRecord({ type, target, addedNodes }: MutationRecord, found: Set<
   }
 }
 
-function onMutations(records: readonly MutationRecord[]): void {
+function readMutations(records: readonly MutationRecord[]): void {
   const found = new Set<Element>()
   for (const record of records) collectRecord(record, found)
   if (records.some(({ removedNodes }) => removedNodes.length > 0)) {
@@ -167,6 +184,8 @@ function onMutations(records: readonly MutationRecord[]): void {
   }
   for (const block of found) readBlock(block)
 }
+
+const onMutations = (records: readonly MutationRecord[]): void => orHide(() => readMutations(records))
 
 interface Pointed {
   text: string
@@ -238,8 +257,10 @@ function onKeyDown(event: KeyboardEvent): void {
 
 /** Draws every detail as it now is, after a click showed some or Esc hid them. */
 function redraw(): void {
-  for (const details of blocks.values()) draw(details)
-  readAttributes(document.body)
+  orHide(() => {
+    for (const details of blocks.values()) draw(details)
+    readAttributes(document.body)
+  })
 }
 
 const LISTENERS = [
@@ -249,10 +270,9 @@ const LISTENERS = [
 
 function start(): void {
   const highlights = globalThis.CSS?.highlights
-  if (highlights !== undefined) {
-    bars = new Highlight()
-    highlights.set(HIGHLIGHT, bars)
-  }
+  if (highlights === undefined) throw new Error('This engine draws no highlights')
+  bars = new Highlight()
+  highlights.set(HIGHLIGHT, bars)
   observer = new MutationObserver(onMutations)
   observer.observe(document.body, {
     subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: READ_ATTRIBUTES
@@ -268,13 +288,32 @@ function stop(): void {
   for (const [name, listener] of LISTENERS) window.removeEventListener(name, listener as EventListener, true)
 }
 
+/** Hides the whole window, all but the mode's own notice, until the mode is set again: its text can no longer be covered. */
+function hideWindow(): void {
+  stop()
+  setState({ state: 'unread' }, true)
+  hideTip()
+  document.documentElement.toggleAttribute('data-private-blind', true)
+}
+
+/** Does `work`, which covers what it reads; hides the window when it fails. */
+function orHide(work: () => void): void {
+  try {
+    work()
+  } catch (error) {
+    console.error('Private details could not be covered:', error)
+    hideWindow()
+  }
+}
+
 /** Turns the covers on or off, or covers everything while it is not known which. Off leaves nothing covered. */
 export function setPrivateMode(mode: PrivateMode): void {
-  if (mode.state === 'off' && observer === null) return
+  if (mode.state === 'off' && privateState() === 'off') return
   setState(mode)
   pressed = null
   hideTip()
   document.documentElement.toggleAttribute('data-private-unread', mode.state === 'unread')
+  document.documentElement.removeAttribute('data-private-blind')
   blocks.clear()
   bars?.clear()
   if (mode.state === 'off') {
@@ -282,6 +321,8 @@ export function setPrivateMode(mode: PrivateMode): void {
     readAttributes(document.body)
     return
   }
-  if (observer === null) start()
-  readAll()
+  orHide(() => {
+    if (observer === null) start()
+    readAll()
+  })
 }

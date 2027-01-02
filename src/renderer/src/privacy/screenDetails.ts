@@ -4,7 +4,8 @@
  */
 import { findPrivateDetails, type PrivacyContext, type PrivateDetailKind } from '../../../shared/privacy/privateDetails'
 
-export type ScreenDetailKind = PrivateDetailKind | 'unread'
+/** `cut`: the last word of a text that was shortened, which may be the start of a detail the finder no longer knows. */
+export type ScreenDetailKind = PrivateDetailKind | 'cut' | 'unread'
 
 /** `text.slice(start, end)` is covered. */
 interface ScreenDetail {
@@ -59,12 +60,42 @@ function findInPieces(text: string, context: PrivacyContext): ScreenDetail[] {
   }
 }
 
+/** The shortest text the app cuts short with an ellipsis (`antics/bubbles.ts`); a label such as `Loading…` is shorter. */
+const SHORTEST_CUT = 59
+
+/** How much of the end of `before` starts `value`, when the cut fell in a value that holds spaces; 0 when none does. */
+function startedLength(before: string, value: string): number {
+  const end = before.trimEnd().toLowerCase()
+  const whole = value.toLowerCase()
+  for (let length = Math.min(whole.length, end.length); length >= whole.search(/\s/) && length > 0; length--) {
+    if (end.endsWith(whole.slice(0, length)) && !/[\p{L}\p{N}_]/u.test(end.at(-length - 1) ?? '')) return length + before.length - end.length
+  }
+  return 0
+}
+
+/** What a shortened text may still show of a detail: the word before an ellipsis that ends a line or the text. */
+function findCuts(text: string, spaced: readonly string[]): ScreenDetail[] {
+  const finds: ScreenDetail[] = []
+  for (let end = text.indexOf('…'); end !== -1; end = text.indexOf('…', end + 1)) {
+    if (end + 1 < text.length && text[end + 1] !== '\n') continue
+    let start = end
+    if (end >= SHORTEST_CUT) while (start > 0 && !/\s/.test(text[start - 1]!)) start--
+    const before = text.slice(Math.max(0, end - OVERLAP), end)
+    start = Math.min(start, ...spaced.map((value) => end - startedLength(before, value)))
+    if (start < end) finds.push({ start, end, kind: 'cut' })
+  }
+  return finds
+}
+
 /** The finder for one person's details. */
 export function screenFinder(context: PrivacyContext): FindDetails {
+  const spaced = [context.fullName?.trim() ?? '', context.homeDir].filter((value) => /\s/.test(value))
   return (text) => {
     if (text.length <= PIECE && text.trim() === '') return []
     try {
-      return text.length <= PIECE ? findPrivateDetails(text, context) : findInPieces(text, context)
+      const finds: ScreenDetail[] = text.length <= PIECE ? findPrivateDetails(text, context) : findInPieces(text, context)
+      const cuts = findCuts(text, spaced)
+      return cuts.length === 0 ? finds : joined([...finds, ...cuts])
     } catch {
       // The search runs out of stack on a run of several MB without a space.
       return coverAll(text)

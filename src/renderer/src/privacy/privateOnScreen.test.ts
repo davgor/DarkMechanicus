@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as finder from '../../../shared/privacy/privateDetails'
 import { covered, installHighlights, press } from './__mocks__/fakeHighlights'
 import { setPrivateMode } from './privateOnScreen'
+import { privateState } from './privateState'
 
 const context = { homeDir: '/Users/sam', userName: 'sam', fullName: 'Sam Vimes' }
 let highlights: Map<string, Set<AbstractRange>>
@@ -236,5 +237,43 @@ describe('the edges of the covers', () => {
     on()
     get('textarea').dispatchEvent(new Event('input', { bubbles: true }))
     expect(get('textarea').hasAttribute('data-private-field')).toBe(false)
+  })
+})
+
+describe('failures', () => {
+  it('covers the whole block that cannot be read, and still reads the others of the batch', async () => {
+    draw('<div id="log"></div>')
+    on()
+    vi.stubGlobal('getComputedStyle', () => { throw new Error('no style') })
+    // Only a detail that runs over two elements asks for the layout.
+    get('#log').innerHTML = '<p id="bad">see <span>/Users/sam/a</span><span>b</span></p><p>mail jo@ex.com</p>'
+    await frame()
+    expect(covered(highlights)).toEqual(['see /Users/sam/ab', 'jo@ex.com'])
+    press(get('#bad'))
+    expect(covered(highlights)).toHaveLength(2)
+  })
+
+  it('hides all text, and does not count as on, where the engine draws no highlights', () => {
+    vi.stubGlobal('CSS', {})
+    draw('<p>jo@ex.com</p>')
+    on()
+    expect(privateState()).toBe('unread')
+    expect(document.documentElement.hasAttribute('data-private-blind')).toBe(true)
+    setPrivateMode({ state: 'off' })
+    expect(document.documentElement.hasAttribute('data-private-blind')).toBe(false)
+  })
+
+  it('hides all text when a change to the page cannot be read at all', async () => {
+    draw('<p>plain</p>')
+    on()
+    const paragraph = get('p')
+    // jsdom's selectors use the walker too, so it fails only while the change is read.
+    const walker = vi.spyOn(document, 'createTreeWalker').mockImplementation(() => { throw new Error('no walker') })
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    paragraph.append(document.createElement('b'))
+    await frame()
+    walker.mockRestore()
+    expect(privateState()).toBe('unread')
+    expect(document.documentElement.hasAttribute('data-private-blind')).toBe(true)
   })
 })

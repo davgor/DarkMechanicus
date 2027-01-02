@@ -131,3 +131,62 @@ describe('private details whose owner cannot be read', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 })
+
+describe('the full name, when it could not be read at first', () => {
+  const nameless = { ok: true as const, data: { homeDir: '/Users/sam', userName: 'sam', fullName: '' } }
+  const toggle = async () => {
+    key({ key: 'p', code: 'KeyP', ctrlKey: true, altKey: true })
+    await settle()
+  }
+
+  it('is read again each time the mode is turned on, until it is known', async () => {
+    h.dm.settings.appearance = DEFAULT_APPEARANCE_SETTINGS
+    h.dm.folders = [folderView({ path: '/work/a', name: 'Sam Vimes', displayPath: '/work/a' })]
+    const read = vi.spyOn(h.dm.settings, 'getPrivacyContext').mockResolvedValueOnce(nameless).mockResolvedValueOnce(nameless)
+    await start()
+    await toggle()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(covered(highlights)).not.toContain('Sam Vimes')
+    await toggle()
+    await toggle()
+    expect(read).toHaveBeenCalledTimes(3)
+    expect(covered(highlights)).toContain('Sam Vimes')
+    await toggle()
+    await toggle()
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
+  it('ignores a reply, or a failure, to a question that was asked again meanwhile', async () => {
+    h.dm.folders = [folderView({ path: '/work/a', name: 'Sam Vimes', displayPath: '/work/a' })]
+    const replies: { resolve(value: typeof nameless): void; reject(error: Error): void }[] = []
+    vi.spyOn(h.dm.settings, 'getPrivacyContext').mockImplementation(() => new Promise((resolve, reject) => { replies.push({ resolve, reject }) }))
+    await start()
+    expect(replies).toHaveLength(2)
+    replies[0]!.reject(new Error('late'))
+    await settle()
+    expect(screen.queryByText(/could not be read/)).toBeNull()
+    await toggle()
+    await toggle()
+    replies[1]!.resolve({ ok: true, data: { homeDir: '/Users/old', userName: 'old', fullName: 'Old Name' } })
+    await settle()
+    expect(unread()).toBe(true)
+    replies.at(-1)!.resolve({ ok: true, data: { homeDir: '/Users/sam', userName: 'sam', fullName: 'Sam Vimes' } })
+    await settle()
+    expect(covered(highlights)).toContain('Sam Vimes')
+  })
+})
+
+describe('an engine without highlights', () => {
+  it('hides all text, shows no badge and says so, until the mode is turned off', async () => {
+    vi.stubGlobal('CSS', {})
+    await start()
+    expect(screen.queryByText('Private')).toBeNull()
+    expect(screen.getByText(/could not be covered, so all text is hidden/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(document.documentElement.hasAttribute('data-private-blind')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off Private details' }))
+    await settle()
+    expect(document.documentElement.hasAttribute('data-private-blind')).toBe(false)
+    expect(h.dm.settings.appearance.privateDetails).toBe(false)
+  })
+})
