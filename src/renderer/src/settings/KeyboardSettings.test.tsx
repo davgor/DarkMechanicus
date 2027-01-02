@@ -354,6 +354,9 @@ describe('Settings → Keyboard: a queued change that meets a failure or no long
     expect(keysOf('New chat')).toEqual(['Ctrl+2', 'Ctrl+3', 'Ctrl+Alt+K'])
   })
 
+})
+
+describe('Settings → Keyboard: a Move pressed late', () => {
   it('adds a key whose Move was pressed after the other command had already given it up', async () => {
     await mount()
     const { answer } = holdSaves()

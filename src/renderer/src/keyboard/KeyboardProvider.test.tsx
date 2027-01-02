@@ -107,6 +107,9 @@ describe('KeyboardProvider: dispatch', () => {
     expect(run).not.toHaveBeenCalled()
   })
 
+})
+
+describe('KeyboardProvider: a command registered twice, IME input and dialogs', () => {
   it('keeps another component\'s enabled handler when a disabled one registers only why it cannot run', () => {
     const enabled = vi.fn()
     const refused = vi.fn()
