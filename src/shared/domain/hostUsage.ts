@@ -18,7 +18,7 @@ import type { BuiltInAgentKind } from '../desktop/api'
  * - `codex`: Codex CLI `TokenUsage` (`token_count` events' `total_token_usage` and `last_token_usage`).
  * - `omp`: OMP (Skitarii) session `usage` (`input`, `output`, `cacheRead`, `cacheWrite`, `totalTokens`, `cost`).
  */
-const USAGE_FORMATS = ['anthropic_messages', 'openai_chat', 'openai_responses', 'gemini', 'codex', 'omp'] as const
+export const USAGE_FORMATS = ['anthropic_messages', 'openai_chat', 'openai_responses', 'gemini', 'codex', 'omp'] as const
 export type UsageFormat = (typeof USAGE_FORMATS)[number]
 
 /**

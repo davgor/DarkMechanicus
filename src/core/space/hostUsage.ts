@@ -126,6 +126,11 @@ const FORMATS: Readonly<Record<UsageFormat, FormatDefinition>> = {
   }
 }
 
+/** The definition of one format: where each category sits in its raw usage object, and how the categories overlap. */
+export function formatDefinition(format: UsageFormat): FormatDefinition {
+  return FORMATS[format]
+}
+
 /** One raw usage object read apart into the provider's own categories. Null: the provider did not report it. */
 export interface UsageBreakdown {
   format: UsageFormat

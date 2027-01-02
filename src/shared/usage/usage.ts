@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { UsageBreakdown } from '../../core/space/hostUsage'
-import { USAGE_BILLINGS } from '../domain/hostUsage'
+import { USAGE_BILLINGS, USAGE_FORMATS } from '../domain/hostUsage'
 
 const USAGE_HOSTS = ['claude', 'codex', 'omp', 'cursor', 'autonomous', 'custom'] as const
 
@@ -23,6 +23,8 @@ export const usageRecordInputSchema = z.object({
   host: z.enum(USAGE_HOSTS),
   source: z.union([z.enum(['chat_stream', 'terminal_session', 'session_file']), z.string().regex(/^tool:[a-z_]{1,32}$/)]),
   model: z.string().min(1).nullable(),
+  /** The host's usage format, so that the estimate knows whether input includes cached input. Never stored. */
+  format: z.enum(USAGE_FORMATS).optional(),
   inputTokens: tokenCount,
   cachedInputTokens: tokenCount,
   cacheWriteTokens: tokenCount,
@@ -41,6 +43,8 @@ export type UsageRecordInput = z.infer<typeof usageRecordInputSchema>
 export interface UsageRow extends UsageRecordInput {
   id: number
   recordedAt: string
+  /** The price table version a cost was estimated with; null for a host cost or an unpriced row. */
+  priceVersion: string | null
 }
 
 /** Which rows to read: `at` from `since` on and before `until`; a null folder means rows without one, an absent one all. */
@@ -63,6 +67,7 @@ type UsageFields = Pick<
   | 'totalTokens'
   | 'costUsd'
   | 'costSource'
+  | 'format'
 >
 
 /**
@@ -79,6 +84,7 @@ export function usageFieldsOf(breakdown: UsageBreakdown): UsageFields {
     reasoningTokens: breakdown.reasoning,
     totalTokens: breakdown.total,
     costUsd: hostCost,
-    costSource: hostCost === null ? null : 'host'
+    costSource: hostCost === null ? null : 'host',
+    format: breakdown.format
   }
 }
