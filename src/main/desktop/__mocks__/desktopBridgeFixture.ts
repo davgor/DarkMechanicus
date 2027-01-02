@@ -9,6 +9,7 @@ import type { GithubClient } from '../../github/client'
 import type { GithubSession } from '../../github/session'
 import type * as ForgeServiceModule from '../forgeService'
 import type * as MachineOwnerModule from '../../desktopControl/machineOwner'
+import type { UsageLedger } from '../../usage/usageLedger'
 import type { WorkspaceRequest, WorkspaceResponse } from '../workspaceClient'
 
 /** Keep the native boundaries hermetic. The bridge, authorization, disk and utility protocol remain real. */
@@ -261,6 +262,7 @@ export interface BridgeFixture {
   bridge: {
     chats: { busy(): boolean; dispose(): Promise<void> }
     close(): Promise<void>
+    usage: Pick<UsageLedger, 'record'>
     github: Pick<GithubSession, 'getAccount' | 'getToken'> & { client: GithubClient }
     locked(): boolean
     lockSettled(): Promise<void>

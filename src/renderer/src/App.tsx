@@ -311,7 +311,7 @@ function FolderTabContent({ shell, folder, tab, scheduler, sourceTarget, onProvi
 
 function MainPane(props: PaneProps): JSX.Element | null {
   const view = props.shell.view
-  if (view.kind === 'settings') return <SettingsView />
+  if (view.kind === 'settings') return <SettingsView onOpenEpic={props.shell.actions.selectEpic} />
   if (view.kind === 'cult') {
     return <CultPage cultId={view.cultId} agentName={agentName('omp', props.shell.agents.agents)} scheduler={props.scheduler}
       openMember={view.memberChatId === null ? null : { chatId: view.memberChatId }} onOpenEpic={props.shell.actions.selectEpic} />

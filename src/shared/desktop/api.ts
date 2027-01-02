@@ -20,6 +20,7 @@ import type { ForgeApi, ForgeWorld } from './forgeWorld'
 import type { SettingsApi } from './notificationSettings'
 import type { NotificationsApi } from './notifications'
 import type { SourceCheckoutApi } from './sourceCheckout'
+import type { UsageApi } from './usage'
 
 export interface TrackedFolderView {
   forgeWorld?: ForgeWorld
@@ -313,6 +314,8 @@ export interface DmApi {
   crossRepoCorrections: CrossRepoCorrectionsApi
   /** The "Notifications & approvals" settings main owns: the `settings:*Notifications` channels. */
   settings: SettingsApi
+  /** Token and cost summaries and plan allowances: the `usage:*` channels and the `usage_changed` push. */
+  usage: UsageApi
   listFolders(): Promise<TrackedFolderView[]>
   onFoldersChanged?(receive: () => void): () => void
   pickFolder(mode?: 'forge-world'): Promise<FolderPickResult>

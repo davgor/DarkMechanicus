@@ -110,6 +110,20 @@ const FORMATS: Readonly<Record<UsageFormat, FormatDefinition>> = {
     includesCachedInput: true,
     includesReasoning: true
   },
+  codex_app_server: {
+    paths: {
+      input: 'inputTokens',
+      cachedInput: 'cachedInputTokens',
+      cacheWrite: 'cacheWriteInputTokens',
+      output: 'outputTokens',
+      reasoning: 'reasoningOutputTokens',
+      total: 'totalTokens',
+      listPrice: null
+    },
+    knownPrefixes: [],
+    includesCachedInput: true,
+    includesReasoning: true
+  },
   omp: {
     paths: {
       input: 'input',
@@ -124,6 +138,11 @@ const FORMATS: Readonly<Record<UsageFormat, FormatDefinition>> = {
     includesCachedInput: false,
     includesReasoning: true
   }
+}
+
+/** The definition of one format: where each category sits in its raw usage object, and how the categories overlap. */
+export function formatDefinition(format: UsageFormat): FormatDefinition {
+  return FORMATS[format]
 }
 
 /** One raw usage object read apart into the provider's own categories. Null: the provider did not report it. */

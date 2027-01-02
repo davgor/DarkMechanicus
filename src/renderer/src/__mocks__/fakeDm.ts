@@ -7,6 +7,7 @@ import { idleCrossRepoCorrections } from './idleCrossRepoCorrections'
 import { idleSourceCheckout } from './idleSourceCheckout'
 import { idleRecovery } from './idleRecovery'
 import { idleTerminals } from './idleTerminals'
+import { idleUsage } from './idleUsage'
 import { idleCults } from './idleCults'
 import { FakeAgentChat } from './fakeAgentChat'
 import { FakeBrowser } from './fakeBrowser'
@@ -83,6 +84,7 @@ export class FakeDm implements DmApi {
   recovery = idleRecovery()
   crossRepoCorrections = idleCrossRepoCorrections()
   settings = new FakeSettings()
+  usage = idleUsage()
   notifications = new FakeNotifications()
   folders: TrackedFolderView[] = []
   pickQueue: FolderPickResult[] = []

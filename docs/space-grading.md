@@ -373,7 +373,7 @@ part; this is the whole picture.
 |---------------|------------------------|
 | OMP (in-app or as the orchestrating host) | Read from its session files by `dm usage` (tokens per request; request and tool spans) |
 | Claude Code (in-app or as the orchestrating host) | Read from its session JSONL and subagent files by `dm usage` (message usage and line times) |
-| Codex (in-app) | Unavailable: the chat does not know its rollout file. Only numbers an orchestrator relays over MCP count |
+| Codex (in-app) | Unavailable to `dm usage`: the chat does not know its rollout file. Only numbers an orchestrator relays over MCP count here; the tokens of GUI chats are recorded in Settings → Usage |
 | Cursor Agent | Unavailable: it writes no token usage |
 | Autonomous | Unavailable: it exposes no usage |
 | Custom agents and other MCP hosts | Unavailable unless the host relays real numbers with `record_attempt_metrics` / `record_run_metrics` |
@@ -383,6 +383,11 @@ is missing, never 0), a thread still working reads `partial` until it settles, a
 attributed, and no marginal cost is recorded (only a list price, with the account's billing). An unsupported host's
 usage is recorded unavailable (`dm usage --unavailable <host>`), so T and K read missing (`host_unavailable`) rather
 than perfect. Nothing promises telemetry a host does not write.
+
+**The usage ledger is a separate record.** **Settings → Usage** reads the app-wide usage ledger, which the desktop app
+fills from its own chats to show what they used ([runbooks/usage.md](runbooks/usage.md)). Grading does not read it:
+grades still come only from each folder's metric observations, and nothing above changes. The tokens of Codex GUI chats
+are in the ledger, yet Codex stays unavailable to `dm usage`, so a ticket's T and K get nothing from them.
 
 **Overhead attribution.** Orchestration, review and verification usage goes to the run's overhead buckets (or one
 sprint's), never to a worker's attempt; usage the host read but could not tie to one attempt is `unattributed` overhead,

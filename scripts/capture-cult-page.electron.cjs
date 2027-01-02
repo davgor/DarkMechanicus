@@ -3,7 +3,9 @@
  * offscreen window of that content size loads the preview URL, waits (up to the deadline) for `#root[data-ready]`,
  * reads the `.cult-room`, `.cc-viewscreen-window` and `.cult-petitions` client rects, then writes `capturePage()` to
  * `<out>/<state>@<w>x<h>.png`. Each record goes to the parent over IPC; the parent judges it. A parent that goes away
- * closes the IPC channel, and the app then quits, so it never outlives the run.
+ * closes the IPC channel, and the app then quits, so it never outlives the run. With `emulated` in the config the page
+ * has the viewport's size even where the desktop keeps its window smaller, and believes that its window has the focus,
+ * which a hidden one never has, so `:focus` styles apply.
  *
  * The `shrine-*` states load their Shrine from `dm-shrine:`, which only main serves in the app; here the scheme is
  * registered as main registers it and answers with a fixture page or image, under the same CSP as the real handler.
@@ -80,24 +82,43 @@ async function waitForReady(window) {
   return false
 }
 
+/** Has every page the window then loads measure exactly `viewport` and believe it is focused. Without a page, the window never answers the commands. */
+async function emulate({ webContents }, { width, height }) {
+  await webContents.loadURL('about:blank')
+  webContents.debugger.attach()
+  await webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+  await webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+}
+
+/** The page as a PNG. `capturePage()` is as large as the window, so an emulated viewport is read through the debugger. */
+async function pagePng({ webContents }) {
+  if (!config.emulated) return (await webContents.capturePage()).toPNG()
+  const { data } = await webContents.debugger.sendCommand('Page.captureScreenshot', { format: 'png' })
+  return Buffer.from(data, 'base64')
+}
+
+/** The real size of a PNG, from its header; null for no image. */
+const pngSize = (png) => (png.length < 24 ? null : { width: png.readUInt32BE(16), height: png.readUInt32BE(20) })
+
 async function capture({ state, viewport, file }) {
   const startedAt = Date.now()
-  const window = captureWindow(viewport)
+  const window = captureWindow(config.windowSize ?? viewport)
   const errors = []
   window.webContents.on('console-message', (event) => { if (event.level === 'error') errors.push(event.message) })
   window.webContents.on('render-process-gone', (_event, details) => errors.push(`renderer gone: ${details.reason}`))
   try {
+    if (config.emulated) await emulate(window, viewport)
     const loaded = window.loadURL(`${config.base}?state=${encodeURIComponent(state)}`).then(() => null, (error) => error.message)
     if (!(await waitForReady(window))) {
       const failedLoad = await Promise.race([loaded, sleep(0)])
       return { state, viewport, file, ready: false, ms: Date.now() - startedAt, error: failedLoad ?? `not ready within ${config.deadlineMs} ms` }
     }
     const observed = JSON.parse(await window.webContents.executeJavaScript(OBSERVE, true))
-    const image = await window.webContents.capturePage()
-    const png = image.toPNG()
-    if (!image.isEmpty()) writeFileSync(join(config.out, file), png)
+    const png = await pagePng(window)
+    const empty = png.length === 0
+    if (!empty) writeFileSync(join(config.out, file), png)
     return {
-      state, viewport, file, ready: true, ms: Date.now() - startedAt, empty: image.isEmpty(), bytes: png.length,
+      state, viewport, file, ready: true, ms: Date.now() - startedAt, empty, bytes: png.length, size: pngSize(png),
       rects: observed.rects, pageViewport: observed.viewport, errors
     }
   } finally {
@@ -116,6 +137,7 @@ app.whenReady().then(async () => {
   })
   send({ type: 'started', electron: process.versions.electron })
   for (const entry of config.plan) send({ type: 'capture', record: await capture(entry) })
+  send({ type: 'done' })
   app.exit(0)
 }).catch((error) => {
   send({ type: 'fatal', error: error instanceof Error ? error.stack ?? error.message : String(error) })
