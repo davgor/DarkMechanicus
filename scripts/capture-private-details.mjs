@@ -7,6 +7,7 @@
  * A custom agent runs the system's own shell (zsh, or PowerShell on Windows) as a chat. The shell prints its home folder, an
  * email, a key and the user name; the terminal is captured with the mode on, after a click revealed the email, after
  * Esc, on the alternate screen after a partial redraw (ten email lines, the screen cleared from row 6 down, four more),
+ * there again with the cursor put on a covered cell, whose letter a block cursor would draw in its own accent color,
  * and with the mode off. The covers must be exactly the six expected ones, each on its row, from its column and as wide
  * as its detail. Each image is read back: every cover must be one flat color in it, and the same cells must show
  * letters once the mode is off. The same is then captured in the Light theme, on the normal screen and on the alternate
@@ -67,6 +68,10 @@ const REDRAW = WINDOWS
   ? '$e=[char]27; [Console]::Write("${e}[?1049h${e}[H"); 0..9 | % { "$_ mail${_}@ex.com" }; Start-Sleep 2; [Console]::Write("${e}[6;1H${e}[J"); 10..13 | % { "$_ mail${_}@ex.com" }'
   : `printf '\\e[?1049h\\e[H'; for i in 0 1 2 3 4 5 6 7 8 9; do echo "$i mail$i@ex.com"; done; sleep 2; printf '\\e[6;1H\\e[J'; for i in 10 11 12 13; do echo "$i mail$i@ex.com"; done`
 const LEAVE = WINDOWS ? '[Console]::Write("$([char]27)[?1049l")' : `printf '\\e[?1049l'`
+/** Puts the cursor on the first letter of the second email of that screen, and keeps the shell from moving it for `ms`. */
+const CURSOR_HOLD = WINDOWS
+  ? { line: '[Console]::Write("$([char]27)[2;3H"); Start-Sleep 6', ms: 6_000 }
+  : { line: `printf '\\e[2;3H'; sleep 5`, ms: 5_000 }
 
 /**
  * Run in main before the app's own code: the made-up account, and a record of the app's AppUserModelID (Windows) and of
@@ -292,21 +297,39 @@ async function expectedCovers(session) {
 }
 
 /**
+ * The cursor on a covered cell of the alternate screen, where nothing but the cell's own colors hides its letter: a
+ * block cursor draws the letter in the cursor's accent color. The cell must be one flat color in the image, and so
+ * must the rest of the email beside it. Answers the image's name and the cell's color, which is the cursor's when the
+ * terminal has the focus and draws a block.
+ */
+async function cursorOnCover(session, signal, cell, file) {
+  await typeLine(session, CURSOR_HOLD.line)
+  const name = await shot(session, signal, file)
+  const at = (from, length) => ({ x: from * cell.width, y: cell.height, width: length * cell.width, height: cell.height })
+  assertDrawn(session, name, [at('1 '.length, 1), at('1 m'.length, 'ail1@ex.com'.length)], true)
+  // The shell reads the next line once its wait is over.
+  await delay(CURSOR_HOLD.ms, undefined, { signal })
+  return { name, color: colorsIn(session, name, [at('1 '.length, 1)])[0] }
+}
+
+/**
  * The alternate screen after a partial redraw, where xterm draws no element for a cover: the image must show every
  * email left on it as one flat color, and the number before each as letters, which shows the cells are the right ones.
- * Answers the image's name and the colors of the covers in it; `inLight` says the ground must be Light's.
+ * Then the cursor is put on a covered cell. Answers the images' names, the colors of the covers and of the cursor's
+ * cell; `file` names the images, and `inLight` says the ground must be Light's.
  */
 async function redrawn(session, signal, cell, { file, inLight }) {
   await typeLine(session, REDRAW)
   await delay(WINDOWS ? 6_000 : 4_000, undefined, { signal })
-  const name = await shot(session, signal, file)
+  const name = await shot(session, signal, `${file}-redrawn.png`)
   const row = (number, index, from, length) => ({ x: from * cell.width, y: index * cell.height, width: length * cell.width, height: cell.height })
   const emails = REDRAWN.map((number, index) => row(number, index, `${number} `.length, `mail${number}@ex.com`.length))
   assertDrawn(session, name, emails, true)
   assertDrawn(session, name, REDRAWN.map((number, index) => row(number, index, 0, `${number}`.length)), false)
   if (inLight) assertLightGround(session, name, cell)
+  const cursor = await cursorOnCover(session, signal, cell, `${file}-cursor.png`)
   await typeLine(session, LEAVE)
-  return { name, colors: colorsIn(session, name, emails) }
+  return { files: [name, cursor.name], colors: colorsIn(session, name, emails), cursorCell: cursor.color }
 }
 
 /** Saves `change` to the Appearance settings and reloads the page, which reads them as it starts; the shell runs on in main. */
@@ -341,7 +364,7 @@ async function terminal(session, signal) {
   await harness.until(session, signal, covers, on.rects.length)
   files.push(await shot(session, signal, 'terminal-hidden-again.png'))
   assertDrawn(session, 'terminal-hidden-again.png', on.rects, true)
-  files.push((await redrawn(session, signal, on.cell, { file: 'terminal-alternate-redrawn.png', inLight: false })).name)
+  files.push(...(await redrawn(session, signal, on.cell, { file: 'terminal-alternate', inLight: false })).files)
   await reloadWith(session, signal, { privateDetails: false })
   await delay(1_000, undefined, { signal })
   await harness.until(session, signal, covers, 0)
@@ -361,14 +384,14 @@ async function terminalInLight(session, signal) {
   assertDrawn(session, 'terminal-light-on.png', on.rects, true)
   const ground = assertLightGround(session, 'terminal-light-on.png', on.cell)
   const covered = colorsIn(session, 'terminal-light-on.png', on.rects)
-  const alternate = await redrawn(session, signal, on.cell, { file: 'terminal-light-alternate-redrawn.png', inLight: true })
-  files.push(alternate.name)
+  const alternate = await redrawn(session, signal, on.cell, { file: 'terminal-light-alternate', inLight: true })
+  files.push(...alternate.files)
   await reloadWith(session, signal, { privateDetails: false, theme: 'light' })
   await delay(1_000, undefined, { signal })
   await harness.until(session, signal, covers, 0)
   files.push(await shot(session, signal, 'terminal-light-off.png'))
   assertDrawn(session, 'terminal-light-off.png', on.rects, false)
-  return { places: on.places, colors: { ground, covers: covered, alternateCovers: alternate.colors }, files }
+  return { places: on.places, colors: { ground, covers: covered, alternateCovers: alternate.colors, cursorCell: alternate.cursorCell }, files }
 }
 
 async function rename(_h, folder, chatId, title) {
