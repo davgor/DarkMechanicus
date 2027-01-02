@@ -409,7 +409,7 @@ export interface DmApi {
   chooseKnowledgeRepository(): Promise<KnowledgeChooseResult>
   /** Removes `<home>/knowledge.json`, so no overall repository is set. */
   clearKnowledgeRepository(): Promise<void>
-  /** OS notifications: `notifications:raise` for a run event the renderer observed, and `notifications:navigate` pushes. */
+  /** OS notifications: the `notifications:navigate` pushes of a clicked one. */
   notifications: NotificationsApi
 }
 

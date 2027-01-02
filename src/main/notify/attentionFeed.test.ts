@@ -160,6 +160,16 @@ describe('startAttentionFeed', () => {
       { ...common, category: 'retries_exhausted', key: 'exhausted:rn_1:DM-9', title: 'DM-9 used all its attempts: Notifications' },
       { ...common, category: 'card_review', key: 'card_review:ka_1', title: 'Ready for review: DM-7 Fix the upload test' }
     ])
+    // What the OS alert's click lands on.
+    const db = noticeStore(home)
+    try {
+      expect(db.all('SELECT category, epicId, cardId FROM notices ORDER BY rowid')).toEqual([
+        { category: 'checkpoint_ready', epicId: 'ep_1', cardId: null },
+        { category: 'run_failed', epicId: 'ep_1', cardId: null },
+        { category: 'retries_exhausted', epicId: 'ep_1', cardId: null },
+        { category: 'card_review', epicId: null, cardId: 'kc_1' }
+      ])
+    } finally { db.close() }
   })
 })
 

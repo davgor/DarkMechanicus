@@ -21,19 +21,66 @@ export function questionStore(home: string): Db {
     CREATE TABLE IF NOT EXISTS notices (
       id TEXT PRIMARY KEY, repo TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('agent','workflow')),
       category TEXT NOT NULL, key TEXT, title TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
-      telegram TEXT NOT NULL DEFAULT 'queued', message INTEGER
+      telegram TEXT NOT NULL DEFAULT 'queued', message INTEGER,
+      os TEXT NOT NULL DEFAULT 'queued', epicId TEXT, cardId TEXT, chatId TEXT
     );`)
+  upgradeNotices(db)
   return db
 }
 
-export function available(db: Db): boolean {
-  return !!db.get('SELECT 1 FROM channel WHERE id=1 AND available=1 AND heartbeat>?', Date.now() - 60000)
+/** The notice columns v0.137.0 did not have. Its processes name their columns on insert, so they keep working. */
+const ADDED_NOTICE_COLUMNS = [['os', "TEXT NOT NULL DEFAULT 'queued'"], ['epicId', 'TEXT'], ['cardId', 'TEXT'], ['chatId', 'TEXT']] as const
+
+/**
+ * Adds the missing notice columns under the write lock, looking again once it is held, so racing openers add each one
+ * once. Notices already stored when `os` arrives were never meant for an OS alert, so they start skipped.
+ */
+export function upgradeNotices(db: Db): void {
+  const missing = (): Array<(typeof ADDED_NOTICE_COLUMNS)[number]> => {
+    const present = new Set(db.all<{ name: string }>("SELECT name FROM pragma_table_info('notices')").map(column => column.name))
+    return ADDED_NOTICE_COLUMNS.filter(([name]) => !present.has(name))
+  }
+  if (missing().length === 0) return
+  db.tx(() => {
+    for (const [name, type] of missing()) {
+      db.exec(`ALTER TABLE notices ADD COLUMN ${name} ${type}`)
+      if (name === 'os') db.run("UPDATE notices SET os='skipped'")
+    }
+  })
+}
+
+/** Channel rows: 1 is Telegram, 2 the desktop's OS notifications. A heartbeat older than a minute is a stopped app. */
+function live(db: Db, ids: '1' | '1,2'): boolean {
+  return !!db.get(`SELECT 1 FROM channel WHERE id IN (${ids}) AND available=1 AND heartbeat>?`, Date.now() - 60000)
+}
+
+/** Telegram alone: the only channel that takes a question. */
+function available(db: Db): boolean {
+  return live(db, '1')
+}
+
+/** Either channel: both take a one-way notice. */
+export function noticeAvailable(db: Db): boolean {
+  return live(db, '1,2')
+}
+
+function stored(home: string, check: (db: Db) => boolean): boolean {
+  if (!existsSync(join(home, directory, filename))) return false
+  const db = questionStore(home)
+  try { return check(db) } finally { db.close() }
 }
 
 export function telegramAvailable(home: string): boolean {
-  if (!existsSync(join(home, directory, filename))) return false
-  const db = questionStore(home)
-  try { return available(db) } finally { db.close() }
+  return stored(home, available)
+}
+
+export function noticesAvailable(home: string): boolean {
+  return stored(home, noticeAvailable)
+}
+
+/** Queued notices are left alone: the desktop shows them when it next runs, or expires them. */
+export function publishOsChannel(db: Db, supported: boolean): void {
+  db.run('INSERT OR REPLACE INTO channel VALUES (2,?,?)', supported ? 1 : 0, Date.now())
 }
 
 export function publishChannel(db: Db, enabled: boolean): void {

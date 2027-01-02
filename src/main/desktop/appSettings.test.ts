@@ -72,7 +72,10 @@ describe('app settings: reading', () => {
     expect(settings.notifications()).toEqual(DEFAULT_NOTIFICATION_SETTINGS)
     expect(settings.notifications()).toEqual({
       version: 1,
-      events: { approval_needed: true, question: true, checkpoint_ready: true, run_failed: true, run_stalled: true, browser_site: true, desktop_control: true },
+      events: {
+        approval_needed: true, question: true, checkpoint_ready: true, run_failed: true, run_stalled: true, browser_site: true, desktop_control: true,
+        card_review: true, retries_exhausted: true, agent_notice: true
+      },
       sound: true,
       whenFocused: 'skip',
       arbitration: { enabled: true, alwaysAsk: [], autoHandleNotes: '' }
@@ -150,7 +153,7 @@ describe('app settings: the browser_site event (DM-897 c4)', () => {
       arbitration: { enabled: false, alwaysAsk: ['bash:rm', 'git.push'], autoHandleNotes: 'Never approve deploys.' }
     }
     const { settings } = rig({ stored: JSON.stringify(sprint1) })
-    expect(settings.notifications()).toEqual({ ...sprint1, events: { ...sprint1.events, browser_site: true, desktop_control: true } })
+    expect(settings.notifications()).toEqual({ ...sprint1, events: { ...sprint1.events, browser_site: true, desktop_control: true, card_review: true, retries_exhausted: true, agent_notice: true } })
     expect(settings.notifications().arbitration).toEqual({ enabled: false, alwaysAsk: ['bash:rm', 'git.push'], autoHandleNotes: 'Never approve deploys.' })
     expect(settings.notifications().events.browser_site).toBe(true)
   })
@@ -166,7 +169,24 @@ describe('app settings: the desktop_control event (DM-1165)', () => {
       arbitration: { enabled: false, alwaysAsk: [], autoHandleNotes: '' }
     }
     const { settings } = rig({ stored: JSON.stringify(beforeDesktop) })
-    expect(settings.notifications()).toEqual({ ...beforeDesktop, events: { ...beforeDesktop.events, desktop_control: true } })
+    expect(settings.notifications()).toEqual({
+      ...beforeDesktop,
+      events: { ...beforeDesktop.events, desktop_control: true, card_review: true, retries_exhausted: true, agent_notice: true }
+    })
+  })
+})
+
+describe('app settings: the notice events (DM-995)', () => {
+  it('keeps every saved choice of a record v0.137.0 stored, with the three new events on', () => {
+    const v0137 = {
+      version: 1,
+      events: { approval_needed: false, question: true, checkpoint_ready: false, run_failed: true, run_stalled: false, browser_site: true, desktop_control: false },
+      sound: false,
+      whenFocused: 'notify',
+      arbitration: { enabled: true, alwaysAsk: ['bash:rm', 'git.push'], autoHandleNotes: 'Never approve deploys.' }
+    }
+    const { settings } = rig({ stored: JSON.stringify(v0137) })
+    expect(settings.notifications()).toEqual({ ...v0137, events: { ...v0137.events, card_review: true, retries_exhausted: true, agent_notice: true } })
   })
 })
 
@@ -280,7 +300,7 @@ describe('app settings: tightening saves without a confirmation', () => {
     ['arbitration turned off', settingsWith({ enabled: false })],
     ['an always-ask entry added', settingsWith({ alwaysAsk: ['bash:rm'] })],
     ['events, sound and focus changed', settingsWith({}, {
-      events: { approval_needed: false, question: false, checkpoint_ready: false, run_failed: false, run_stalled: false, browser_site: false, desktop_control: false },
+      events: { approval_needed: false, question: false, checkpoint_ready: false, run_failed: false, run_stalled: false, browser_site: false, desktop_control: false, card_review: false, retries_exhausted: false, agent_notice: false },
       sound: false,
       whenFocused: 'notify'
     })],

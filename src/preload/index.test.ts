@@ -30,7 +30,6 @@ import type { DesktopHandlers } from '../main/desktop/handlers'
 import type { KnowledgeHandlers } from '../main/desktop/knowledgeHandlers'
 import { registerSourceCheckoutIpc, type SourceCheckoutHandlers } from '../main/desktop/sourceCheckoutIpc'
 import { registerSettingsIpc, type SettingsHandlers } from '../main/desktop/settingsIpc'
-import { registerNotifyIpc, type NotifyHandlers } from '../main/notify/notifyIpc'
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../shared/desktop/notificationSettings'
 import { NOTIFICATION_CHANNELS, type NotificationsApi } from '../shared/desktop/notifications'
 import { type LearningApprovalHandlers, registerLearningApprovalIpc } from '../main/desktop/learningApprovalIpc'
@@ -164,7 +163,6 @@ beforeAll(async () => {
   registerYoloIpc(recorder(true), recordingHandlers<YoloHandlers>())
   registerSourceCheckoutIpc(recorder(true), recordingHandlers<SourceCheckoutHandlers>())
   registerSettingsIpc(recorder(true), recordingHandlers<SettingsHandlers>())
-  registerNotifyIpc(recorder(true), recordingHandlers<NotifyHandlers>())
   registerCrossRepoCorrectionIpc(recorder(true), recordingHandlers<CrossRepoCorrectionHandlers>())
   registerKnowledgeIpc(recorder(true), recordingHandlers<KnowledgeHandlers>())
   registerLearningApprovalIpc(recorder(true), recordingHandlers<LearningApprovalHandlers>())
@@ -430,16 +428,10 @@ describe('preload bridge agent chat desktop control', () => {
 })
 
 describe('preload bridge notifications', () => {
-  it('appends notifications last, raising on notifications:raise with only its request', async () => {
+  it('appends notifications last, with only the navigate subscription', () => {
     const dm = bridge.exposed.get('dm') as unknown as { notifications: NotificationsApi } & Record<string, unknown>
     expect(Object.keys(dm).at(-1)).toBe('notifications')
-    expect(Object.keys(dm.notifications)).toEqual(['raise', 'onNavigate'])
-    const request = { folder: '/repo', kind: 'checkpoint_ready', epicId: 'ep_01j0000000000000000000000e', runId: 'rn_01j0000000000000000000000r' } as const
-    bridge.calls.length = 0
-    handled.length = 0
-    await expect(dm.notifications.raise(request)).resolves.toBe('result:raise')
-    expect(bridge.calls).toEqual([['notifications:raise', request]])
-    expect(handled).toEqual([{ method: 'raise', args: [request] }])
+    expect(Object.keys(dm.notifications)).toEqual(['onNavigate'])
   })
 
   it('drops an invalid navigate push and forwards a valid target', () => {
@@ -450,10 +442,12 @@ describe('preload bridge notifications', () => {
     const valid = { kind: 'chat', folder: '/repo', chatId: 'chat_1', threadId: 'thread:1', promptId: 'p1' }
     const invalid = [
       null, 'chat_1', { kind: 'unknown' }, { ...valid, extra: true }, { ...valid, chatId: '../chat' },
-      { kind: 'checkpoint', folder: '/repo', epicId: 'ep_1' }, { kind: 'epic', folder: '', epicId: 'ep_01j0000000000000000000000e' }
+      { kind: 'checkpoint', folder: '/repo', epicId: 'ep_1' }, { kind: 'epic', folder: '', epicId: 'ep_01j0000000000000000000000e' },
+      { kind: 'card', folder: '/repo', cardId: 'kc_1' }, { kind: 'card', folder: '/repo' }, { kind: 'folder', folder: '' }, { kind: 'folder', folder: null }
     ]
-    for (const target of [...invalid, valid]) for (const listener of listeners ?? []) listener(fakeEvent, target)
-    expect(received).toEqual([valid])
+    const others = [{ kind: 'card', folder: '/repo', cardId: 'kc_01j0000000000000000000000c' }, { kind: 'folder', folder: '/repo' }]
+    for (const target of [...invalid, valid, ...others]) for (const listener of listeners ?? []) listener(fakeEvent, target)
+    expect(received).toEqual([valid, ...others])
     unsubscribe()
     expect(listeners?.size).toBe(0)
   })

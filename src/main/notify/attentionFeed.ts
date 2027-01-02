@@ -32,6 +32,8 @@ interface Attention {
   category: string
   key: string
   title: () => Promise<string>
+  /** The card a review notice lands on; the other notices land by the event's epic. */
+  cardId?: string
 }
 
 interface Found {
@@ -80,6 +82,7 @@ function attentionOf(workspace: FeedWorkspace, event: EventView): Attention | nu
     return {
       category: 'card_review',
       key: `card_review:${String(payload['attemptId'])}`,
+      cardId: String(payload['cardId']),
       title: async () => {
         const card = await workspace.getKanbanCard({ cardId: String(payload['cardId']) })
         return `Ready for review: ${card.key} ${card.title}`
@@ -106,7 +109,10 @@ async function notice(feed: Feed, folder: string, cursor: Cursor, { event, atten
   if (feed.stopped) return
   const db = noticeStore(feed.home)
   try {
-    enqueueNotice(db, { repo: folder, source: 'workflow', category: attention.category, key: attention.key, title, body: basename(folder) })
+    enqueueNotice(db, {
+      repo: folder, source: 'workflow', category: attention.category, key: attention.key, title, body: basename(folder),
+      epicId: event.epicId, cardId: attention.cardId
+    })
   } finally { db.close() }
 }
 

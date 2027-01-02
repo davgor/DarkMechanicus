@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DomainError } from './errors'
-import { publishChannel, questionStore } from './humanQuestions'
+import { openDatabase, type Db } from './db/database'
+import { askHuman, publishChannel, publishOsChannel, questionStore, telegramAvailable, upgradeNotices } from './humanQuestions'
 import { enqueueNotice, noticeStore, notifyHuman } from './notices'
 
 const REPO = '/repos/a'
@@ -167,5 +168,105 @@ describe('notify_human limits', () => {
     } finally { db.close() }
     expect(stored()).toHaveLength(8)
     expect(notifyHuman(home, REPO, { title: 'Release', body: 'Done' }).state).toBe('queued')
+  })
+})
+
+function withStore<T>(run: (db: Db) => T): T {
+  const db = questionStore(home)
+  try { return run(db) } finally { db.close() }
+}
+
+const states = (): Array<{ telegram: string; os: string }> => withStore(db => db.all('SELECT telegram, os FROM notices ORDER BY created, rowid'))
+
+describe('the os channel', () => {
+  it('queues notify_human with Telegram unpaired and only the OS heartbeat, but takes no question', () => {
+    setChannel(false)
+    withStore(db => publishOsChannel(db, true))
+
+    expect(notifyHuman(home, REPO, { title: 'Released', body: 'v1 is out' })).toMatchObject({ state: 'queued' })
+    expect(telegramAvailable(home)).toBe(false)
+    expect(refusal(() => askHuman(home, REPO, 'Which colour?'))?.code).toBe('operation_unavailable')
+  })
+
+  it.each([
+    ['withdrawn', (db: Db) => publishOsChannel(db, false)],
+    ['a minute old', () => { vi.mocked(Date.now).mockReturnValue(NOW + 60_000) }]
+  ])('refuses notify_human once the OS heartbeat is %s', (_, stop) => {
+    setChannel(false)
+    withStore(db => publishOsChannel(db, true))
+    withStore(stop)
+
+    expect(refusal(() => notifyHuman(home, REPO, { title: 'Released', body: 'v1 is out' }))).toEqual({ code: 'operation_unavailable', message: NO_CHANNEL })
+  })
+
+  it('cancels only the Telegram side of a queued notice when Telegram is published disabled, so pairing later sends no backlog', () => {
+    notifyHuman(home, REPO, { title: 'Released', body: 'v1 is out' })
+    setChannel(false)
+    setChannel(true)
+
+    expect(states()).toEqual([{ telegram: 'cancelled', os: 'queued' }])
+  })
+})
+
+/** The notices table exactly as v0.137.0 created it, with rows its app had not yet handled. */
+function oldStore(): string {
+  rmSync(home, { recursive: true, force: true })
+  mkdirSync(join(home, 'human-questions'), { recursive: true })
+  const path = join(home, 'human-questions', 'questions.sqlite')
+  const db = openDatabase(path)
+  db.exec(`CREATE TABLE notices (
+      id TEXT PRIMARY KEY, repo TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('agent','workflow')),
+      category TEXT NOT NULL, key TEXT, title TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
+      telegram TEXT NOT NULL DEFAULT 'queued', message INTEGER
+    )`)
+  oldInsert(db, 'first')
+  oldInsert(db, 'second')
+  db.close()
+  return path
+}
+
+/** v0.137.0's own insert. */
+function oldInsert(db: Db, id: string): void {
+  db.run('INSERT INTO notices(id,repo,source,category,key,title,body,created) VALUES (?,?,?,?,?,?,?,?)',
+    id, REPO, 'workflow', 'run_failed', null, 'Run failed', 'a', NOW)
+}
+
+describe('upgrading a v0.137.0 notices table', () => {
+  it('keeps its queued rows for Telegram, never alerts them on the OS, and queues what an old process inserts later', () => {
+    const path = oldStore()
+    const old = openDatabase(path)
+    withStore(() => undefined)
+    oldInsert(old, 'third')
+    old.close()
+
+    expect(withStore(db => db.all('SELECT id, telegram, os, epicId, cardId, chatId FROM notices ORDER BY id'))).toEqual([
+      { id: 'first', telegram: 'queued', os: 'skipped', epicId: null, cardId: null, chatId: null },
+      { id: 'second', telegram: 'queued', os: 'skipped', epicId: null, cardId: null, chatId: null },
+      { id: 'third', telegram: 'queued', os: 'queued', epicId: null, cardId: null, chatId: null }
+    ])
+  })
+
+  it('changes nothing for an opener that lost the race, and keeps what was queued in between', () => {
+    const path = oldStore()
+    const waiting = openDatabase(path)
+    const raced: Db = {
+      path,
+      get: waiting.get.bind(waiting),
+      all: waiting.all.bind(waiting),
+      run: waiting.run.bind(waiting),
+      exec: waiting.exec.bind(waiting),
+      inTransaction: waiting.inTransaction.bind(waiting),
+      close: waiting.close.bind(waiting),
+      tx: (fn, mode) => {
+        // The other opener takes the write lock first, upgrades, and queues a notice.
+        withStore(db => oldInsert(db, 'third'))
+        return waiting.tx(fn, mode)
+      }
+    }
+
+    upgradeNotices(raced)
+    waiting.close()
+
+    expect(states().map(row => row.os)).toEqual(['skipped', 'skipped', 'queued'])
   })
 })

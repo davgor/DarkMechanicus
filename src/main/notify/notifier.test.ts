@@ -9,15 +9,15 @@ class FakeNotification {
   static supported = true
   static instances: FakeNotification[] = []
   static isSupported(): boolean { return FakeNotification.supported }
-  readonly listeners = new Map<string, Array<() => void>>()
+  readonly listeners = new Map<string, Array<(event?: unknown, error?: string) => void>>()
   shown = false
   constructor(readonly options: { title: string; body: string; silent: boolean }) { FakeNotification.instances.push(this) }
-  on(event: 'click' | 'close' | 'failed', listener: () => void): this {
+  on(event: 'click' | 'close' | 'failed', listener: (event?: unknown, error?: string) => void): this {
     this.listeners.set(event, [...this.listeners.get(event) ?? [], listener])
     return this
   }
   show(): void { this.shown = true }
-  emit(event: 'click' | 'close' | 'failed'): void { for (const listener of this.listeners.get(event) ?? []) listener() }
+  emit(event: 'click' | 'close' | 'failed', error?: string): void { for (const listener of this.listeners.get(event) ?? []) listener({}, error) }
 }
 
 function fakeWindow(state: { focused?: boolean; minimized?: boolean; destroyed?: boolean } = {}) {
@@ -272,5 +272,44 @@ describe('Electron seams', () => {
     listeners.click?.()
     notifier.dispose()
     expect(calls).toEqual(['new:Acolyte:DM-1 needs you', 'shown', 'restore', 'show', 'focus', 'notifications:navigate'])
+  })
+})
+
+describe('createNotifier outcomes, failures and the card target', () => {
+  it('reports shown, duplicate, skipped and unsupported', () => {
+    const h = harness({ settings: { events: { ...DEFAULT_NOTIFICATION_SETTINGS.events, card_review: false } } })
+    expect(h.notifier.notify(event())).toBe('shown')
+    expect(h.notifier.notify(event())).toBe('duplicate')
+    expect(h.notifier.notify(event({ kind: 'card_review', key: 'card' }))).toBe('skipped')
+    expect(h.notifier.supported()).toBe(true)
+    FakeNotification.supported = false
+    expect(h.notifier.notify(event({ key: 'other' }))).toBe('unsupported')
+    expect(h.notifier.supported()).toBe(false)
+    h.notifier.dispose()
+    expect(h.notifier.notify(event({ key: 'late' }))).toBe('skipped')
+  })
+
+  it('logs the first refused show with its error text, and reports and releases each', () => {
+    const h = harness()
+    const onFailed = vi.fn()
+    h.notifier.notify(event({ key: 'one', onFailed }))
+    h.notifier.notify(event({ key: 'two', onFailed }))
+    FakeNotification.instances[0]!.emit('failed', 'Notifications are not allowed')
+    FakeNotification.instances[1]!.emit('failed', 'Notifications are not allowed')
+
+    expect(h.deps.logger.info).toHaveBeenCalledExactlyOnceWith('An OS notification could not be shown: Notifications are not allowed')
+    expect(onFailed).toHaveBeenCalledTimes(2)
+    expect(h.notifier.held()).toBe(0)
+  })
+
+  it('pushes the card a clicked card_review notification names', () => {
+    const window = fakeWindow()
+    const h = harness({ windows: [window] })
+    const card: NavigateTarget = { kind: 'card', folder: '/repo', cardId: 'kc_01j0000000000000000000000c' }
+
+    h.notifier.notify(event({ kind: 'card_review', target: card }))
+    FakeNotification.instances[0]!.emit('click')
+
+    expect(window.send).toHaveBeenCalledExactlyOnceWith('notifications:navigate', card)
   })
 })
