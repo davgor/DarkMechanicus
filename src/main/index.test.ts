@@ -1,8 +1,17 @@
-import type { BrowserWindowConstructorOptions } from 'electron'
+import type { BrowserWindowConstructorOptions, NativeTheme } from 'electron'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_APPEARANCE_SETTINGS, type AppearanceSettings } from '../shared/desktop/appearanceSettings'
+import type { startDesktopBridge } from './desktop/bootstrap'
+
+/** A main window as the app drives it. */
+interface OpenedWindow {
+  /** Each background it was given after it opened. */
+  backgrounds: string[]
+  close(): void
+}
 
 const startup = vi.hoisted(() => ({
   ownsLock: true,
@@ -24,7 +33,12 @@ const startup = vi.hoisted(() => ({
   /** What app.getPath('home') answers. */
   userHome: '',
   /** What the bridge's `lockSettled()` answers: when the desktop lock's first check settles. */
-  lockSettled: Promise.resolve()
+  lockSettled: Promise.resolve(),
+  /** The saved Appearance settings, and who the bridge tells of each save. */
+  appearance: undefined as AppearanceSettings | undefined,
+  appearanceListeners: new Set<(settings: AppearanceSettings) => void>(),
+  nativeTheme: { themeSource: 'system' as NativeTheme['themeSource'] },
+  windows: [] as OpenedWindow[]
 }))
 
 vi.mock('electron', () => ({
@@ -48,9 +62,20 @@ vi.mock('electron', () => ({
     getVersion: () => '0.6.0'
   },
   BrowserWindow: class {
+    static getAllWindows(): OpenedWindow[] { return startup.windows }
     webContents = {}
-    constructor(options: BrowserWindowConstructorOptions) { startup.options.push(options) }
-    on(): void {}
+    backgrounds: string[] = []
+    private readonly closed: (() => void)[] = []
+    constructor(options: BrowserWindowConstructorOptions) {
+      startup.options.push(options)
+      startup.windows.push(this)
+    }
+    on(name: string, listener: () => void): void { if (name === 'closed') this.closed.push(listener) }
+    close(): void {
+      startup.windows = startup.windows.filter((window) => window !== this)
+      for (const listener of this.closed) listener()
+    }
+    setBackgroundColor(color: string): void { this.backgrounds.push(color) }
     loadURL(url: string): void { startup.loadedUrls.push(url) }
     loadFile(file: string): void { startup.loadedFiles.push(file) }
   },
@@ -60,6 +85,7 @@ vi.mock('electron', () => ({
     }
   },
   ipcMain: { handle: () => {} },
+  nativeTheme: startup.nativeTheme,
   protocol: { registerSchemesAsPrivileged: () => {} },
   shell: {}
 }))
@@ -76,7 +102,14 @@ vi.mock('./desktop/bootstrap', () => ({
       startup.events.push('close stores')
       await startup.storeRelease
     },
-    lockSettled: () => startup.lockSettled
+    lockSettled: () => startup.lockSettled,
+    appearance: {
+      appearance: () => startup.appearance!,
+      onAppearanceChange: (listener) => {
+        startup.appearanceListeners.add(listener)
+        return () => void startup.appearanceListeners.delete(listener)
+      }
+    } satisfies ReturnType<typeof startDesktopBridge>['appearance']
   })
 }))
 vi.mock('./desktop/navigation', () => ({ resolveAppUrl: () => 'file:///app/index.html', hardenWebContents: () => {} }))
@@ -102,6 +135,10 @@ beforeEach(() => {
   startup.appIds = []
   startup.userHome = resolve('/users/ada')
   startup.lockSettled = Promise.resolve()
+  startup.appearance = DEFAULT_APPEARANCE_SETTINGS
+  startup.appearanceListeners = new Set()
+  startup.nativeTheme.themeSource = 'system'
+  startup.windows = []
   vi.stubEnv('ELECTRON_RENDERER_URL', '')
   vi.stubEnv('DARKMECHANICUS_HOME', '')
 })
@@ -120,6 +157,7 @@ describe('desktop startup lock', () => {
     startup.lockSettled = new Promise<void>((resolve) => { settle = resolve })
     await import('./index')
     await readyAndOpened()
+    await new Promise((resolve) => setImmediate(resolve))
     expect(startup.options).toHaveLength(0)
     settle()
     await startup.lockSettled
@@ -158,14 +196,56 @@ describe('desktop startup icon', () => {
   })
 })
 
+/** The `--bg` the page paints in a built-in theme, as `styles.css` writes it. */
+function pageBackground(theme: 'mechanicus' | 'light'): string {
+  const styles = readFileSync(join(__dirname, '..', 'renderer', 'src', 'styles.css'), 'utf8')
+  const block = theme === 'light' ? /:root\[data-theme='light'\]\s*\{[^}]*\}/ : /:root\s*\{[^}]*\}/
+  const background = /--bg:\s*(#[0-9a-f]{6});/i.exec(block.exec(styles)?.[0] ?? '')?.[1]
+  if (background === undefined) throw new Error(`styles.css has no --bg for ${theme}`)
+  return background.toLowerCase()
+}
+
+/** Saves `theme` as Settings does: the bridge answers it from now on and tells its listeners. */
+function saveTheme(theme: 'mechanicus' | 'light'): void {
+  startup.appearance = { ...DEFAULT_APPEARANCE_SETTINGS, theme }
+  for (const listener of startup.appearanceListeners) listener(startup.appearance)
+}
+
 describe('desktop startup background', () => {
-  it('paints the window in the theme --bg, so no other color shows before the page loads', async () => {
-    const styles = readFileSync(join(__dirname, '..', 'renderer', 'src', 'styles.css'), 'utf8')
-    const themeBg = /--bg:\s*(#[0-9a-f]{6});/i.exec(styles)?.[1]
-    expect(themeBg).toMatch(/^#[0-9a-f]{6}$/i)
+  it.each([
+    ['mechanicus', 'dark'],
+    ['light', 'light']
+  ] as const)('paints the window in the theme --bg of the saved %s theme and the native frame %s, so no other color shows before the page loads', async (theme, base) => {
+    startup.appearance = { ...DEFAULT_APPEARANCE_SETTINGS, theme }
     await import('./index')
     await readyAndOpened()
-    expect(startup.options[0].backgroundColor?.toLowerCase()).toBe(themeBg?.toLowerCase())
+    expect(startup.options[0].backgroundColor?.toLowerCase()).toBe(pageBackground(theme))
+    expect(startup.nativeTheme.themeSource).toBe(base)
+  })
+
+  it('recolors the open main window and the native frame when another theme is saved', async () => {
+    await import('./index')
+    await readyAndOpened()
+    const [window] = startup.windows
+    expect(window.backgrounds).toEqual([])
+    saveTheme('light')
+    expect(window.backgrounds).toEqual([pageBackground('light')])
+    expect(startup.nativeTheme.themeSource).toBe('light')
+    saveTheme('mechanicus')
+    expect(window.backgrounds).toEqual([pageBackground('light'), pageBackground('mechanicus')])
+    expect(startup.nativeTheme.themeSource).toBe('dark')
+  })
+
+  it('leaves a closed window alone, and opens the next one in the theme saved meanwhile', async () => {
+    await import('./index')
+    await readyAndOpened()
+    const [window] = startup.windows
+    window.close()
+    saveTheme('light')
+    expect(window.backgrounds).toEqual([])
+    for (const listener of startup.listeners.get('activate') ?? []) listener({ preventDefault: () => {} })
+    expect(startup.options).toHaveLength(2)
+    expect(startup.options[1].backgroundColor?.toLowerCase()).toBe(pageBackground('light'))
   })
 })
 

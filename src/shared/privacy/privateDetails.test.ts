@@ -188,6 +188,18 @@ describe('details written encoded', () => {
     expect(found('%2FUsers%2Fjos%C3%A9%2Fa', { homeDir: '/Users/josé', userName: 'josé' })).toEqual(['path:%2FUsers%2Fjos%C3%A9%2Fa'])
   })
 
+  it.each([
+    ['three bytes', '山田', '%E5%B1%B1%E7%94%B0'],
+    ['four bytes', '𠮷野', '%F0%A0%AE%B7%E9%87%8E']
+  ])('finds a home folder whose letters take %s', (_bytes, userName, written) => {
+    const path = `%2FUsers%2F${written}%2Fa`
+    expect(found(`?file=${path}`, { homeDir: `/Users/${userName}`, userName })).toEqual([`path:${path}`])
+  })
+
+  it('reads no slash from bytes that write it longer than it is', () => {
+    expect(found('%C0%AFUsers%C0%AFsam %E0%80%AFUsers%E0%80%AFsam %F0%80%80%AFUsers%F0%80%80%AFsam')).toEqual([])
+  })
+
   it('leaves percentages, broken bytes and other encoded text alone', () => {
     expect(found(String.raw`50% of 100%25, %C3%28 %ED%A0%80 and a%2Fb\u003cdiv\u003e`)).toEqual([])
   })
