@@ -24,7 +24,7 @@ export interface AgentLocatorDeps {
 }
 
 /** Finds the program an app package bundles for an agent, or null; only Codex has one (`codexLocator`). */
-export type DesktopLocator = (deps: AgentLocatorDeps) => Promise<string | null>
+type DesktopLocator = (deps: AgentLocatorDeps) => Promise<string | null>
 
 function pathFolders(deps: AgentLocatorDeps): string[] {
   const windows = deps.environment.platform === 'win32'
