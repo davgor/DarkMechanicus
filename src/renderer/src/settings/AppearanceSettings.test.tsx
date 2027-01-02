@@ -151,34 +151,34 @@ describe('Settings → Appearance: a stored choice, reduced motion and failures'
   })
 })
 
-describe('Settings → Appearance: private details', () => {
-  /** The Settings screen with the mode running and the sidebar's badge, as the app mounts them. */
-  async function mountPrivate(): Promise<HTMLInputElement> {
-    render(
-      <ToastProvider scheduler={new ManualScheduler()}>
-        <AppearanceProvider>
-          <KeyboardProvider>
-            <PrivateDetails />
-            <PrivateBadge />
-            <SettingsView />
-          </KeyboardProvider>
-        </AppearanceProvider>
-      </ToastProvider>
-    )
-    await settle()
-    return screen.getByRole('switch', { name: /^Hide private details/ })
-  }
-  const toggle = () => fireEvent.keyDown(document.body, { key: 'p', code: 'KeyP', ctrlKey: true, altKey: true })
-  const badge = () => screen.queryByText('Private')
-  const on = { ...DEFAULT_APPEARANCE_SETTINGS, privateDetails: true }
+/** The Settings screen with the mode running and the sidebar's badge, as the app mounts them. */
+async function mountPrivate(): Promise<HTMLInputElement> {
+  render(
+    <ToastProvider scheduler={new ManualScheduler()}>
+      <AppearanceProvider>
+        <KeyboardProvider>
+          <PrivateDetails />
+          <PrivateBadge />
+          <SettingsView />
+        </KeyboardProvider>
+      </AppearanceProvider>
+    </ToastProvider>
+  )
+  await settle()
+  return screen.getByRole<HTMLInputElement>('switch', { name: /^Hide private details/ })
+}
+const toggle = () => fireEvent.keyDown(document.body, { key: 'p', code: 'KeyP', ctrlKey: true, altKey: true })
+const badge = () => screen.queryByText('Private')
+const HIDDEN = { ...DEFAULT_APPEARANCE_SETTINGS, privateDetails: true }
 
+describe('Settings → Appearance: private details', () => {
   it('saves the switch, says what is not covered, and shows the badge while on', async () => {
     const box = await mountPrivate()
     expect(screen.getByText(/Text inside images and web pages in the Browser panel is not covered\./)).toBeTruthy()
     expect([box.checked, badge()]).toEqual([false, null])
     fireEvent.click(box)
     await settle()
-    expect(dm.settings.savedAppearance).toEqual([on])
+    expect(dm.settings.savedAppearance).toEqual([HIDDEN])
     expect(box.checked).toBe(true)
     expect(badge()).toBeTruthy()
   })
@@ -195,7 +195,9 @@ describe('Settings → Appearance: private details', () => {
     expect(box.checked).toBe(true)
     expect(badge()).toBeTruthy()
   })
+})
 
+describe('Settings → Appearance: a private-details change that is not saved', () => {
   it('says so, and shows no badge, when turning it on is refused or fails', async () => {
     const box = await mountPrivate()
     dm.settings.failures.push({ code: 'invalid_input', message: 'The appearance settings are invalid.' })
@@ -210,7 +212,7 @@ describe('Settings → Appearance: private details', () => {
   })
 
   it('stays on, and says so, when turning it off is refused', async () => {
-    dm.settings.appearance = on
+    dm.settings.appearance = HIDDEN
     const box = await mountPrivate()
     dm.settings.failures.push({ code: 'internal', message: 'disk full' })
     fireEvent.click(box)

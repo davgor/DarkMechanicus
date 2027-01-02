@@ -143,25 +143,28 @@ function collectChanged(target: Element, found: Set<Element>): void {
   else if (target.closest(SKIP) === null) found.add(blockOf(target))
 }
 
+/** Reads what a record put in the page, and adds the blocks whose text it changed to `found`. */
+function collectRecord({ type, target, addedNodes }: MutationRecord, found: Set<Element>): void {
+  const element = target instanceof Element ? target : target.parentElement
+  if (element === null || !element.isConnected) return
+  if (type === 'attributes') {
+    readOwnAttributes(element)
+    return
+  }
+  collectChanged(element, found)
+  for (const node of addedNodes) {
+    if (!(node instanceof Element) || !node.isConnected) continue
+    collectBlocks(node, found)
+    readAttributes(node)
+  }
+}
+
 function onMutations(records: readonly MutationRecord[]): void {
   const found = new Set<Element>()
-  let removed = false
-  for (const { type, target, addedNodes, removedNodes } of records) {
-    const element = target instanceof Element ? target : target.parentElement
-    if (element === null || !element.isConnected) continue
-    if (type === 'attributes') {
-      readOwnAttributes(element)
-      continue
-    }
-    collectChanged(element, found)
-    removed ||= removedNodes.length > 0
-    for (const node of addedNodes) {
-      if (!(node instanceof Element) || !node.isConnected) continue
-      collectBlocks(node, found)
-      readAttributes(node)
-    }
+  for (const record of records) collectRecord(record, found)
+  if (records.some(({ removedNodes }) => removedNodes.length > 0)) {
+    for (const block of blocks.keys()) if (!block.isConnected) forget(block)
   }
-  if (removed) for (const block of blocks.keys()) if (!block.isConnected) forget(block)
   for (const block of found) readBlock(block)
 }
 
@@ -171,21 +174,24 @@ interface Pointed {
   box: DOMRect
 }
 
+/** The box of `range` that holds the point. */
+function boxAt({ startContainer, startOffset, endContainer, endOffset }: StaticRange, x: number, y: number): DOMRect | undefined {
+  const live = document.createRange()
+  live.setStart(startContainer, startOffset)
+  live.setEnd(endContainer, endOffset)
+  return [...live.getClientRects()].find((box) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom)
+}
+
 /** The covered words under the pointer, if any. */
-function pointedAt({ target, clientX: x, clientY: y }: PointerEvent): Pointed | null {
+function pointedAt({ target, clientX, clientY }: PointerEvent): Pointed | null {
   if (!(target instanceof Element)) return null
   const standIn = target.closest<HTMLElement>('[data-private-stand-in]')
   if (standIn !== null) {
     return { text: standIn.textContent ?? '', kind: standIn.dataset.privateKind as ScreenDetailKind, box: standIn.getBoundingClientRect() }
   }
   for (const { text, kind, range } of blocks.get(blockOf(target)) ?? []) {
-    if (!isCovered(text, kind)) continue
-    const live = document.createRange()
-    live.setStart(range.startContainer, range.startOffset)
-    live.setEnd(range.endContainer, range.endOffset)
-    for (const box of live.getClientRects()) {
-      if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) return { text, kind, box }
-    }
+    const box = isCovered(text, kind) ? boxAt(range, clientX, clientY) : undefined
+    if (box !== undefined) return { text, kind, box }
   }
   return null
 }

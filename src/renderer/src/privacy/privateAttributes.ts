@@ -41,19 +41,31 @@ function restore(element: Element, name: string, replaced: Replaced, current: st
   else element.setAttribute(name, replaced.original)
 }
 
+/** Whether the words in place of the details still say what they should. */
+function stands(element: Element, name: string, { original, real, shown }: Replaced, words: string): boolean {
+  return real === (original || words) && element.getAttribute(name) === shown && withoutCovered(real) === shown
+}
+
+/** Takes `element`'s words back, if they were replaced, and answers what the attribute holds without that. */
+function takeBack(element: Element, name: 'title' | 'label'): string | null {
+  const kept = name === 'title' ? titles : labels
+  const before = kept.get(element)
+  if (before !== undefined) {
+    restore(element, name, before, element.getAttribute(name))
+    kept.delete(element)
+  }
+  return element.getAttribute(name)
+}
+
 /** Replaces the details `name` draws on `element`; `words` is what is drawn without the attribute. */
 function replace(element: Element, name: 'title' | 'label', speakWith: string, words: string): void {
   const kept = name === 'title' ? titles : labels
   const before = kept.get(element)
-  // The words already in place stay, so writing them is no change to read again.
-  if (before !== undefined && before.real === (before.original || words) && element.getAttribute(name) === before.shown
-    && withoutCovered(before.real) === before.shown) return
-  const current = element.getAttribute(name)
-  const original = before !== undefined && current === before.shown ? before.original : current
+  // Words that still stand are not written again, as writing them is a change to read.
+  if (before !== undefined && stands(element, name, before, words)) return
+  const original = takeBack(element, name)
   const real = original || words
   const shown = withoutCovered(real)
-  if (before !== undefined) restore(element, name, before, current)
-  kept.delete(element)
   if (shown === real) return
   const spoken = element.hasAttribute(speakWith) ? null : speakWith
   if (spoken !== null) element.setAttribute(spoken, real)

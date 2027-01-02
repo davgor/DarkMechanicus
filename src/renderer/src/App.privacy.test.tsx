@@ -98,7 +98,9 @@ describe('private details that cannot be read', () => {
     await settle()
     expect(unread()).toBe(true)
   })
+})
 
+describe('private details whose owner cannot be read', () => {
   it('covers all text while the mode is on and the home folder is being read or cannot be', async () => {
     const read = vi.spyOn(h.dm.settings, 'getPrivacyContext').mockReturnValueOnce(new Promise(() => undefined))
     read.mockResolvedValueOnce({ ok: false, error: { code: 'internal', message: 'no' } })
