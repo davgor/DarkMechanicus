@@ -53,15 +53,15 @@ export function UsageSettings({ onOpenEpic }: UsageSettingsProps): JSX.Element {
   const summary = useUsageRead(readSummary)
   const allowances = useUsageRead(readAllowances)
   const controls = useRef<HTMLDivElement>(null)
-  const { run: runSummary } = summary
-  const { run: runAllowances } = allowances
+  const { reread: rereadSummary } = summary
+  const { reread: rereadAllowances } = allowances
   useEffect(
     () =>
       window.dm.usage.onChanged(() => {
-        void runSummary(readSummary)
-        void runAllowances(readAllowances)
+        rereadSummary()
+        rereadAllowances()
       }),
-    [readSummary, runSummary, runAllowances]
+    [rereadSummary, rereadAllowances]
   )
   return (
     <div className="usage-settings">
@@ -72,7 +72,7 @@ export function UsageSettings({ onOpenEpic }: UsageSettingsProps): JSX.Element {
           message={summary.error}
           keeps={summary.data === null ? null : rangeText(summary.data)}
           reading={summary.reading}
-          retry={summary.retry}
+          retry={summary.reread}
           controls={controls}
         />
       )}

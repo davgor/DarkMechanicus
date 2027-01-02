@@ -296,6 +296,15 @@ describe('Settings → Usage: allowances', () => {
   })
 })
 
+const FRESH: AllowanceReading = { ...STALE, windows: [{ ...STALE.windows[0]!, usedFraction: 0.9, measuredAt: NOW }] }
+const refreshFailed = 'Could not read the allowances. disk gone Still showing the last readings.'
+const refreshButton = (): HTMLElement => screen.getByRole('button', { name: 'Refresh allowances' })
+const shareLeft = (): string | null => screen.getByRole('meter').getAttribute('aria-valuenow')
+const push = async (): Promise<void> => {
+  await act(async () => changed!())
+  await settle()
+}
+
 describe('Settings → Usage: refreshing the allowances', () => {
   it('keeps the last readings when Refresh fails, and Try again asks the CLI once more', async () => {
     await mount()
@@ -319,6 +328,62 @@ describe('Settings → Usage: refreshing the allowances', () => {
     await settle()
     expect(button.disabled).toBe(false)
     expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('10')
+  })
+
+  it('shows one alert when the stored readings and the Refresh both fail, and one Refresh clears it', async () => {
+    allowances.mockResolvedValue(failed)
+    await mount()
+    refreshAllowances.mockResolvedValueOnce({ ok: false, error: { code: 'internal', message: 'no report' } })
+    await click(refreshButton())
+    expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual(['Could not read the allowances. no report'])
+    await click(screen.getByRole('button', { name: 'Try again to read the allowances' }))
+    expect(refreshAllowances).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(shareLeft()).toBe('30')
+  })
+})
+
+describe('Settings → Usage: a usage change around a Refresh', () => {
+  it('says that a Refresh failed when a usage change came while it ran', async () => {
+    await mount()
+    const answer = deferred<CommandResult<AllowanceReading[]>>()
+    refreshAllowances.mockReturnValueOnce(answer.promise)
+    await click(refreshButton())
+    await push()
+    await act(async () => answer.resolve(failed))
+    await settle()
+    expect(screen.getByRole('alert').textContent).toBe(refreshFailed)
+    expect(shareLeft()).toBe('30')
+  })
+
+  it('keeps the failure of a Refresh through a later usage change, until a Refresh succeeds', async () => {
+    await mount()
+    refreshAllowances.mockResolvedValueOnce(failed)
+    await click(refreshButton())
+    await push()
+    expect(allowances).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('alert').textContent).toBe(refreshFailed)
+    refreshAllowances.mockResolvedValueOnce(ok([FRESH]))
+    await click(refreshButton())
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(shareLeft()).toBe('10')
+  })
+
+  it.each(['before', 'after'])('shows the readings of a Refresh when a change’s own read answers %s it', async (order) => {
+    await mount()
+    const refreshed = deferred<CommandResult<AllowanceReading[]>>()
+    const stored = deferred<CommandResult<AllowanceReading[]>>()
+    refreshAllowances.mockReturnValueOnce(refreshed.promise)
+    allowances.mockReturnValueOnce(stored.promise)
+    await click(refreshButton())
+    await push()
+    const answers = [() => stored.resolve(ok([STALE])), () => refreshed.resolve(ok([FRESH]))]
+    for (const answer of order === 'before' ? answers : answers.reverse()) {
+      await act(async () => answer())
+      await settle()
+    }
+    expect(shareLeft()).toBe('10')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
 
@@ -350,7 +415,9 @@ describe('Settings → Usage: the focus of Try again', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Period' }))
   })
+})
 
+describe('Settings → Usage: the focus of the allowances’ Try again', () => {
   it('moves the focus from the allowances’ Try again to Refresh, and never from elsewhere', async () => {
     allowances.mockResolvedValueOnce(failed)
     await mount()
@@ -366,6 +433,24 @@ describe('Settings → Usage: the focus of Try again', () => {
     await click(screen.getByRole('button', { name: 'Try again to read the allowances' }))
     expect(screen.queryByRole('alert')).toBeNull()
     expect(document.activeElement).toBe(period)
+  })
+
+  it('keeps the focus on Try again while it refreshes the allowances, then on Refresh', async () => {
+    await mount()
+    refreshAllowances.mockResolvedValueOnce(failed)
+    const refresh = screen.getByRole('button', { name: 'Refresh allowances' })
+    await click(refresh)
+    const answer = deferred<CommandResult<AllowanceReading[]>>()
+    refreshAllowances.mockReturnValueOnce(answer.promise)
+    const button = screen.getByRole('button', { name: 'Try again to read the allowances' })
+    button.focus()
+    await click(button)
+    expect(screen.getByRole('button', { name: 'Reading the allowances again…' })).toBe(button)
+    expect(document.activeElement).toBe(button)
+    await act(async () => answer.resolve(ok([STALE])))
+    await settle()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(document.activeElement).toBe(refresh)
   })
 })
 

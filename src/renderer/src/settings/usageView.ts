@@ -47,8 +47,7 @@ export function coverageText(amount: UsageAmount, unit: UsageUnit): string | nul
   if (measure(amount, unit) === null) return null
   const covered = unit === 'usd' ? amount.pricedRecords : amount.tokens.total.reported
   if (covered >= amount.records) return null
-  const coverage = `covers ${covered} of ${plural(amount.records, 'record')}`
-  return unit === 'usd' ? coverage : `${coverage}, reported categories only`
+  return `covers ${covered} of ${plural(amount.records, 'record')}`
 }
 
 /** The sentence under the period's total: what the figure is and, when it is partial, what it covers. */
@@ -56,7 +55,7 @@ export function totalNote(amount: UsageAmount, unit: UsageUnit): string {
   const coverage = coverageText(amount, unit)
   if (unit === 'tokens') {
     if (amount.tokens.total.value === null) return 'No record reported a total.'
-    return coverage === null ? `From ${plural(amount.records, 'record')}.` : `This total ${coverage}.`
+    return coverage === null ? `From ${plural(amount.records, 'record')}.` : `This total ${coverage}, reported categories only.`
   }
   if (amount.estimateUsd === null) return `No price is known for ${amount.records === 1 ? 'the record' : `any of the ${amount.records} records`}.`
   return coverage === null ? 'A pay-as-you-go estimate, not a bill.' : `This total ${coverage}. It is a pay-as-you-go estimate, not a bill.`

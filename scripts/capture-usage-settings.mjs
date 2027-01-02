@@ -1,6 +1,6 @@
 /**
  * Captures Settings → Usage unattended: `node scripts/capture-usage-settings.mjs [--out <dir>] [--states a,b]
- * [--viewports 1440x1500,1024x1500]` builds `preview/usage` (the real Settings screen over invented data) and captures each
+ * [--viewports 1440x1600,1024x1600]` builds `preview/usage` (the real Settings screen over invented data) and captures each
  * of its states in the repo's own Electron, as `capture-cult-page.mjs` does for the Cult page: `<state>@<w>x<h>.png` plus
  * `manifest.json`, failing on a state that never becomes ready, a page error, an empty image or one of another size
  * than its viewport. The narrow width is the app window's minimum; both are taller than a usual window so that one image
@@ -18,7 +18,7 @@ export const USAGE_CAPTURE = Object.freeze({
   name: 'usage-settings',
   preview: join(REPO, 'preview', 'usage'),
   firstState: 'dollars',
-  defaults: { out: 'out/usage-captures', viewports: [{ width: 1440, height: 1500 }, { width: 1024, height: 1500 }] },
+  defaults: { out: 'out/usage-captures', viewports: [{ width: 1440, height: 1600 }, { width: 1024, height: 1600 }] },
   selectors: SELECTORS,
   required: SELECTORS,
   // A viewport taller than the desktop, and the reset the `meters` state shows, which needs a focused meter.

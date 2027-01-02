@@ -25,7 +25,7 @@ describe('amounts', () => {
   it('says what a partial amount covers, and nothing about a whole or an absent one', () => {
     const partial = usageAmount({ records: 5, estimateUsd: 2, pricedRecords: 3, tokens: { total: 9 }, reported: { total: 4 } })
     expect(coverageText(partial, 'usd')).toBe('covers 3 of 5 records')
-    expect(coverageText(partial, 'tokens')).toBe('covers 4 of 5 records, reported categories only')
+    expect(coverageText(partial, 'tokens')).toBe('covers 4 of 5 records')
     const whole = usageAmount({ records: 5, estimateUsd: 2, tokens: { total: 9 } })
     expect([coverageText(whole, 'usd'), coverageText(whole, 'tokens')]).toEqual([null, null])
     const absent = usageAmount({ records: 5 })
@@ -70,7 +70,7 @@ describe('days', () => {
   it('says how many of a day’s records a partial token amount covers', () => {
     const byDay = [{ day: '2027-01-02', amount: usageAmount({ records: 12, tokens: { total: 92_328 }, reported: { total: 9 } }) }]
     expect(dayRows({ firstDay: '2027-01-02', lastDay: '2027-01-02', byDay }, 'tokens'))
-      .toMatchObject([{ value: '92,328 tokens', note: 'covers 9 of 12 records, reported categories only' }])
+      .toMatchObject([{ value: '92,328 tokens', note: 'covers 9 of 12 records' }])
   })
 
   it('draws no bar for a day whose amount nobody reported', () => {

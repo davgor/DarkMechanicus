@@ -21,7 +21,9 @@ export function UsageFailure({ what, message, keeps, reading, retry, controls }:
   useLayoutEffect(() => {
     const own = shown.current
     return () => {
-      if (own?.contains(document.activeElement)) controls.current?.querySelector<HTMLElement>('select, button')?.focus()
+      if (!own?.contains(document.activeElement)) return
+      // Once the whole update is on the page: Refresh is still disabled here when the read was its own.
+      queueMicrotask(() => controls.current?.querySelector<HTMLElement>('select, button')?.focus())
     }
   }, [controls])
   return (

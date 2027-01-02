@@ -3,39 +3,62 @@ import type { AllowanceReading } from '../../../shared/usage/allowance'
 import { Button } from '../components/Button'
 import { useNow } from '../epic/clock'
 import { UsageFailure } from './UsageFailure'
-import type { UsageRead } from './useUsageRead'
+import { answerOf, type UsageRead } from './useUsageRead'
 import { providerCards, type MeterView, type ProviderCard } from './usageView'
 
 const refreshAllowances = () => window.dm.usage.refreshAllowances()
+
+interface Refresh {
+  refreshing: boolean
+  refresh(): void
+  /** What to say failed, and what its Try again repeats; the message is null when nothing did. */
+  failure: { message: string | null; reading: boolean; retry(): void }
+}
+
+/**
+ * Asks the CLI for its report. Its failure is kept apart from the read's own, because a usage change re-reads the stored
+ * readings, which says nothing about the CLI. Only one of them shows: a failed Refresh comes first, and one that succeeds
+ * answers for both.
+ */
+function useRefresh(read: UsageRead<AllowanceReading[]>): Refresh {
+  const [refreshing, setRefreshing] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const run = async (): Promise<void> => {
+    setRefreshing(true)
+    const answer = await answerOf(refreshAllowances)
+    setError(answer.error)
+    if (answer.error === null) read.show(answer.data)
+    setRefreshing(false)
+  }
+  const refresh = (): void => void run()
+  const failure =
+    error === null ? { message: read.error, reading: read.reading, retry: read.reread } : { message: error, reading: refreshing, retry: refresh }
+  return { refreshing, refresh, failure }
+}
 
 /** The plan allowance meters, one card per provider, and the Refresh that asks the CLI for its report now. */
 export function UsageAllowances({ read }: { read: UsageRead<AllowanceReading[]> }): JSX.Element {
   const id = useId()
   const now = useNow()
   const head = useRef<HTMLDivElement>(null)
-  const [refreshing, setRefreshing] = useState(false)
-  const refresh = async (): Promise<void> => {
-    setRefreshing(true)
-    await read.run(refreshAllowances)
-    setRefreshing(false)
-  }
+  const { refreshing, refresh, failure } = useRefresh(read)
   return (
     <section className="usage-allowances" aria-labelledby={id}>
       <div ref={head} className="usage-allowances-head">
         <h3 id={id} className="usage-heading">
           Plan allowances
         </h3>
-        <Button size="sm" icon="refresh" busy={refreshing} aria-label="Refresh allowances" onClick={() => void refresh()}>
+        <Button size="sm" icon="refresh" busy={refreshing} aria-label="Refresh allowances" onClick={refresh}>
           Refresh
         </Button>
       </div>
-      {read.error === null ? null : (
+      {failure.message === null ? null : (
         <UsageFailure
           what="allowances"
-          message={read.error}
+          message={failure.message}
           keeps={read.data === null ? null : 'the last readings'}
-          reading={read.reading}
-          retry={read.retry}
+          reading={failure.reading}
+          retry={failure.retry}
           controls={head}
         />
       )}

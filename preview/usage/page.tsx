@@ -25,7 +25,8 @@ import type { AllowanceReading } from '../../src/shared/usage/allowance'
  * `tokens` are the two units, `days` has the Daily values open, in tokens, over records none of which reported reasoning,
  * `folder` has the largest folder open on its epics, `meters` has one reading from 3 hours
  * ago and a focused meter showing its reset, `no-reading` has a provider that reported nothing, `failed` is a re-read
- * that failed over kept data, and `empty` a period without records.
+ * that failed over kept data, `refresh-failed` a Refresh that failed over the kept readings, and `empty` a period without
+ * records.
  */
 const state = new URLSearchParams(window.location.search).get('state') ?? 'dollars'
 const NOW = new Date(2027, 0, 2, 15, 0).getTime()
@@ -142,7 +143,10 @@ dm.usage = {
     return { ok: true, data: state === 'empty' ? empty : summary }
   },
   allowances: async () => ({ ok: true, data: state === 'no-reading' ? [claudeReading] : [claudeReading, codexReading] }),
-  refreshAllowances: async () => ({ ok: true, data: [claudeReading, codexReading] }),
+  refreshAllowances: async () =>
+    state === 'refresh-failed'
+      ? { ok: false, error: { code: 'operation_unavailable', message: 'Skitarii (OMP) gave no allowance report. Check that it is connected and signed in.' } }
+      : { ok: true, data: [claudeReading, codexReading] },
   onChanged: (listener) => {
     changed = listener
     return () => undefined
@@ -161,6 +165,7 @@ function reachState(): void {
   if (state === 'days') click('.usage-details:has(.usage-table) > summary')
   if (state === 'folder') click('.usage-folder > summary')
   if (state === 'failed') changed()
+  if (state === 'refresh-failed') click('.usage-allowances-head button')
 }
 
 async function drive(): Promise<void> {
