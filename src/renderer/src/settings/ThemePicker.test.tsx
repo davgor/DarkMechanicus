@@ -443,6 +443,9 @@ describe('appearance saves in a row', () => {
     ])
   })
 
+})
+
+describe('appearance saves that have nothing to save', () => {
   it('saves nothing for a pick of the theme already worn once the saves before it are done', async () => {
     await mount()
     await perform(() => {

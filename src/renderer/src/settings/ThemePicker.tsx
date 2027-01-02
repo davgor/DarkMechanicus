@@ -30,9 +30,7 @@ export function ThemePicker({ settings, saving, change, save }: ThemePickerProps
   const tiles = useRef(new Map<string, HTMLButtonElement>())
   const [making, setMaking] = useState(false)
   const choices = themeChoices(settings.ownThemes)
-  const pick = (theme: string): void => {
-    void change((current) => (current.theme === theme ? current : { ...current, theme }))
-  }
+  const pick = (theme: string): void => void change((current) => (current.theme === theme ? current : { ...current, theme }))
   const move = (event: KeyboardEvent, from: number): void => {
     const step = STEPS[event.key]
     if (step === undefined) return
