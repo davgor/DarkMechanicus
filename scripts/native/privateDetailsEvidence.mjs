@@ -81,7 +81,7 @@ async function seed() {
     createAgentRegistry({ db }).addCustom({ id: AGENT, displayName: 'Fixture agent', executablePath: process.execPath, args: ['-e', 'process.stdin.resume()'] })
   } finally { db.close() }
   const chats = createChatStore({ root: join(userData, 'agents', 'chats') })
-  for (const [title, items] of [...LOGS.map((length) => [`Casting log of ${length}`, log(length)]), ['Ask about the gear', TALK]]) {
+  for (const [title, items] of [...LOGS.map((length) => [`${length} castings`, log(length)]), ['Ask about the gear', TALK]]) {
     const chat = chats.createChat({ folder: mars, agent: AGENT, model: null, role: 'worker', allowSave: false, surface: 'gui', title })
     chats.appendItems(chat, items)
   }

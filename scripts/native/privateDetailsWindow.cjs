@@ -221,8 +221,10 @@ async function exercise(win) {
   const cost = {}
   for (const length of [200, 2000]) {
     if (length !== 200) await turnOff(page)
-    await openInSidebar(`Casting log of ${length}`)
+    await openInSidebar(`${length} castings`)
     await until(`document.querySelector("main").textContent.includes("Step ${length - 1}:")`)
+    const messages = await evaluate(`document.querySelector('main').textContent.match(/Step \\d+:/g).length`)
+    assert.equal(messages, length, 'The wrong chat is open')
     cost[length] = await measure(page)
   }
   await click('button', 'Settings')
