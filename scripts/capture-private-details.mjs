@@ -70,8 +70,8 @@ const REDRAW = WINDOWS
 const LEAVE = WINDOWS ? '[Console]::Write("$([char]27)[?1049l")' : `printf '\\e[?1049l'`
 /** Puts the cursor on the first letter of the second email of that screen, and keeps the shell from moving it for `ms`. */
 const CURSOR_HOLD = WINDOWS
-  ? { line: '[Console]::Write("$([char]27)[2;3H"); Start-Sleep 6', ms: 6_000 }
-  : { line: `printf '\\e[2;3H'; sleep 5`, ms: 5_000 }
+  ? { line: '[Console]::Write("$([char]27)[2;3H"); Start-Sleep 10', ms: 10_000 }
+  : { line: `printf '\\e[2;3H'; sleep 6`, ms: 6_000 }
 
 /**
  * Run in main before the app's own code: the made-up account, and a record of the app's AppUserModelID (Windows) and of
@@ -296,20 +296,33 @@ async function expectedCovers(session) {
   return JSON.stringify(places) === JSON.stringify(expected) ? { rects: found.rects, places, cell } : null
 }
 
+/** Whether two `#rrggbb` colors are clearly not the same one. */
+const apart = (one, other) => [1, 3, 5].some((at) => Math.abs(parseInt(one.slice(at, at + 2), 16) - parseInt(other.slice(at, at + 2), 16)) > 24)
+
 /**
  * The cursor on a covered cell of the alternate screen, where nothing but the cell's own colors hides its letter: a
- * block cursor draws the letter in the cursor's accent color. The cell must be one flat color in the image, and so
- * must the rest of the email beside it. Answers the image's name and the cell's color, which is the cursor's when the
- * terminal has the focus and draws a block.
+ * block cursor draws the letter in the cursor's accent color. The image is taken once the cell has another color than
+ * the cover beside it, which is the block cursor on it; the cell must then be one flat color, and so must the rest of
+ * the email. The page is told it has the focus for this, as xterm draws an outline instead in a window without it.
+ * Answers the image's name and the cell's color.
  */
 async function cursorOnCover(session, signal, cell, file) {
-  await typeLine(session, CURSOR_HOLD.line)
-  const name = await shot(session, signal, file)
   const at = (from, length) => ({ x: from * cell.width, y: cell.height, width: length * cell.width, height: cell.height })
-  assertDrawn(session, name, [at('1 '.length, 1), at('1 m'.length, 'ail1@ex.com'.length)], true)
+  const [cursor, rest] = [at('1 '.length, 1), at('1 m'.length, 'ail1@ex.com'.length)]
+  await session.page.call('Emulation.setFocusEmulationEnabled', { enabled: true })
+  const started = Date.now()
+  await typeLine(session, CURSOR_HOLD.line)
+  const taken = await waitFor(async () => {
+    const name = await shot(session, signal, file)
+    const [color] = colorsIn(session, name, [cursor])
+    session.lastProbe = { shot: name, cursorCell: color, cover: colorsIn(session, name, [rest]) }
+    return apart(color, session.lastProbe.cover[0]) && { name, color }
+  }, signal)
+  assertDrawn(session, taken.name, [cursor, rest], true)
+  await session.page.call('Emulation.setFocusEmulationEnabled', { enabled: false })
   // The shell reads the next line once its wait is over.
-  await delay(CURSOR_HOLD.ms, undefined, { signal })
-  return { name, color: colorsIn(session, name, [at('1 '.length, 1)])[0] }
+  await delay(Math.max(CURSOR_HOLD.ms - (Date.now() - started), 0) + 500, undefined, { signal })
+  return taken
 }
 
 /**
