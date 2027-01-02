@@ -88,7 +88,7 @@ function iso(ms: number): string {
 }
 
 /** The claim a thread holds at `at`: its own latest, else the one its parent held when it started it. */
-function claimAt(thread: HostThread, at: number, byName: ReadonlyMap<string, HostThread>, seen: Set<string> = new Set()): string | null {
+export function claimAt(thread: HostThread, at: number, byName: ReadonlyMap<string, HostThread>, seen: Set<string> = new Set()): string | null {
   if (thread.name === 'main' || seen.has(thread.name)) {
     return null
   }

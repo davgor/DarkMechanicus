@@ -3,6 +3,7 @@ import { fail } from '../../core/errors'
 import { parseInput } from '../../core/schemas'
 import { textProblem } from '../../core/space/ledger'
 import { holdsSecretText } from '../../core/storedSecrets'
+import { estimateCost, PRICE_TABLE } from '../../shared/usage/prices'
 import { type UsageRecordInput, usageRecordInputSchema, type UsageRow, type UsageRowsQuery, usageRowsQuerySchema } from '../../shared/usage/usage'
 
 type UsageRecordedListener = (row: UsageRecordInput) => void
@@ -37,12 +38,12 @@ function screen(input: UsageRecordInput): void {
 }
 
 /** Inserts one row unless its (host, dedupe_key) is stored already; true when this call inserted it. */
-function insertRow(db: Db, input: UsageRecordInput, recordedAt: string): boolean {
+function insertRow(db: Db, input: UsageRecordInput, recordedAt: string, priceVersion: string | null): boolean {
   const result = db.run(
     `INSERT INTO usage_events (at, recorded_at, folder, chat_id, epic_id, run_id, attempt_id, ticket_key, card_id, host, source, model,
        input_tokens, cached_input_tokens, cache_write_tokens, output_tokens, reasoning_tokens, total_tokens,
-       cost_usd, cost_source, billing, dedupe_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       cost_usd, cost_source, billing, dedupe_key, price_version)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (host, dedupe_key) DO NOTHING`,
     input.at,
     recordedAt,
@@ -65,7 +66,8 @@ function insertRow(db: Db, input: UsageRecordInput, recordedAt: string): boolean
     input.costUsd,
     input.costSource,
     input.billing,
-    input.dedupeKey
+    input.dedupeKey,
+    priceVersion
   )
   return result.changes === 1
 }
@@ -86,7 +88,7 @@ function selectRows(db: Db, query: UsageRowsQuery): UsageRow[] {
        ticket_key AS ticketKey, card_id AS cardId, host, source, model, input_tokens AS inputTokens,
        cached_input_tokens AS cachedInputTokens, cache_write_tokens AS cacheWriteTokens, output_tokens AS outputTokens,
        reasoning_tokens AS reasoningTokens, total_tokens AS totalTokens, cost_usd AS costUsd, cost_source AS costSource,
-       billing, dedupe_key AS dedupeKey
+       billing, dedupe_key AS dedupeKey, price_version AS priceVersion
      FROM usage_events ${conditions.length === 0 ? '' : `WHERE ${conditions.join(' AND ')}`}
      ORDER BY at, id`,
     ...params
@@ -112,8 +114,10 @@ export function createUsageLedger(options: UsageLedgerOptions): UsageLedger {
     record(raw) {
       const input = parseInput(usageRecordInputSchema, raw, 'usage record')
       screen(input)
-      const recorded = insertRow(db, input, now())
-      if (recorded) notify(input)
+      const estimate = input.costUsd === null && input.format !== undefined ? estimateCost(input.model, input, input.format) : null
+      const row = estimate === null ? input : { ...input, costUsd: estimate.usd, costSource: estimate.costSource }
+      const recorded = insertRow(db, row, now(), estimate === null ? null : PRICE_TABLE.version)
+      if (recorded) notify(row)
       return { recorded }
     },
     onRecorded(listener) {

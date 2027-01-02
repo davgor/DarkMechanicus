@@ -36,7 +36,8 @@ describe('usageFieldsOf', () => {
       reasoningTokens: null,
       totalTokens: 17,
       costUsd: 0.12,
-      costSource: 'host'
+      costSource: 'host',
+      format: 'omp'
     })
   })
 })
@@ -54,7 +55,8 @@ describe('usageFieldsOf a provider that counts cached input inside input', () =>
       reasoningTokens: 2,
       totalTokens: 17,
       costUsd: null,
-      costSource: null
+      costSource: null,
+      format: 'codex'
     })
   })
 })
