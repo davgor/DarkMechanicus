@@ -10,6 +10,7 @@ import { DM_CLIENT_DESCRIPTOR_ENV } from '../../../resources/skitarii/extension/
 import type { ChatRecord } from '../../shared/agents/chat'
 import { DomainError } from '../../core/errors'
 import { agentChatRig } from '../agentChat/__mocks__/agentChatRig'
+import type { AgentChatLaunchSpec } from '../agentChat/agentChatLaunch'
 import { startAgentProcess } from '../agentChat/agentProcess'
 import { FORGE_FILE } from '../desktop/forgeManifest'
 import { antigravityDesktop } from './__mocks__/antigravityDesktop'
@@ -174,7 +175,11 @@ describe('the helper the computer tools reach', () => {
 })
 
 /** A computer tool call as agy's permission request carries it (docs/reports/antigravity-desktop-backend.md, K4). */
-const CLICK = { ServerName: 'darkmechanicus', ToolName: 'computer_click', Arguments: { x: 1, y: 2 } }
+const CLICK = { ToolName: 'computer_click', Arguments: { x: 1, y: 2 } }
+/** The computer server's name of each launch with control so far, as the session manager was given it. */
+const serversOf = (k: KillRig): string[] => k.sessions.start.mock.calls.flatMap(([, options]) => options?.computer !== undefined && 'serverName' in options.computer ? [options.computer.serverName] : [])
+/** The click on the current launch's computer server. */
+const click = (k: KillRig) => ({ ServerName: serversOf(k).at(-1), ...CLICK })
 const asked = (k: KillRig, rawInput: unknown) => ({ folder: k.chat.folder, chatId: k.chat.id, generation: KILL_GENERATION, rawInput })
 
 describe('agy asking permission for a computer tool: what desktop control allows', () => {
@@ -184,35 +189,51 @@ describe('agy asking permission for a computer tool: what desktop control allows
     ['computer_drag', { fromX: 1, fromY: 2, toX: 3, toY: 4 }]
   ])('allows %s %j to the active owner', async (ToolName, Arguments) => {
     const k = await activeRig()
-    expect(k.control.allowsTool(asked(k, { ...CLICK, ToolName, Arguments }))).toBe(true)
+    expect(k.control.allowsTool(asked(k, { ...click(k), ToolName, Arguments }))).toBe(true)
   })
 
-  it.each([
-    ['another server', { ...CLICK, ServerName: 'other' }],
-    ['a server name in another case', { ...CLICK, ServerName: 'DarkMechanicus' }],
-    ['a tool name in another case', { ...CLICK, ToolName: 'Computer_Click' }],
-    ['an eighth computer tool', { ...CLICK, ToolName: 'computer_clipboard' }],
-    ['another bridge tool', { ServerName: 'darkmechanicus', ToolName: 'dm_call', Arguments: { command: 'get_capabilities' } }],
-    ['arguments out of range', { ...CLICK, Arguments: { x: -1, y: 2 } }],
-    ['arguments the tool does not take', { ...CLICK, Arguments: { x: 1, y: 2, window: 7 } }],
-    ['arguments as text', { ...CLICK, Arguments: '{"x":1,"y":2}' }],
-    ['no arguments', { ServerName: 'darkmechanicus', ToolName: 'computer_click' }],
-    ['no server', { ToolName: 'computer_click', Arguments: { x: 1, y: 2 } }],
-    ['a field the call never has', { ...CLICK, command: 'rm -rf /' }],
-    ['a shell command', { command: 'computer_click' }],
-    ['a list', [CLICK]], ['nothing', undefined]
+  it.each<[string, (name: string) => unknown]>([
+    ['another server', () => ({ ...CLICK, ServerName: 'other' })],
+    ['a server that took the chat bridge\'s name', () => ({ ...CLICK, ServerName: 'darkmechanicus' })],
+    ['the right prefix with other digits', () => ({ ...CLICK, ServerName: `dm_computer_${'0'.repeat(32)}` })],
+    ['the name with more after it', name => ({ ...CLICK, ServerName: `${name}_466683aa` })],
+    ['the name in another case', name => ({ ...CLICK, ServerName: name.toUpperCase() })],
+    ['a tool name in another case', name => ({ ...CLICK, ServerName: name, ToolName: 'Computer_Click' })],
+    ['an eighth computer tool', name => ({ ...CLICK, ServerName: name, ToolName: 'computer_clipboard' })],
+    ['a chat bridge tool', name => ({ ServerName: name, ToolName: 'dm_call', Arguments: { command: 'get_capabilities' } })],
+    ['arguments out of range', name => ({ ...CLICK, ServerName: name, Arguments: { x: -1, y: 2 } })],
+    ['arguments the tool does not take', name => ({ ...CLICK, ServerName: name, Arguments: { x: 1, y: 2, window: 7 } })],
+    ['arguments as text', name => ({ ...CLICK, ServerName: name, Arguments: '{"x":1,"y":2}' })],
+    ['no arguments', name => ({ ServerName: name, ToolName: 'computer_click' })],
+    ['no server', () => CLICK],
+    ['a field the call never has', name => ({ ...CLICK, ServerName: name, command: 'rm -rf /' })],
+    ['a shell command', () => ({ command: 'computer_click' })],
+    ['a list', name => [{ ...CLICK, ServerName: name }]], ['nothing', () => undefined]
   ])('leaves %s to the person', async (_case, rawInput) => {
     const k = await activeRig()
-    expect(k.control.allowsTool(asked(k, rawInput))).toBe(false)
+    expect(k.control.allowsTool(asked(k, rawInput(serversOf(k)[0]!)))).toBe(false)
+  })
+
+  it('names the computer server anew for every launch with control, and leaves the earlier name to the person', async () => {
+    const k = await activeRig()
+    const off = k.control.set(SENDER, k.chat, false)
+    await vi.advanceTimersByTimeAsync(HOOK_WATCH_MS)
+    await off
+    expect(await k.control.set(SENDER, k.chat, true)).toEqual({ phase: 'active' })
+    const [first, second] = serversOf(k)
+    expect([first, second]).toEqual([expect.stringMatching(/^dm_computer_[0-9a-f]{32}$/), expect.stringMatching(/^dm_computer_[0-9a-f]{32}$/)])
+    expect(second).not.toBe(first)
+    expect([first, second].map(ServerName => k.control.allowsTool(asked(k, { ...CLICK, ServerName })))).toEqual([false, true])
+    expect(JSON.stringify([k.control.owner(), k.chat, k.pushes, k.logged])).not.toContain('dm_computer_')
   })
 })
 
 describe('agy asking permission for a computer tool: when desktop control allows it', () => {
   it('leaves it to the person for another chat, folder or launch of the chat', async () => {
     const k = await activeRig()
-    expect(k.control.allowsTool(asked(k, CLICK))).toBe(true)
+    expect(k.control.allowsTool(asked(k, click(k)))).toBe(true)
     for (const other of [{ chatId: 'chat_b' }, { folder: 'C:\\elsewhere' }, { folder: null }, { generation: 'generation-0' }, { generation: undefined }]) {
-      expect(k.control.allowsTool({ ...asked(k, CLICK), ...other })).toBe(false)
+      expect(k.control.allowsTool({ ...asked(k, click(k)), ...other })).toBe(false)
     }
   })
 
@@ -221,20 +242,20 @@ describe('agy asking permission for a computer tool: when desktop control allows
     const k = desktopKillRig({ host: 'antigravity', holdHelper: true })
     const state = k.control.set(SENDER, k.chat, true)
     await vi.advanceTimersByTimeAsync(0)
-    expect([k.control.phaseOf(k.chat.id), k.control.allowsTool(asked(k, CLICK))]).toEqual(['starting', false])
+    expect([k.control.phaseOf(k.chat.id), k.control.allowsTool(asked(k, click(k)))]).toEqual(['starting', false])
     k.helpers[0]!.readied()
     expect(await state).toEqual({ phase: 'active' })
-    expect(k.control.allowsTool(asked(k, CLICK))).toBe(true)
+    expect(k.control.allowsTool(asked(k, click(k)))).toBe(true)
     k.kill({ reason: 'physical-esc', atMs: 0 })
-    expect([k.control.phaseOf(k.chat.id), k.control.allowsTool(asked(k, CLICK))]).toEqual(['ending', false])
+    expect([k.control.phaseOf(k.chat.id), k.control.allowsTool(asked(k, click(k)))]).toEqual(['ending', false])
     await vi.advanceTimersByTimeAsync(HOOK_WATCH_MS)
-    expect([k.control.phaseOf(k.chat.id), k.control.allowsTool(asked(k, CLICK))]).toEqual(['off', false])
+    expect([k.control.phaseOf(k.chat.id), k.control.allowsTool(asked(k, click(k)))]).toEqual(['off', false])
   })
 
   it('leaves it to the person for a Skitarii owner', async () => {
     const k = desktopKillRig()
     await k.control.set(SENDER, k.chat, true)
-    expect(k.control.allowsTool(asked(k, CLICK))).toBe(false)
+    expect(k.control.allowsTool(asked(k, click(k)))).toBe(false)
   })
 })
 
@@ -250,13 +271,14 @@ async function eventually(check: () => boolean): Promise<void> {
 /** One instance over the real GUI session manager and the fake agy, whose launches note whether a helper was ready. */
 function instance(options: Parameters<typeof desktopControlRig>[2] = {}) {
   let control: DesktopControl<typeof SENDER> | undefined
-  const spawns: Array<{ overlay: string[]; helpers: number; descriptor: Record<string, unknown> }> = []
+  const spawns: Array<{ overlay: string[]; helpers: number; descriptor: Record<string, unknown>; servers: unknown[] }> = []
   const r = agentChatRig('antigravity', {
     holdsDesktopControl: id => control?.holds(id) ?? false,
     endDesktopControl: (reason, selects) => control?.endDesktopControl(reason, selects) ?? Promise.resolve(),
     startProcess: spec => {
       const path = spec.env?.[DM_CLIENT_DESCRIPTOR_ENV]
-      spawns.push({ overlay: [...desktop.overlay.calls], helpers: desktop.helpers.length, descriptor: path === undefined ? {} : JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown> })
+      spawns.push({ overlay: [...desktop.overlay.calls], helpers: desktop.helpers.length, descriptor: path === undefined ? {} : JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>,
+        servers: (spec as AgentChatLaunchSpec).acpSession!.mcpServers.map(server => server.name) })
       return startAgentProcess(spec, undefined, false)
     }
   })
@@ -295,6 +317,7 @@ describe('enabling desktop control for an Antigravity chat', () => {
     expect(a.spawns).toHaveLength(2)
     expect(a.spawns[0]!.descriptor).not.toHaveProperty('computer')
     expect(a.spawns[1]).toMatchObject({ overlay: ['open'], helpers: 1, descriptor: { chatId: chat.id, computer: true } })
+    expect(a.spawns.map(spawn => spawn.servers)).toEqual([['darkmechanicus'], ['darkmechanicus', expect.stringMatching(/^dm_computer_[0-9a-f]{32}$/)]])
     expect(a.r.store.getChat(chat)!.sessionId).toBe(chat.sessionId)
     expect(a.r.sessions.pidOf(chat.id)).not.toBe(before)
     expect(a.control.owner()).toMatchObject({ folder: chat.folder, chatId: chat.id, phase: 'active', pid: a.r.sessions.pidOf(chat.id) })
@@ -315,6 +338,7 @@ describe('enabling desktop control for an Antigravity chat', () => {
     expect(a.spawns).toHaveLength(3)
     expect(a.spawns[2]!.descriptor).toMatchObject({ chatId: chat.id })
     expect(a.spawns[2]!.descriptor).not.toHaveProperty('computer')
+    expect(a.spawns[2]!.servers).toEqual(['darkmechanicus'])
     expect([a.control.phaseOf(chat.id), a.helpers.length]).toEqual(['off', 1])
   })
 
@@ -358,25 +382,26 @@ describe('Antigravity chats that cannot hold desktop control', () => {
   })
 })
 
-describe('the computer tools of an Antigravity chat, from agy to the desktop helper', () => {
-  const TITLE = 'DM desktop fixture'
-  /** What the helper answers: the fixture in front, its button at 100,50 of a desktop shown at full size. */
-  const WINDOW = { title: TITLE, process: 'electron' }
-  const ANSWERS: Record<string, unknown> = {
-    screenshot: { png: readFileSync(join(import.meta.dirname, '..', 'agentChat', '__fixtures__', 'images', 'swatch.png')).toString('base64'), width: 560, height: 340, screen: { x: 200, y: 100, width: 560, height: 340 }, window: WINDOW },
-    tree: { elements: [{ name: 'Probe button', type: 'Button', x: 300, y: 150, width: 40, height: 20 }], truncated: false, window: WINDOW }
-  }
-  const reply = (d: Awaited<ReturnType<typeof antigravityDesktop>>) => d.r.store.readTranscript(d.chat)!.items.flatMap(item => item.kind === 'assistant_text' ? [item.text] : []).at(-1)
-  const turn = async (d: Awaited<ReturnType<typeof antigravityDesktop>>) => {
-    await d.r.sessions.send(d.chat, { text: '[computer]' })
-    await eventually(() => d.r.sessions.snapshot(d.chat).status === 'idle' && reply(d) !== undefined)
-  }
+const FIXTURE_TITLE = 'DM desktop fixture'
+/** What the helper answers: the fixture in front, its button at 100,50 of a desktop shown at full size. */
+const WINDOW = { title: FIXTURE_TITLE, process: 'electron' }
+const ANSWERS: Record<string, unknown> = {
+  screenshot: { png: readFileSync(join(import.meta.dirname, '..', 'agentChat', '__fixtures__', 'images', 'swatch.png')).toString('base64'), width: 560, height: 340, screen: { x: 200, y: 100, width: 560, height: 340 }, window: WINDOW },
+  tree: { elements: [{ name: 'Probe button', type: 'Button', x: 300, y: 150, width: 40, height: 20 }], truncated: false, window: WINDOW }
+}
+const reply = (d: Awaited<ReturnType<typeof antigravityDesktop>>) => d.r.store.readTranscript(d.chat)!.items.flatMap(item => item.kind === 'assistant_text' ? [item.text] : []).at(-1)
+const turn = async (d: Awaited<ReturnType<typeof antigravityDesktop>>, text = '[computer]') => {
+  const before = reply(d)
+  await d.r.sessions.send(d.chat, { text })
+  await eventually(() => d.r.sessions.snapshot(d.chat).status === 'idle' && reply(d) !== undefined && reply(d) !== before)
+}
 
+describe('the computer tools of an Antigravity chat, from agy to the desktop helper', () => {
   it('are not there without control; with it agy drives the window, asks for each call and the person is asked for none', async () => {
     const d = await antigravityDesktop()
     cleanups.push(d.dispose)
     await turn(d)
-    expect(reply(d)).toBe(`Computer turn on "${TITLE}": this session has no computer tools. Input sent: none.`)
+    expect(reply(d)).toBe(`Computer turn on "${FIXTURE_TITLE}": this session has no computer tools. Input sent: none.`)
 
     expect(await d.control.set(SENDER, d.chat, true)).toEqual({ phase: 'active' })
     const requested: string[] = [], { helper } = d.helpers[0]!
@@ -385,7 +410,7 @@ describe('the computer tools of an Antigravity chat, from agy to the desktop hel
       return ANSWERS[cmd] ?? { window: WINDOW }
     }) as unknown as typeof helper.request)
     await turn(d)
-    expect(reply(d)).toBe(`Computer turn on "${TITLE}": the fixture was in front before every input. Input sent: click, text hello, Escape.`)
+    expect(reply(d)).toBe(`Computer turn on "${FIXTURE_TITLE}": the fixture was in front before every input. Input sent: click, text hello, Escape.`)
     expect(requested.slice(2)).toEqual(['click {"x":320,"y":160,"button":"left","count":1}', 'type {"text":"hello"}', 'key {"codes":[27]}'])
     const items = d.r.store.readTranscript(d.chat)!.items
     expect(items.flatMap(item => item.kind === 'tool_call' ? [[item.name, item.status]] : [])).toEqual(
@@ -393,5 +418,27 @@ describe('the computer tools of an Antigravity chat, from agy to the desktop hel
     expect(items.flatMap(item => item.kind === 'approval_decision' ? [[item.decision, item.decidedBy]] : [])).toEqual(Array(5).fill(['allow_once', 'desktop_control']))
     expect(items.find(item => item.kind === 'tool_call')).toMatchObject({ images: [expect.objectContaining({ mime: 'image/png' })] })
     expect(d.r.pushes.filter(event => event.type === 'pending' && event.prompt !== null)).toEqual([])
+    // agy numbers its requests as strings; each answer carries its own id back.
+    expect(d.answers()).toEqual(['1', '2', '3', '4', '5'].map(id => ({ jsonrpc: '2.0', id, result: { outcome: { outcome: 'selected', optionId: 'allow' } } })))
+  })
+
+  it('come from the launch\'s own server while agy runs a global bridge, and the name of an earlier launch is a failed call nobody is asked about', async () => {
+    const d = await antigravityDesktop({ nativeBridge: { registered: async () => true } })
+    cleanups.push(d.dispose)
+    d.registerGlobalBridge()
+    expect(await d.control.set(SENDER, d.chat, true)).toEqual({ phase: 'active' })
+    await d.control.set(SENDER, d.chat, false)
+    expect(await d.control.set(SENDER, d.chat, true)).toEqual({ phase: 'active' })
+    vi.mocked(d.helpers[1]!.helper.request).mockImplementation((async (cmd: string) => ANSWERS[cmd] ?? { window: WINDOW }) as unknown as typeof d.helpers[1]['helper']['request'])
+    const [[first], [second]] = d.servers() as [[string], [string]]
+    expect(d.servers()).toEqual([[expect.stringMatching(/^dm_computer_/)], [expect.stringMatching(/^dm_computer_/)]])
+
+    await turn(d, `[computer server=${first}]`)
+    const items = () => d.r.store.readTranscript(d.chat)!.items.filter(item => item.kind !== 'user_message' && item.kind !== 'assistant_text')
+    expect(items()).toMatchObject([{ kind: 'tool_call', status: 'failed', input: { ServerName: first, ToolName: 'computer_screenshot' } }])
+    expect([d.answers(), d.r.pushes.filter(event => event.type === 'pending' && event.prompt !== null)]).toEqual([[], []])
+
+    await turn(d, `[computer server=${second}]`)
+    expect(items().slice(1)).toMatchObject([{ kind: 'tool_call', name: 'computer_screenshot', status: 'completed' }, { kind: 'approval_request' }, { kind: 'approval_decision', decidedBy: 'desktop_control' }])
   })
 })

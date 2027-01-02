@@ -3573,6 +3573,8 @@ describe('a desktop-control launch (DM-1156)', () => {
   })
 })
 
+const COMPUTER_SERVER = 'dm_computer_5e'
+
 describe('an Antigravity chat that holds desktop control (DM-1249)', () => {
   it('launches agy only once the desktop helper is ready, with the computer tools; a Skitarii overlay is refused', async () => {
     const r = rig('antigravity'), chat = acpChat(r), descriptors: unknown[] = []
@@ -3580,7 +3582,7 @@ describe('an Antigravity chat that holds desktop control (DM-1249)', () => {
     r.deps.startProcess = spec => { descriptors.push(JSON.parse(readFileSync(spec.env![DM_CLIENT_DESCRIPTOR_ENV]!, 'utf8'))); return start(spec) }
     await expect(r.sessions.start(chat, { computer: { tempDir: r.root, writeOverlay: async () => { throw new Error('unused') } } })).rejects.toMatchObject({ code: 'unsupported_agent' })
     let readied: () => void = () => {}
-    const starting = r.sessions.start(chat, { computer: { helperReady: new Promise(resolve => { readied = resolve }) } })
+    const starting = r.sessions.start(chat, { computer: { serverName: COMPUTER_SERVER, helperReady: new Promise(resolve => { readied = resolve }) } })
     await eventually(() => r.steps.includes('auth'))
     expect(r.steps).not.toContain('spawn')
     readied()
@@ -3592,8 +3594,8 @@ describe('an Antigravity chat that holds desktop control (DM-1249)', () => {
 
   it('fails the start when the helper does not come up, and launches nothing when it is stopped meanwhile', async () => {
     const r = rig('antigravity'), chat = acpChat(r)
-    expect(await r.sessions.start(chat, { computer: { helperReady: Promise.reject(new Error('no helper')) } })).toMatchObject({ status: 'failed' })
-    const starting = r.sessions.start(chat, { computer: { helperReady: new Promise(() => {}) } })
+    expect(await r.sessions.start(chat, { computer: { serverName: COMPUTER_SERVER, helperReady: Promise.reject(new Error('no helper')) } })).toMatchObject({ status: 'failed' })
+    const starting = r.sessions.start(chat, { computer: { serverName: COMPUTER_SERVER, helperReady: new Promise(() => {}) } })
     await r.sessions.endChat(chat.id, { force: true })
     await starting
     expect([r.sessions.isRunning(chat.id), r.steps.includes('spawn')]).toEqual([false, false])
@@ -3628,13 +3630,13 @@ describe('the chat bridge of a summoned Antigravity chat', () => {
     const r = rig('antigravity'), descriptors: Array<{ summon?: boolean; computer?: boolean }> = [], start = r.deps.startProcess!
     r.deps.startProcess = spec => { descriptors.push(JSON.parse(readFileSync(spec.env![DM_CLIENT_DESCRIPTOR_ENV]!, 'utf8'))); return start(spec) }
     const parent = acpChat(r), child = acpChat(r, {}, { parentChatId: parent.id })
-    for (const chat of [parent, child]) await r.sessions.start(chat, { computer: { helperReady: Promise.resolve() } })
+    for (const chat of [parent, child]) await r.sessions.start(chat, { computer: { serverName: COMPUTER_SERVER, helperReady: Promise.resolve() } })
     expect(descriptors.map(({ summon, computer }) => [summon === true, computer === true])).toEqual([[true, true], [false, false]])
   })
 })
 
 /** A desktop-control launch whose helper is ready, the golden turn that asks for a screenshot, and main's answers to it. */
-const computer = { helperReady: Promise.resolve() }
+const computer = { serverName: COMPUTER_SERVER, helperReady: Promise.resolve() }
 const SCREENSHOT_TURN = 'Take a screenshot, image_result'
 const answers = (r: Rig) => acpFrames(r).filter(frame => frame.id === 105 && frame.method === undefined).map(frame => frame.result)
 

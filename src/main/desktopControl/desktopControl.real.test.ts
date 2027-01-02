@@ -141,7 +141,7 @@ afterAll(async () => {
 })
 
 describe.skipIf(!WINDOWS)('an Antigravity owner on a real desktop', () => {
-  it('drives the window through the chat bridge, its own Escape ends nothing, and a physical Escape ends the helper and agy', async () => {
+  it('drives the window through the computer server, its own Escape ends nothing, and a physical Escape ends the helper and agy', async () => {
     const d = await controlling()
     // To the front first, as a person would have it.
     await d.helpers[0]!.request('click', { ...state.buttonPhysical, button: 'left', count: 1 })

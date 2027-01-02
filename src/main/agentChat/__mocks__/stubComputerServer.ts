@@ -4,7 +4,7 @@ import { join } from 'node:path'
 interface ComputerCall { name: string; args: Record<string, unknown> }
 
 /**
- * A stdio MCP server written into `folder` that answers the chat bridge's computer tools as main does, for the fake
+ * A stdio MCP server written into `folder` that answers the computer tools as main does, for the fake
  * Antigravity to start: `front` is the window its answers name, and from the call of `leavesAt` on another one is.
  */
 export function stubComputerServer(folder: string, { front, leavesAt }: { front: string; leavesAt?: string }): { name: string; command: string; args: string[]; calls(): ComputerCall[] } {
@@ -27,7 +27,7 @@ export function stubComputerServer(folder: string, { front, leavesAt }: { front:
     '})'
   ].join('\n'))
   return {
-    name: 'darkmechanicus', command: process.execPath, args: [script],
+    name: 'dm_computer_stub', command: process.execPath, args: [script],
     calls: () => existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as ComputerCall) : []
   }
 }

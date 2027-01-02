@@ -11,14 +11,15 @@
  * - OMP uses the computer itself, with the computer-use overlay. Control is `active` only once OMP says computer use is
  *   enabled and its `get_state` system prompt carries the computer prelude marker; either missing ends control with
  *   `status-unconfirmed`.
- * - agy gets the chat bridge's computer tools, which main runs in a desktop helper of its own (`desktopActions.ts`).
- *   The helper is ready before agy starts, and its exit ends control.
+ * - agy gets the computer tools, which main runs in a desktop helper of its own (`desktopActions.ts`), on an MCP server
+ *   whose random name is made for this launch alone. The helper is ready before agy starts, and its exit ends control.
  *
  * Every end is the one kill of D §6.3 (`endDesktopControl`): the desktop helper is terminated (it is what sends input,
  * and ending agy's tree is slower), the overlay closes and the forced tree kill starts, all in the same step; the hook keeps listening for 1 s, and only after the process has exited are the chat's screenshot folder
  * deleted (`desktopScreens.ts`) and the owner record, the hook helper (and with it the mutex, so every instance's lock)
  * and the owner released.
  */
+import { randomBytes } from 'node:crypto'
 import type { MessageBoxOptions } from 'electron'
 import { DomainError } from '../../core/errors'
 import type { AgentChatEvent, DesktopControlPhase, DesktopControlState } from '../../shared/agents/agentChat'
@@ -83,6 +84,8 @@ interface Owner extends DesktopControlOwnerRecord {
   generation: string | null
   /** An Antigravity owner's desktop helper, from its start. */
   helper: DesktopHelper | null
+  /** The name of an Antigravity owner's computer server: only a call naming it exactly is allowed without asking. */
+  computerServer: string | null
   /** The computer launch has started running: its exit now ends control. */
   launched: boolean
   /** The hook helper holding the mutex for this owner. */
@@ -127,9 +130,10 @@ export interface DesktopControl<S> {
   /** The desktop helper of an Antigravity owner; null for any other owner, or none. */
   helper(): DesktopHelper | null
   /**
-   * Whether the person's one confirmation already allows this call: a computer tool of the chat bridge, asked for by the
-   * process control launched, while that chat's control is active. Everything else is the person's to answer. It only
-   * spares them a question: the call itself is checked again when it reaches main (`desktopActions.ts`).
+   * Whether the person's one confirmation already allows this call: a computer tool on the server made for the owner's
+   * launch, asked for by the process control launched, while that chat's control is active. Everything else is the
+   * person's to answer. It only spares them a question: the call itself is checked again when it reaches main
+   * (`desktopActions.ts`).
    */
   allowsTool(request: ToolPermissionRequest): boolean
   /** The chat's phase: the owner's while the chat holds control, `off` otherwise. */
@@ -219,8 +223,8 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
 
   allowsTool({ folder, chatId, generation, rawInput }: ToolPermissionRequest): boolean {
     const owner = this.current
-    return owner !== null && owner.phase === 'active' && owner.helper !== null && owner.chatId === chatId && owner.folder === folder
-      && owner.generation === generation && isComputerToolCall(rawInput)
+    return owner !== null && owner.phase === 'active' && owner.computerServer !== null && owner.chatId === chatId && owner.folder === folder
+      && owner.generation === generation && isComputerToolCall(rawInput, owner.computerServer)
   }
 
   phaseOf(chatId: string): DesktopControlPhase {
@@ -340,7 +344,7 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
     })
     if (!acquired.ok) throw this.conflict((await machine.holder())?.note ?? ANOTHER_WINDOW)
     const owner: Owner = { folder: chat.folder, chatId: chat.id, pid: null, since: this.deps.now?.() ?? new Date().toISOString(), phase: 'starting',
-      host, generation: null, helper: null, launched: false, hook: acquired.hook }
+      host, generation: null, helper: null, computerServer: null, launched: false, hook: acquired.hook }
     decided.owner = owner
     this.current = owner
     this.publish(owner)
@@ -399,7 +403,8 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
     }
     const helper = owner.helper = this.deps.startHelper()
     helper.onExit(() => { void this.end(owner, 'helper-exited') })
-    return { helperReady: helper.ready }
+    const serverName = owner.computerServer = `dm_computer_${randomBytes(16).toString('hex')}`
+    return { helperReady: helper.ready, serverName }
   }
 
   private async ended(owner: Owner): Promise<DesktopControlState> {

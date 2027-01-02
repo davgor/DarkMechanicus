@@ -7,6 +7,7 @@ import { removeScratch } from '../../test/removeScratch'
 import { SENDER, desktopControlRig } from '../desktopControl/__mocks__/desktopControlRig'
 import { ompFilePaths } from '../terminals/ompSession'
 import { agentChatRig } from './__mocks__/agentChatRig'
+import type { AgentChatLaunchSpec } from './agentChatLaunch'
 import { createAgentChatSessions } from './agentChatSessions'
 import { compareVersions, restartMarkerHook, restartResumeText, resumeAfterRestart, takeRestartMarker, writeRestartMarker, type RestartMarker } from './restartResume'
 
@@ -73,9 +74,13 @@ describe('restart resume of an Antigravity chat that held desktop control (DM-12
       const r = agentChatRig('antigravity')
       cleanups.push(() => r.cleanup())
       r.deps.assertRecoveryLaunch = async () => r.repo
-      const flags: boolean[] = []
+      const flags: boolean[] = [], servers: number[] = []
       const start = r.deps.startProcess!
-      r.deps.startProcess = spec => { flags.push('computer' in JSON.parse(readFileSync(spec.env![DM_CLIENT_DESCRIPTOR_ENV]!, 'utf8'))); return start(spec) }
+      r.deps.startProcess = spec => {
+        flags.push('computer' in JSON.parse(readFileSync(spec.env![DM_CLIENT_DESCRIPTOR_ENV]!, 'utf8')))
+        servers.push((spec as AgentChatLaunchSpec).acpSession!.mcpServers.length)
+        return start(spec)
+      }
       const chat = r.store.createChat({ folder: r.repo, agent: 'antigravity', model: null, role: 'orchestrator', allowSave: false, surface: 'gui', firstPrompt: 'Run the epic, turn_text.', ...fields })
       await r.sessions.start(chat)
       await eventually(() => r.sessions.snapshot(chat).status === 'idle')
@@ -97,7 +102,7 @@ describe('restart resume of an Antigravity chat that held desktop control (DM-12
           log: { info: () => {}, warn: (line: string) => { throw new Error(line) } } })
       } else await sessions.start(chat)
       await eventually(() => sessions.snapshot(chat).status === 'idle')
-      expect(flags).toEqual([false, true, false])
+      expect([flags, servers]).toEqual([[false, true, false], [1, 2, 1]])
       expect([after.control.owner(), after.control.phaseOf(chat.id), after.helpers]).toEqual([null, 'off', []])
     })
 })

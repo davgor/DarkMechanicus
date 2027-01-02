@@ -103,10 +103,11 @@ export type ChatEndReason = 'chat-stop' | 'chat-delete' | 'untrack' | 'agent-rem
 /**
  * A desktop-control launch, built only by `desktopControl.ts`. Skitarii: `writeOverlay` writes the chat's OMP files with
  * the computer-use overlay (and makes `tempDir`), and the launch's `TEMP`/`TMP` name `tempDir`. Antigravity: agy starts
- * once the desktop helper is ready, with the computer tools on its chat bridge. Every other start has neither, so a later
- * launch of the same chat comes back with computer use off.
+ * once the desktop helper is ready, with the computer tools on a server named `serverName`, which no other launch gets.
+ * Every other start has neither, so a later launch of the same chat comes back with computer use off.
  */
-export type ComputerLaunch = OmpComputerLaunch | { helperReady: Promise<void> }
+export type ComputerLaunch = OmpComputerLaunch | AntigravityComputerLaunch
+interface AntigravityComputerLaunch { helperReady: Promise<void>; serverName: string }
 interface OmpComputerLaunch {
   writeOverlay(role: ChatRecord['role']): Promise<OmpFiles>
   tempDir: string
@@ -114,6 +115,9 @@ interface OmpComputerLaunch {
 /** The chat's OMP computer launch; undefined for any other launch. */
 function ompComputer(computer: ComputerLaunch | undefined): OmpComputerLaunch | undefined {
   return computer !== undefined && 'tempDir' in computer ? computer : undefined
+}
+function antigravityComputer(computer: ComputerLaunch | undefined): AntigravityComputerLaunch | undefined {
+  return computer !== undefined && 'serverName' in computer ? computer : undefined
 }
 
 /**
@@ -1684,7 +1688,7 @@ class SessionManager {
       agent, folder, grant, paths, platform: deps.platform, env: deps.env,
       newSessionId: deps.newSessionId ?? randomUUID, kickoff: firstMessage ?? null, reach, ...(repairCheckout === undefined ? {} : { repairCheckout }), ...(entry.globalBridge === true ? { globalBridge: true as const } : {}),
       // Only an OMP desktop-control launch has one: its TEMP and TMP name the computer folder its overlay writer made.
-      computer: ompComputer(entry.computer) })
+      computer: ompComputer(entry.computer), computerServer: antigravityComputer(entry.computer)?.serverName })
   }
   /**
    * Whether the launch resumes: OMP when its session directory holds a session; Codex and Antigravity once a session id

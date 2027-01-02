@@ -280,7 +280,7 @@ interface DmClientOptions {
   mailbox?: boolean
   /** The chat may summon agents on other hosts: no parent and no cult role. */
   summon?: boolean
-  /** The launch has desktop control; an Antigravity chat bridge then serves the computer tools. */
+  /** The launch has desktop control; an Antigravity launch's computer server then serves the computer tools. */
   computer?: boolean
 }
 

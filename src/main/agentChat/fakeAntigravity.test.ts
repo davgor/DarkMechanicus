@@ -280,28 +280,30 @@ describe('fake Antigravity tools in a session', () => {
   })
 })
 
+const TITLE = 'Probe window'
+/** Runs the turn on `servers`, answering every permission request with `optionId`; the requests and the finished calls. */
+async function computerRun(servers: object[], optionId = 'allow', text = `[computer title="${TITLE}"]`) {
+  const run = agy(), asked: unknown[] = []
+  const sessionId = await run.open({ mcpServers: servers })
+  const done = run.prompt(2, sessionId, text)
+  let ended = false
+  void done.then(() => { ended = true })
+  for (let next = 0; !ended; next++) {
+    const request = await Promise.race([run.seen(row => row.method === 'session/request_permission' && !asked.includes(row.id)), done])
+    if (request.method === undefined) break
+    asked.push(request.id)
+    run.send({ id: request.id, result: { outcome: { outcome: 'selected', optionId } } })
+  }
+  const finished = run.rows.flatMap(row => row.params?.update?.sessionUpdate === 'tool_call_update' ? [row.params.update as unknown as { status: string; rawOutput: string }] : [])
+  return { result: (await done).result, replies: run.replies(), asked: asked.length, askedIds: asked, finished, rows: run.rows }
+}
+
 describe('fake Antigravity [computer] turn (DM-1249)', () => {
-  const TITLE = 'Probe window'
+  // Its servers include the global ones of the home folder, which must be the test's own.
+  keptSessions()
   let folder: string
   beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'dm fake agy computer ')) })
   afterEach(() => { removeScratch(folder) })
-
-  /** Runs the turn on `servers`, answering every permission request with `optionId`; the requests and the finished calls. */
-  async function computerRun(servers: object[], optionId = 'allow_once') {
-    const run = agy(), asked: unknown[] = []
-    const sessionId = await run.open({ mcpServers: servers })
-    const done = run.prompt(2, sessionId, `[computer title="${TITLE}"]`)
-    let ended = false
-    void done.then(() => { ended = true })
-    for (let next = 0; !ended; next++) {
-      const request = await Promise.race([run.seen(row => row.method === 'session/request_permission' && !asked.includes(row.id)), done])
-      if (request.method === undefined) break
-      asked.push(request.id)
-      run.send({ id: request.id, result: { outcome: { outcome: 'selected', optionId } } })
-    }
-    const finished = run.rows.flatMap(row => row.params?.update?.sessionUpdate === 'tool_call_update' ? [row.params.update as unknown as { status: string; rawOutput: string }] : [])
-    return { result: (await done).result, replies: run.replies(), asked: asked.length, finished }
-  }
 
   it('asks for each call, clicks the centre of the button the tree names, types and presses Escape', async () => {
     const server = stubComputerServer(folder, { front: TITLE })
@@ -325,9 +327,18 @@ describe('fake Antigravity [computer] turn (DM-1249)', () => {
 
   it('makes no call the person denied, and says when the session has no computer tools', async () => {
     const server = stubComputerServer(folder, { front: TITLE })
-    const denied = await computerRun([server], 'reject_once')
+    const denied = await computerRun([server], 'deny')
     expect([server.calls(), denied.asked, denied.finished.map(call => call.status)]).toEqual([[], 1, ['failed']])
     expect(denied.replies).toEqual([`Computer turn on "${TITLE}": The permission was refused.. Input sent: none.`])
     expect((await computerRun([])).replies).toEqual([`Computer turn on "${TITLE}": this session has no computer tools. Input sent: none.`])
+  })
+
+  it('asks with string ids for the server a prompt names, and refuses one it has not started without asking', async () => {
+    const server = { ...stubComputerServer(folder, { front: TITLE }), name: 'dm_computer_2b' }
+    const named = await computerRun([server], 'allow', '[computer server=dm_computer_2b]')
+    expect([named.askedIds.map(id => typeof id), server.calls().length]).toEqual([['string'], 1])
+    const old = await computerRun([server], 'allow', '[computer server=dm_computer_1a]')
+    expect([old.asked, server.calls().length]).toEqual([0, 1])
+    expect(old.rows.flatMap(row => row.params?.update?.sessionUpdate === 'tool_call' ? [row.params.update] : [])).toMatchObject([{ status: 'failed', rawInput: { ServerName: 'dm_computer_1a' } }])
   })
 })

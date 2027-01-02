@@ -33,7 +33,7 @@ async function eventually(check: () => boolean) {
 }
 const alive = (pid: number | undefined): boolean => { try { process.kill(pid!, 0); return true } catch { return false } }
 
-/** `computer`: its chat bridge serves the computer tools, or its overlay turns computer use on. */
+/** `computer`: its computer server serves the computer tools, or its overlay turns computer use on. */
 interface Launch { protocol: string; args: string[]; pid: number | undefined; lines: string[]; computer: boolean }
 type Frame = { method?: string; type?: string; message?: string; params?: { sessionId?: string; prompt?: Array<{ text?: string }> } }
 

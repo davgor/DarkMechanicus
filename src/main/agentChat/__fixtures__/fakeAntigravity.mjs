@@ -10,7 +10,7 @@
  * A `bridge` prompt has no golden: the fake starts the first `mcpServers` entry of its session as agy does (its own
  * environment plus the entry's `env`), performs MCP `initialize`, `tools/list` and one `tools/call` of
  * `dm_call {command:'get_capabilities'}`, and reports that call as a `call_mcp_tool` tool call with the result's text.
- * A `[computer]` prompt drives the desktop fixture through the `darkmechanicus` server (`fakeAgyComputer.mjs`).
+ * A `[computer]` prompt drives the desktop fixture through the server that lists the computer tools (`fakeAgyComputer.mjs`).
  *
  * With FAKE_AGENT_AGY_SESSIONS=1 (an e2e run) it also keeps sessions as agy does (`fakeAgyHost.mjs`): each `session/new`
  * gets its own UUID and transcript, a resume needs a recorded session, and every turn's tool calls and requests get ids
@@ -282,7 +282,7 @@ const REQUESTS = {
       nameChat(acp)
     }
     const computer = computerKeyword(text)
-    if (computer !== null) { void computerTurn(acp, { id, sessionId: params?.sessionId, server: serverFor(acp) }, computer); return }
+    if (computer !== null) { void computerTurn(acp, { id, sessionId: params?.sessionId }, computer); return }
     const call = mcpTurnIn(text)
     if (call !== null) { mcpTurn(acp, { id, sessionId: params?.sessionId, ...call }); return }
     const turn = acp.turnLines(scenarioIn(text))

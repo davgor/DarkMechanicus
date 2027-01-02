@@ -66,11 +66,11 @@ function scratch(recoveryAddress?: string, mailbox = false, rights: { summon?: b
   return { root, descriptor }
 }
 
-async function connect(env: DmClientDeps['env'], spawn: DmClientDeps['spawn'] = nodeSpawn) {
+async function connect(env: DmClientDeps['env'], spawn: DmClientDeps['spawn'] = nodeSpawn, computer = false) {
   const logs: string[] = []
   const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair()
   const deps: DmClientDeps = { env, platform: process.platform, readFile: (path) => readFile(path, 'utf8'), spawn }
-  const handle = await startChatBridge({ deps, version: '1.2.3', transport: serverTransport, log: (line) => logs.push(line) })
+  const handle = await startChatBridge({ deps, version: '1.2.3', computer, transport: serverTransport, log: (line) => logs.push(line) })
   const client = new Client({ name: 'test', version: '0' })
   await client.connect(clientTransport)
   cleanups.push(async () => { await client.close(); await handle.close() })
@@ -314,11 +314,11 @@ describe('the chat bridge process', () => {
 })
 
 /** A stand-in for the bridge process: piped stdio, recorded signal listeners and exit codes. */
-function fakeProcess(env: DmClientDeps['env'], stdin: Readable = new PassThrough()) {
+function fakeProcess(env: DmClientDeps['env'], stdin: Readable = new PassThrough(), argv: string[] = []) {
   const signals = new Map<string, () => void>()
   const exits: number[] = []
   const stdout = new PassThrough(), stderr = new PassThrough()
-  const proc: BridgeProcess = { env, platform: process.platform, stdin, stdout, stderr, exit: code => { exits.push(code) }, once: (event, listener) => signals.set(event, listener) }
+  const proc: BridgeProcess = { argv, env, platform: process.platform, stdin, stdout, stderr, exit: code => { exits.push(code) }, once: (event, listener) => signals.set(event, listener) }
   return { proc, stdin, stdout, stderr, signals, exits }
 }
 
@@ -598,7 +598,7 @@ const COMPUTER_DATA: Record<string, unknown> = {
   computer_click: { acted: true, window: null }
 }
 
-/** The bridge of a launch with desktop control, over a pipe that answers from `COMPUTER_DATA` and refuses anything else. */
+/** The computer server of a launch with desktop control, over a pipe that answers from `COMPUTER_DATA` and refuses anything else. */
 async function controlled() {
   const frames: Record<string, unknown>[] = []
   const server = createServer((socket) => {
@@ -612,19 +612,39 @@ async function controlled() {
   const address = process.platform === 'win32' ? `\\\\.\\pipe\\dm-bridge-computer-${process.pid}-${Date.now()}` : join(realpathSync.native(mkdtempSync(join(tmpdir(), 'dm-bridge-pipe-'))), 'pipe')
   await new Promise<void>((resolve) => server.listen(address, resolve))
   cleanups.push(() => new Promise<void>((resolve) => { server.close(() => resolve()) }))
-  const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(address, false, { computer: true }).descriptor, DM_SESSION_TOKEN: TOKEN })
+  const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(address, false, { computer: true }).descriptor, DM_SESSION_TOKEN: TOKEN }, nodeSpawn, true)
   return { client, frames }
 }
 
 describe('the computer tools', () => {
-  it('lists the seven tools only for a launch with desktop control, never for a cult member', async () => {
-    const names = async (rights: Parameters<typeof scratch>[2]) => {
-      const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, rights).descriptor, DM_SESSION_TOKEN: TOKEN })
-      return (await client.listTools()).tools.map((tool) => tool.name).filter((name) => name.startsWith('computer'))
-    }
-    expect(await names({ computer: true })).toEqual(COMPUTER_TOOLS)
-    expect(await names({})).toEqual([])
-    expect(await names({ computer: true, cultRole: 'acolyte' })).toEqual([])
+  const names = async (rights: Parameters<typeof scratch>[2], computer: boolean) => {
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, true, rights).descriptor, DM_SESSION_TOKEN: TOKEN }, nodeSpawn, computer)
+    return (await client.listTools()).tools.map((tool) => tool.name)
+  }
+
+  it('are all the computer server lists, only for a launch with desktop control, never for a cult member', async () => {
+    expect(await names({ computer: true, summon: true }, true)).toEqual(COMPUTER_TOOLS)
+    expect(await names({ summon: true }, true)).toEqual([])
+    expect(await names({ computer: true, cultRole: 'acolyte' }, true)).toEqual([])
+  })
+
+  it('are never on the chat bridge, which reads the same descriptor as agy\'s global entry', async () => {
+    const bridge = await names({ computer: true }, false)
+    expect(bridge).toContain('dm_call')
+    expect(bridge.filter((name) => name.startsWith('computer'))).toEqual([])
+  })
+
+  it('are what the script serves when it was started with --computer', async () => {
+    const { root, descriptor } = scratch(undefined, false, { computer: true })
+    const entry = join(root, 'out', 'main', 'chatBridge.js'), stdin = new PassThrough()
+    const fake = fakeProcess({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: TOKEN }, stdin, ['node', entry, '--computer'])
+    const listed: string[][] = []
+    createInterface({ input: fake.stdout }).on('line', (line) => listed.push(JSON.parse(line).result.tools.map((tool: { name: string }) => tool.name)))
+    runChatBridgeIfEntry(entry, fake.proc)
+    stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`)
+    await vi.waitFor(() => expect(listed).toEqual([COMPUTER_TOOLS]))
+    stdin.end()
+    await vi.waitFor(() => expect(fake.exits).toEqual([0]))
   })
 
   it('tells the agent the bounds of its arguments', async () => {

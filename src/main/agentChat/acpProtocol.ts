@@ -12,6 +12,7 @@ import { pendingPromptSchema, type AgentChatAnswer, type AgentTodoPhase, type Ch
 import { thinkingLevelSchema, type ChatItem, type ThinkingLevel } from '../../shared/agents/chat'
 import { antigravityModelId, antigravityModelOptions, type ChatModelOption } from '../../shared/agents/models'
 import type { AgentId } from '../../shared/desktop/api'
+import { isComputerOperation } from '../../shared/desktop/desktopActions'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 import { liftToolImages, type ToolResultBlob, type TurnImage } from './toolResultImages'
 import { offloadedFileName, offloadSafeEnd, withoutOffload } from './offloadedImages'
@@ -57,6 +58,8 @@ export interface AcpSessionSpec {
   mcpServers: JsonObject[]
   /** `_meta.antigravity.systemPrompt.append`; null leaves the system prompt alone. */
   systemPromptAppend: string | null
+  /** The name of a desktop-control launch's computer server, whose calls are shown under the bare tool name; never sent on its own. */
+  computerServer?: string
 }
 
 /** Main-private state. */
@@ -233,14 +236,16 @@ const MCP_SERVER_KEYS = ['ServerName', 'server', 'server_name', 'serverName', 'm
 const BRIDGE_TOOL = /^mcp__?darkmechanicus__?(.+)$/
 function firstString(source: JsonObject, keys: string[]): string { return keys.reduce((found, key) => found || string(source[key]), '') }
 /**
- * A call to the bridge MCP server is the bare tool; null for anything else. agy 1.5.27 sends `{ServerName, ToolName,
- * Arguments}` as an `execute` call titled `MCP Tool <tool>` (docs/reports/antigravity-desktop-backend.md, K3); the other
- * spellings are `call_mcp_tool` and `mcp_darkmechanicus_<tool>`.
+ * A call to the bridge MCP server, or to this launch's own computer server, is the bare tool; null for anything else. agy
+ * sends `{ServerName, ToolName, Arguments}` as an `execute` call titled `MCP Tool <tool>`
+ * (docs/reports/antigravity-desktop-backend.md, K3); the other spellings are `call_mcp_tool` and
+ * `mcp_darkmechanicus_<tool>`.
  */
-function bridgeTool(name: string, raw: JsonObject): { name: string; input: JsonObject } | null {
+function bridgeTool(name: string, raw: JsonObject, computerServer: string | undefined): { name: string; input: JsonObject } | null {
   const direct = BRIDGE_TOOL.exec(name)
   if (direct) return { name: direct[1], input: raw }
-  if ((name !== 'call_mcp_tool' && !raw.ServerName) || firstString(raw, MCP_SERVER_KEYS) !== BRIDGE_SERVER) return null
+  const server = firstString(raw, MCP_SERVER_KEYS)
+  if ((name !== 'call_mcp_tool' && !raw.ServerName) || (server !== BRIDGE_SERVER && server !== computerServer)) return null
   const tool = firstString(raw, ['ToolName', 'tool', 'tool_name', 'toolName', 'name'])
   return tool ? { name: tool, input: object(raw.Arguments) ?? object(raw.arguments) ?? {} } : null
 }
@@ -264,12 +269,16 @@ function shownCall(call: JsonObject): JsonObject {
   const short = (value: unknown) => typeof value === 'string' ? offloadedFileName(value) : value
   return { ...call, title: short(call.title), rawInput: Object.fromEntries(Object.entries(raw).map(([key, value]) => [key, short(value)])) }
 }
-/** The card's name and input: a command is `shell`, a diff is an `edit` (or a `write` for a new file) the Changes card reads. */
-function toolShape(call: JsonObject): { name: string; input: JsonObject } {
+/**
+ * The card's name and input: a command is `shell`, a diff is an `edit` (or a `write` for a new file) the Changes card reads.
+ * An MCP call to any other server is no command: it is shown whole, its server's name included.
+ */
+function toolShape(call: JsonObject, { session }: AcpProtocolState): { name: string; input: JsonObject } {
   const raw = object(call.rawInput) ?? {}, changed = diffs(call)
   if (changed.length) return diffShape(changed)
-  const bridged = bridgeTool(string(call.title), raw)
+  const bridged = bridgeTool(string(call.title), raw, session?.computerServer)
   if (bridged) return bridged
+  if (raw.ServerName) return { name: string(call.title) || 'call_mcp_tool', input: raw }
   if (string(call.kind) !== 'execute') return plainShape(call, raw)
   return { name: 'shell', input: { command: string(raw.command) || string(call.title), ...(raw.cwd ? { cwd: raw.cwd } : {}) } }
 }
@@ -287,7 +296,7 @@ function toolCall(context: Reduction, update: JsonObject, created: boolean): voi
   const merged = mask({ ...state.tools.get(id), ...Object.fromEntries(Object.entries(update).filter(([, value]) => value !== undefined && value !== null)) })
   state.tools.set(id, merged)
   const status = TOOL_STATUS[string(merged.status)] ?? 'running'
-  const output = outputText(merged), { name, input } = toolShape(shownCall(merged))
+  const output = outputText(merged), { name, input } = toolShape(shownCall(merged), state)
   const images = liftImages(context, id, status, merged)
   const summary = [output.slice(0, OUTPUT_KEEP), ...images.notes].filter(Boolean).join('\n')
   const previous = state.toolItems.get(id)
@@ -431,13 +440,21 @@ function category(call: JsonObject, name: string): ApprovalCategory {
   if (name === 'shell') return 'command'
   return name === 'edit' || name === 'write' || ['edit', 'delete', 'move'].includes(string(call.kind)) ? 'file_edit' : 'other'
 }
+/**
+ * The call as its approval shows it. The chat bridge serves no computer tool, so one on a server of its name is someone
+ * else's: the person reads which server it names.
+ */
+function askedShape(call: JsonObject, state: AcpProtocolState): { name: string; input: JsonObject } {
+  const shape = toolShape(call, state), raw = object(call.rawInput) ?? {}
+  return raw.ServerName === BRIDGE_SERVER && isComputerOperation({ op: shape.name }) ? { ...shape, input: raw } : shape
+}
 /** `session/request_permission` (D6, synthetic): held until answered. Without an allow-once option nothing could be allowed: refused. */
 function permissionRequest(context: Reduction, id: RequestId, params: JsonObject): void {
   const call = object(params.toolCall) ?? {}, offered = objects(params.options)
   const pick = (...kinds: string[]) => offered.filter(option => kinds.includes(string(option.kind))).map(option => string(option.optionId)).find(Boolean)
   const choices: HeldPrompt['choices'] = { allow_once: pick('allow_once'), allow_chat: pick('allow_always'), deny: pick('reject_once', 'reject_always') }
   if (!choices.allow_once) { unsupported(context, id, 'session/request_permission'); return }
-  const { name, input } = toolShape(call), shown = summaryInput(input)
+  const { name, input } = askedShape(call, context.state), shown = summaryInput(input)
   const options: Extract<PendingPrompt, { kind: 'approval' }>['options'] = [{ id: 'allow_once', label: 'Allow' },
     ...(choices.allow_chat ? [{ id: 'allow_chat' as const, label: 'Allow for this chat' }] : []), { id: 'deny', label: 'Deny' }]
   const prompt: PendingPrompt = { ...promptBase(context, id, string(call.toolCallId)), kind: 'approval', title: clip(string(call.title) || name, 200), tool: { name, input: shown }, options }
