@@ -444,12 +444,7 @@ jobs:
       - name: Give the runner a 1920x1080 screen
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Take and stop desktop control from an Antigravity chat
-        run: |
-          foreach ($i in 1..4) {
-            node scripts/e2e-agent-chat.mjs --out "$env:RUNNER_TEMP/antigravity-desktop/agy-$i" --agent antigravity --steps antigravity-desktop-border
-            node scripts/e2e-agent-chat.mjs --out "$env:RUNNER_TEMP/antigravity-desktop/omp-$i" --agent omp --steps desktop-enable,desktop-stop
-          }
-          exit 0
+        run: node scripts/e2e-agent-chat.mjs --out "$env:RUNNER_TEMP/antigravity-desktop" --agent antigravity --steps antigravity-desktop-border
       - uses: actions/upload-artifact@v4
         if: always()
         with:
