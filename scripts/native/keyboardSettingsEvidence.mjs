@@ -147,6 +147,19 @@ const PAGE_STATE = `({
   probe: window.__keyProbe
 })`
 
+/** This script's own capture listener (`PROBE`). */
+const PROBE_LISTENERS = 1
+
+/**
+ * The window's keydown listeners, as Chromium lists them. React adds the app's one, and every command's handler before
+ * it, in the effects that run after the commit that puts the footer in the DOM; a key pressed between the two is lost.
+ */
+async function windowKeyListeners(call) {
+  const { result } = await call('Runtime.evaluate', { expression: 'window' })
+  const { listeners } = await call('DOMDebugger.getEventListeners', { objectId: result.objectId })
+  return listeners.filter(({ type }) => type === 'keydown')
+}
+
 /** The page's controls: every check reads the real DOM, every key and click is a real input event. */
 function pageDriver({ call }, out, steps) {
   const evaluate = async (expression) => {
@@ -158,9 +171,8 @@ function pageDriver({ call }, out, steps) {
   const resize = ({ width, height }) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
   /** The page's state and its window keydown listeners, as Chromium lists them. */
   const inspect = async () => {
-    const { result } = await call('Runtime.evaluate', { expression: 'window' })
-    const { listeners } = await call('DOMDebugger.getEventListeners', { objectId: result.objectId })
-    return { ...await evaluate(PAGE_STATE), windowKeydownListeners: listeners.filter(({ type }) => type === 'keydown').map(({ useCapture }) => ({ useCapture })) }
+    const listeners = await windowKeyListeners(call)
+    return { ...await evaluate(PAGE_STATE), windowKeydownListeners: listeners.map(({ useCapture }) => ({ useCapture })) }
   }
   const capture = async (file) => {
     const { data } = await call('Page.captureScreenshot', { format: 'png' })
@@ -173,6 +185,7 @@ function pageDriver({ call }, out, steps) {
     inspect,
     capture,
     call,
+    listening: () => until("the app's key listener", STEP_LIMIT_MS, async () => (await windowKeyListeners(call)).filter(({ useCapture }) => useCapture).length > PROBE_LISTENERS),
     async press(key) {
       await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
       await call('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
@@ -213,7 +226,7 @@ async function withApp({ root, out, steps, diagnosis }, work) {
     page = pageDriver(connection, out, steps)
     await page.evaluate(PROBE)
     await page.resize(VIEWPORT)
-    await page.shows('the sidebar footer', SETTINGS_LINK)
+    if (work !== earlyPress) await page.shows('the sidebar footer', SETTINGS_LINK)
     await work(page, diagnosis)
   } catch (error) {
     await recordFailure(page, diagnosis).catch((failure) => { diagnosis.push({ when: 'failed step', unreadable: String(failure) }) })
@@ -236,31 +249,53 @@ async function recordFailure(page, diagnosis) {
 
 const SETTINGS_LINK = `[...document.querySelectorAll('.footer-link')].find((b) => b.textContent.trim() === 'Settings')`
 const HELP = `document.querySelector('[role="dialog"] .shortcut-help-group')`
+/** Whether the row of "Show keyboard shortcuts" shows exactly these keys. */
+const helpKeys = (...labels) => `[...document.querySelectorAll('.keyboard-command')].some((row) => row.textContent.startsWith('Show keyboard shortcuts') && [...row.querySelectorAll('kbd')].map((key) => key.textContent).join(' ') === ${JSON.stringify(labels.join(' '))})`
 const text = (selector) => `(document.querySelector(${JSON.stringify(selector)})?.textContent ?? '')`
 
-/**
- * DIAGNOSIS: the first press exactly when the footer shows, then what the page saw. When it opened nothing, the same
- * key again with nothing else changed, and once more with the page given emulated focus.
- */
-async function diagnoseFirstPress(page, diagnosis) {
-  const opened = async (when) => {
-    await delay(2_000)
-    const open = await page.evaluate(`Boolean(${HELP})`)
-    diagnosis.push({ when, opened: open, ...await page.inspect() })
-    return open
-  }
+/** DIAGNOSIS: the key pressed the moment the footer enters the DOM, then again once the app listens for keys. */
+async function earlyPress(page, diagnosis) {
+  await page.evaluate(`new Promise((done) => { const look = () => ${SETTINGS_LINK} ? (observer.disconnect(), done()) : undefined; const observer = new MutationObserver(look); observer.observe(document, { childList: true, subtree: true }); look() })`)
   await page.press(KEYS.help)
-  if (await opened('first press')) return
-  await page.capture(`first-press-lost-${process.platform}.png`)
+  await delay(1_500)
+  diagnosis.push({ when: 'pressed as the footer appeared', opened: await page.evaluate(`Boolean(${HELP})`), ...await page.inspect() })
+  if (await page.evaluate(`Boolean(${HELP})`)) return
   await page.press(KEYS.help)
-  if (await opened('second press')) return
-  await page.call('Emulation.setFocusEmulationEnabled', { enabled: true })
-  await page.press(KEYS.help)
-  await opened('press with emulated focus')
+  await delay(500)
+  diagnosis.push({ when: 'second press, nothing else changed', opened: await page.evaluate(`Boolean(${HELP})`), keydowns: await page.evaluate('window.__keyProbe.keydowns') })
 }
 
-async function firstLaunch(page, diagnosis) {
-  await diagnoseFirstPress(page, diagnosis)
+/** DIAGNOSIS: a key added and the old one removed `wait` ms later, without waiting for the new key to show. */
+async function quickRemove(page, diagnosis) {
+  await page.listening()
+  await page.press(KEYS.settings)
+  const row = `[...document.querySelectorAll('.keyboard-command')].find((r) => r.textContent.startsWith('Show keyboard shortcuts'))`
+  await page.shows('the help row', row)
+  await page.evaluate(`(() => {
+    const log = window.__rowLog = []
+    const look = () => { const t = ${row}?.querySelector('.keyboard-keys, .keyboard-no-key')?.textContent; if (t !== log.at(-1)?.keys) log.push({ at: performance.now(), keys: t }) }
+    new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true })
+    addEventListener('click', (e) => log.push({ at: performance.now(), click: e.target.closest('button')?.getAttribute('aria-label') ?? e.target.nodeName, keys: log.findLast((entry) => 'keys' in entry)?.keys }), true)
+    addEventListener('keydown', (e) => log.push({ at: performance.now(), keydown: e.code, keys: log.findLast((entry) => 'keys' in entry)?.keys }), true)
+    look()
+  })()`)
+  for (let wait = 0; wait < 16; wait++) {
+    await page.evaluate('void (window.__rowLog.length = 0)')
+    await page.click('Add key to Show keyboard shortcuts')
+    await page.shows('the recorder', `document.querySelector('.keyboard-recording')`)
+    await page.press(KEYS.newHelp)
+    await delay(wait)
+    await page.click(`Remove ${LABELS.help} from Show keyboard shortcuts`)
+    await delay(400)
+    diagnosis.push({ when: 'quick remove', wait, left: await page.evaluate(`${row}.querySelector('.keyboard-keys, .keyboard-no-key').textContent`), log: await page.evaluate('window.__rowLog') })
+    await page.click('Reset Show keyboard shortcuts')
+    await page.shows('the row reset', `${row}.querySelector('.keyboard-keys')?.textContent === ${JSON.stringify(`${LABELS.help}×`)}`)
+  }
+}
+
+async function firstLaunch(page) {
+  await page.listening()
+  await page.press(KEYS.help)
   await page.shows('the help overlay', HELP)
   await page.shows('the installed help key', `${text('[role="dialog"]')}.includes(${JSON.stringify(LABELS.help)})`)
   await page.shot('help-overlay')
@@ -281,13 +316,21 @@ async function firstLaunch(page, diagnosis) {
   await page.shot('clash-offers-move')
   await page.click('Add key to Show keyboard shortcuts')
   await page.press(KEYS.newHelp)
+  // A removal is built from the keys the row shows, so the new key must show first, as a person would see it.
+  await page.shows('both keys', helpKeys(LABELS.help, LABELS.newHelp))
   await page.click(`Remove ${LABELS.help} from Show keyboard shortcuts`)
-  await page.shows('the rebound row', `[...document.querySelectorAll('.keyboard-command')].some((row) => row.textContent.startsWith('Show keyboard shortcuts${LABELS.newHelp}'))`)
+  await page.shows('the rebound row', helpKeys(LABELS.newHelp))
   await page.shot('rebound')
 }
 
-/** The same profile after a restart: only the new key opens the help. */
+/**
+ * The same profile after a restart: only the new key opens the help. Until main answers with the saved keymap the
+ * catalog keys are installed, so Settings (whose key did not change) must show the saved keys first.
+ */
 async function secondLaunch(page) {
+  await page.listening()
+  await page.press(KEYS.settings)
+  await page.shows('the saved keys in Settings', helpKeys(LABELS.newHelp))
   await page.press(KEYS.help)
   await delay(500)
   if (await page.evaluate(`Boolean(${HELP})`)) throw new Error('The removed key still opens the help after a restart')
@@ -296,8 +339,6 @@ async function secondLaunch(page) {
   await page.shot('help-after-restart')
   await page.press(KEYS.escape)
   await page.shows('the help closed', `!${HELP}`)
-  await page.press(KEYS.settings)
-  await page.shows('Settings', `document.getElementById('settings-keyboard')`)
   await page.click('Reset all keys')
   await page.shows('the confirmation', `${text('[role="dialog"]')}.includes('Reset all keys?')`)
   await page.shot('reset-all-confirmation')
@@ -315,6 +356,12 @@ async function main() {
   try {
     await withApp(session, firstLaunch)
     await withApp(session, secondLaunch)
+    for (const [index, experiment] of [earlyPress, earlyPress, earlyPress, quickRemove].entries()) {
+      const own = join(root, `experiment-${index}`)
+      mkdirSync(join(own, 'home'), { recursive: true })
+      writeFileSync(join(own, 'app.cjs'), wrapperSource())
+      await withApp({ ...session, root: own }, experiment)
+    }
   } catch (error) {
     problem = error instanceof Error ? error.message : String(error)
   } finally {
