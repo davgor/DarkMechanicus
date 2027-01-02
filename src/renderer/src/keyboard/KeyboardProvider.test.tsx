@@ -230,6 +230,41 @@ describe('KeyboardProvider: saving a keymap', () => {
   })
 })
 
+describe('KeyboardProvider: a first read that answers late', () => {
+  const rebound = toSavedKeymap({ 'settings.open': [keyChord('S', { ctrl: true, alt: true })] })
+  const older = toSavedKeymap({ 'settings.open': [keyChord('O', { ctrl: true, alt: true })] })
+
+  /** The provider with its first `getKeymap` held until `answer` is called. */
+  async function mountHeld(): Promise<{ backend: FakeBackend; answer(): Promise<void> }> {
+    const backend = new FakeBackend()
+    let release: () => void = () => undefined
+    vi.spyOn(backend.settings, 'getKeymap').mockReturnValueOnce(new Promise((resolve) => {
+      release = () => resolve({ ok: true, data: older })
+    }))
+    window.dm = backend
+    render(<KeyboardProvider><Saver /><Keys id="settings.open" /></KeyboardProvider>)
+    await settle()
+    return { backend, answer: () => act(async () => release()) }
+  }
+
+  it('does not replace the keymap a save installed', async () => {
+    const { answer } = await mountHeld()
+    await act(async () => void (await save(rebound)))
+    expect(hint('settings.open')).toBe('Ctrl+Alt+S')
+    await answer()
+    expect(hint('settings.open')).toBe('Ctrl+Alt+S')
+  })
+
+  it('is still installed after a refused save', async () => {
+    const { backend, answer } = await mountHeld()
+    backend.settings.failures.push({ code: 'invalid_input', message: 'Refused.' })
+    await act(async () => void (await save(rebound)))
+    expect(hint('settings.open')).toBe('Ctrl+,')
+    await answer()
+    expect(hint('settings.open')).toBe('Ctrl+Alt+O')
+  })
+})
+
 describe('useCommandKeys', () => {
   it('gives the default keys, a rebound command its saved keys, and none for a command without keys', async () => {
     const backend = new FakeBackend()

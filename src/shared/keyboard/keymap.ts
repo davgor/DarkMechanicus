@@ -13,7 +13,7 @@ import {
 } from './catalog'
 import { chordLabel, chordsEqual, isChordKey, keyChord, type KeyChord, type KeyboardSystem } from './chords'
 
-const MAX_BINDINGS_PER_COMMAND = 4
+export const MAX_BINDINGS_PER_COMMAND = 4
 
 /** Chords the system or the text fields own; a command may not take them. */
 const RESERVED: Readonly<Record<KeyboardSystem, readonly { chord: KeyChord; owner: string }[]>> = {
@@ -57,6 +57,13 @@ function reservedOwner(chord: KeyChord, system: KeyboardSystem): string | undefi
 /** Whether the chord holds Cmd, Ctrl or Alt; Shift alone is no modifier. */
 function hasModifier(chord: KeyChord): boolean {
   return chord.meta || chord.ctrl || chord.alt
+}
+
+/** Why no command may hold `chord` on `system`, whatever else is bound; undefined when one may. */
+function chordProblem(chord: KeyChord, system: KeyboardSystem): string | undefined {
+  const owner = reservedOwner(chord, system)
+  if (owner !== undefined) return `${chordLabel(chord, system)} is reserved for ${owner}.`
+  return hasModifier(chord) ? undefined : `${chordLabel(chord, system)} needs a modifier key (⌘, Ctrl or Alt).`
 }
 
 /** A command's saved keys: its chords, or null for no keys. */
@@ -105,7 +112,8 @@ interface ReadKeymapResult {
 /**
  * Reads a stored keymap leniently, entry by entry: a valid command keeps its chords (or null, no keys), an unknown id
  * is dropped, and a chord list that is malformed, or holds a chord that is reserved on `system` or has no modifier,
- * falls back to that command's catalog keys. Each dropped entry is named in `problems`. A value that is not a saved keymap at all gives no overrides.
+ * falls back to that command's catalog keys. Each dropped entry is named in `problems` with the reason. A value that is
+ * not a saved keymap at all gives no overrides.
  */
 export function readSavedKeymap(stored: unknown, system: KeyboardSystem): ReadKeymapResult {
   const envelope = storedKeymapSchema.safeParse(stored)
@@ -120,8 +128,13 @@ export function readSavedKeymap(stored: unknown, system: KeyboardSystem): ReadKe
       continue
     }
     const keys = savedKeysSchema.safeParse(value)
-    if (!keys.success || keys.data?.some((chord) => !hasModifier(chord) || reservedOwner(chord, system) !== undefined)) {
+    if (!keys.success) {
       problems.push(`The stored keys for '${id}' are malformed; its default keys are used.`)
+      continue
+    }
+    const refused = keys.data?.map((chord) => chordProblem(chord, system)).find((problem) => problem !== undefined)
+    if (refused !== undefined) {
+      problems.push(`The stored keys for '${id}' cannot be used; its default keys are used. ${refused}`)
       continue
     }
     overrides[id] = keys.data
@@ -166,11 +179,8 @@ export function bindingProblem(
   bindings: KeyBindings,
   system: KeyboardSystem
 ): string | undefined {
-  const owner = reservedOwner(chord, system)
-  if (owner !== undefined) return `${chordLabel(chord, system)} is reserved for ${owner}.`
-  if (!hasModifier(chord)) {
-    return `${chordLabel(chord, system)} needs a modifier key (⌘, Ctrl or Alt).`
-  }
+  const problem = chordProblem(chord, system)
+  if (problem !== undefined) return problem
   const holder = KEYBOARD_COMMANDS.find(
     (command) => command.id !== id && bindings[command.id].some((bound) => chordsEqual(bound, chord))
   )
