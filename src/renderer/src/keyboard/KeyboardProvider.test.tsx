@@ -185,8 +185,10 @@ describe('KeyboardProvider: keymap and registration', () => {
     expect(first).not.toHaveBeenCalled()
   })
 
-  it('refuses to register a command outside a KeyboardProvider', () => {
+  it('refuses to register a command, read its keys or save a keymap outside a KeyboardProvider', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    expect(() => render(<Keys id="settings.open" />)).toThrow("useCommandKeys('settings.open') needs a KeyboardProvider above it.")
+    expect(() => render(<Saver />)).toThrow('useSaveKeymap needs a KeyboardProvider above it.')
     expect(() => render(<Command id="settings.open" run={vi.fn()} />)).toThrow("useCommand('settings.open') needs a KeyboardProvider above it.")
   })
 })
