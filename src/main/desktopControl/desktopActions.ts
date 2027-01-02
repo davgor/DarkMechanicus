@@ -103,14 +103,19 @@ export function createDesktopActions({ control, helper, sessions }: DesktopActio
       assertTurn()
       const data = await turn.request(cmd, args)
       assertTurn()
+      context.assertActive()
       return data
     }
     switch (operation.op) {
       case 'computer_screenshot': {
         const { frame, reply } = await screenshot(ask, operation.args.area ?? 'window')
-        frames.set(turn, frame)
-        sessions.addComputerScreen(context.binding.chatId, Buffer.from(reply.image, 'base64'))
-        return reply
+        // Only an image its caller still waits for: the chat clicks by the last one it got.
+        return context.publish(() => {
+          assertTurn()
+          frames.set(turn, frame)
+          sessions.addComputerScreen(context.binding.chatId, Buffer.from(reply.image, 'base64'))
+          return reply
+        })
       }
       case 'computer_type': return { acted: true, ...await ask('type', { text: operation.args.text.replace(/\r\n?/g, '\n') }) }
       case 'computer_key': return { acted: true, ...await ask('key', { codes: keyCodes(operation.args.keys) ?? [] }) }

@@ -23,15 +23,20 @@ export async function desktopActionsRig(helper: DesktopHelper) {
     control: { owner: () => state.owner }, helper: () => state.helper,
     sessions: { addComputerScreen: (chatId, bytes) => { screens.push({ chatId, bytes }); return true } }
   })
-  const dispatch: NamingDispatcher = (operation, context) => operation.op === 'name_chat' ? { applied: true } : actions(operation, context)
+  /** The operations that ended, or whose caller went away, in that order. */
+  const ended: string[] = []
+  const dispatch: NamingDispatcher = (operation, context) => {
+    context.signal.addEventListener('abort', () => { ended.push(operation.op) })
+    return operation.op === 'name_chat' ? { applied: true } : actions(operation, context)
+  }
   const pipe = await createControlPipe({
     dispatch,
     authorize: (token) => ({ ...CALLERS[token as keyof typeof CALLERS], grantId: token, generation: 'g1', signal: new AbortController().signal, assertCurrent: () => {} })
   })
   return {
-    state, screens,
-    send: (caller: keyof typeof CALLERS, operation: NamingOperation): Promise<NamingReply> =>
-      createDesktopClient({ env: { DM_DESKTOP_PIPE: pipe.address, DM_SESSION_TOKEN: caller } }).request(operation),
+    state, screens, ended,
+    send: (caller: keyof typeof CALLERS, operation: NamingOperation, signal?: AbortSignal): Promise<NamingReply> =>
+      createDesktopClient({ env: { DM_DESKTOP_PIPE: pipe.address, DM_SESSION_TOKEN: caller } }).request(operation, { signal }),
     close: () => pipe.close()
   }
 }

@@ -105,6 +105,26 @@ describe('control that ends during an operation', () => {
     expect(await shot).toMatchObject(refused('computer_off'))
     expect(r.screens).toEqual([])
   })
+
+  it('a cancelled screenshot changes neither the coordinates nor the card', async () => {
+    const data = { screenshot: SCREENSHOT }
+    const r = await rigged(data)
+    await r.send('a', { op: 'computer_screenshot', args: {} })
+    data.screenshot = { ...SCREENSHOT, width: 800, screen: { x: 0, y: 0, width: 800, height: 600 } }
+    let finish = (): void => {}
+    r.gates.push(new Promise((resolve) => { finish = resolve }))
+    const caller = new AbortController()
+    const shot = r.send('a', { op: 'computer_screenshot', args: {} }, caller.signal)
+    await vi.waitFor(() => expect(r.requests).toHaveLength(2))
+    caller.abort()
+    expect(await shot).toMatchObject(refused('cancelled'))
+    // Main has seen the caller leave, while the helper is still at work.
+    await vi.waitFor(() => expect(r.ended).toHaveLength(2))
+    finish()
+    await r.send('a', { op: 'computer_click', args: { x: 100, y: 200 } })
+    expect(r.requests.at(-1)).toEqual({ cmd: 'click', args: { x: -1079, y: 441, button: 'left', count: 1 } })
+    expect(r.screens).toHaveLength(1)
+  })
 })
 
 describe('what the helper is asked', () => {
