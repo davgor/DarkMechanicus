@@ -63,6 +63,9 @@ describe('isDirty', () => {
     expect(isDirty(settings(), base)).toBe(false)
     const changes: ((form: NotificationSettings) => void)[] = [
       (form) => (form.events.run_stalled = false),
+      (form) => (form.events.card_review = false),
+      (form) => (form.events.retries_exhausted = false),
+      (form) => (form.events.agent_notice = false),
       (form) => (form.sound = false),
       (form) => (form.whenFocused = 'notify'),
       (form) => (form.arbitration.enabled = false),
@@ -91,6 +94,7 @@ describe('validForm', () => {
   it('returns the full object for a valid form', () => {
     const form = settings()
     form.arbitration.alwaysAsk = fifty
+    form.events = { ...form.events, card_review: false, retries_exhausted: false, agent_notice: false }
     expect(validForm(form)).toEqual(form)
   })
 })

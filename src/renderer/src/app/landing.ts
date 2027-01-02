@@ -64,11 +64,16 @@ interface SourceFileLanding {
   absolutePath: string
 }
 
-export type Landing = EpicLanding | ThreadLandingRequest | SourceFileLanding
+/** Show Settings at its Notifications & approvals section (the sidebar footer's Notifications link). */
+interface NotificationSettingsLanding {
+  kind: 'notificationSettings'
+}
+
+export type Landing = EpicLanding | ThreadLandingRequest | SourceFileLanding | NotificationSettingsLanding
 
 /** The request for the epic that is shown: only an epic request that names that epic. The same object, so views tell requests apart by identity. */
 export function epicLandingFor(landing: Landing | null, epicId: string): EpicLanding | null {
-  return landing !== null && landing.kind !== 'thread' && landing.kind !== 'sourceFile' && landing.epicId === epicId ? landing : null
+  return landing !== null && 'epicId' in landing && landing.epicId === epicId ? landing : null
 }
 
 /** The request for the chat that is shown: only a thread request that names that chat. */

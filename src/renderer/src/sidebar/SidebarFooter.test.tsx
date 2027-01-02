@@ -38,6 +38,7 @@ function renderFooter(options: Options): Calls {
       metricsOpen={false}
       onOpenMetrics={() => undefined}
       settingsOpen={false}
+      onOpenNotifications={() => undefined}
       onOpenSettings={() => undefined}
       onFlush={() => {
         calls.flush += 1
@@ -187,6 +188,7 @@ function renderMetricsLink(options: { ready: boolean; open: boolean }): { opened
         calls.opened += 1
       }}
       settingsOpen={false}
+      onOpenNotifications={() => undefined}
       onOpenSettings={() => undefined}
       onFlush={() => undefined}
       onReconcile={() => undefined}
@@ -265,6 +267,7 @@ function renderSettingsLink(open: boolean): { opened: number } {
       metricsOpen={false}
       onOpenMetrics={() => undefined}
       settingsOpen={open}
+      onOpenNotifications={() => undefined}
       onOpenSettings={() => {
         calls.opened += 1
       }}
