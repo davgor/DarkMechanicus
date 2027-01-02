@@ -55,31 +55,35 @@ const serviceOf = (terminal: Terminal): DecorationService =>
 /** The decorations xterm holds. */
 const held = (terminal: Terminal): HeldDecoration[] => [...serviceOf(terminal).decorations]
 
+/** The rows of the unwrapped line that starts at `line`. */
+function wrappedRows(terminal: Terminal, line: number): { line: number; text: string }[] {
+  const buffer = terminal.buffer.active
+  const rows = [{ line, text: buffer.getLine(line)!.translateToString(true) }]
+  for (let at = line + 1; at < buffer.length && buffer.getLine(at)!.isWrapped; at++) {
+    rows.push({ line: at, text: buffer.getLine(at)!.translateToString(true) })
+  }
+  return rows
+}
+
 /**
  * The cells of every email on the visible rows, as [line, column], read from the buffer alone: wrapped rows are joined,
- * and every character here takes one cell.
+ * and every character here takes one cell of a row that is full up to its last.
  */
 function emailCells(terminal: Terminal): [number, number][] {
-  const buffer = terminal.buffer.active
+  const { length, viewportY } = terminal.buffer.active
   const cells: [number, number][] = []
-  for (let line = 0; line < buffer.length; ) {
-    const rows: { line: number; text: string }[] = []
-    do {
-      rows.push({ line, text: buffer.getLine(line)!.translateToString(true) })
-      line++
-    } while (line < buffer.length && buffer.getLine(line)!.isWrapped)
-    const text = rows.map((row) => row.text).join('')
-    for (const match of text.matchAll(EMAIL)) {
+  for (let line = 0; line < length; ) {
+    const rows = wrappedRows(terminal, line)
+    const starts = rows.map((_, index) => rows.slice(0, index).reduce((sum, row) => sum + row.text.length, 0))
+    for (const match of rows.map((row) => row.text).join('').matchAll(EMAIL)) {
       for (let at = match.index; at < match.index + match[0].length; at++) {
-        let row = 0
-        let column = at
-        while (column >= rows[row]!.text.length) column -= rows[row++]!.text.length
-        const shown = rows[row]!.line
-        if (shown >= buffer.viewportY && shown < buffer.viewportY + terminal.rows) cells.push([shown, column])
+        const row = starts.findLastIndex((start) => start <= at)
+        cells.push([rows[row]!.line, at - starts[row]!])
       }
     }
+    line += rows.length
   }
-  return cells
+  return cells.filter(([line]) => line >= viewportY && line < viewportY + terminal.rows)
 }
 
 /** What of the screen is wrong: each email cell xterm would draw readable, and each dead decoration it holds. */

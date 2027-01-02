@@ -316,9 +316,7 @@ export function useTerminal({ folder, chatId, agent, kit, scheduler }: UseTermin
         setBackground(frame)
         setPhase(RUNNING)
       },
-      (error: unknown) => {
-        if (!gone) setPhase({ state: 'failed', message: error instanceof Error ? error.message : String(error) })
-      }
+      (error: unknown) => void (gone || setPhase({ state: 'failed', message: error instanceof Error ? error.message : String(error) }))
     )
     return () => {
       gone = true

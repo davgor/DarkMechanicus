@@ -143,6 +143,31 @@ async function shot(session, name) {
   return name
 }
 
+/** The PNG predictor of a byte from its left, upper and upper-left neighbors. */
+function paeth(left, up, corner) {
+  const toLeft = Math.abs(up - corner)
+  const toUp = Math.abs(left - corner)
+  const toCorner = Math.abs(left + up - 2 * corner)
+  if (toLeft <= toUp && toLeft <= toCorner) return left
+  return toUp <= toCorner ? up : corner
+}
+
+/** Undoes the row filters of a PNG's inflated data: each row is a filter byte and `stride` bytes. */
+function unfilter(raw, { height, stride, bytes }) {
+  const data = Buffer.alloc(stride * height)
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)]
+    for (let x = 0; x < stride; x++) {
+      const at = y * stride + x
+      const left = x >= bytes ? data[at - bytes] : 0
+      const up = y > 0 ? data[at - stride] : 0
+      const corner = x >= bytes && y > 0 ? data[at - stride - bytes] : 0
+      data[at] = (raw[at + y + 1] + [0, left, up, (left + up) >> 1, paeth(left, up, corner)][filter]) & 0xff
+    }
+  }
+  return data
+}
+
 /** The pixels of a PNG as Chromium writes one: 8 bits a channel, RGB or RGBA, not interlaced. */
 function decodePng(file) {
   const png = readFileSync(file)
@@ -152,21 +177,9 @@ function decodePng(file) {
   for (let at = 8; at < png.length; at += png.readUInt32BE(at) + 12) {
     if (png.toString('latin1', at + 4, at + 8) === 'IDAT') parts.push(png.subarray(at + 8, at + 8 + png.readUInt32BE(at)))
   }
-  const raw = inflateSync(Buffer.concat(parts))
   const bytes = header.color === 6 ? 4 : 3
   const stride = header.width * bytes
-  const data = Buffer.alloc(stride * header.height)
-  for (let y = 0; y < header.height; y++) {
-    const filter = raw[y * (stride + 1)]
-    for (let x = 0; x < stride; x++) {
-      const left = x >= bytes ? data[y * stride + x - bytes] : 0
-      const up = y > 0 ? data[(y - 1) * stride + x] : 0
-      const corner = x >= bytes && y > 0 ? data[(y - 1) * stride + x - bytes] : 0
-      const paeth = Math.abs(up - corner) <= Math.abs(left - corner) && Math.abs(up - corner) <= Math.abs(left + up - 2 * corner) ? left : Math.abs(left - corner) <= Math.abs(left + up - 2 * corner) ? up : corner
-      data[y * stride + x] = (raw[y * (stride + 1) + 1 + x] + [0, left, up, (left + up) >> 1, paeth][filter]) & 0xff
-    }
-  }
-  return { width: header.width, bytes, stride, data }
+  return { width: header.width, bytes, stride, data: unfilter(inflateSync(Buffer.concat(parts)), { height: header.height, stride, bytes }) }
 }
 
 /** Whether the page rectangle is one color in the image, two pixels in from its edges: a cover, or empty cells. */
