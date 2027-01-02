@@ -350,6 +350,18 @@ The light theme (`:root[data-theme='light']` in `styles.css`) overrides every co
 | `--chamber-stasis-ink` | `#cfe6f5` |
 | `--shrine-canvas` | `#fff` |
 
+### Own themes (DM-1358)
+
+A person's own theme is four colors (background, text, accent, primary) on a dark or light base. `deriveTheme` (`src/shared/desktop/themeDerivation.ts`) works out every color token the base declares:
+
+- **Surfaces and lines** step from the background as far as the base's own do, in the background's hue. **Text greys** sit as far between background and text as the base's do. Titles (`--ink-display`) take the accent's hue.
+- **`--accent`, `--primary` and `--ring`** are the person's colors. The primary button stays light ink on a deep fill, so a pale primary darkens; the danger button keeps the opposite polarity.
+- **States, tones, diff tints and terminal colors** start at the base's values.
+- A token that misses a contrast pair moves in OKLCH lightness only, no further than it must, and the move is listed. An own theme is held to every pair of sections 5.1–5.5 and 5.7 on either base, so in a dark own theme ANSI black and bright black also read at 4.5:1.
+- A color that is the background again, or a background no text can read on, is a fault, and the theme is refused with the failing pair named.
+
+The base values live as data in `src/shared/desktop/baseTokens.ts`, which `theme.contrast.test.ts` holds equal to `styles.css`: a token change edits both, and this doc.
+
 ## 4. Collision rules
 
 Hue (h) and lightness (L) are OKLCH. ΔE is the OKLab distance: about 0.02 is just noticeable, and above 0.1 is clearly different. Every state is always shown with its text label (the existing rule in `epic/tones.css`), so color is never the only cue.
@@ -405,7 +417,7 @@ Values are rounded to two decimals, and bold marks a failing value. The smallest
 
 **Thresholds:** 4.5:1 for body text and state labels; 3:1 for `--faint` (decorative) and for non-text indicators (`--ring`, edges).
 
-`theme.contrast.test.ts` enforces every pair in 5.1–5.5 on both themes, and holds the light ratios in 5.7 to what it computes. The pairs in 5.6 are recommended checks.
+`theme.contrast.test.ts` enforces every pair in 5.1–5.5 on both themes, and holds the light ratios in 5.7 to what it computes. The pair list and the math are in `src/shared/desktop/contrast.ts`, which `deriveTheme` shares. The pairs in 5.6 are recommended checks.
 
 ### 5.1 Text on surfaces (min 4.5; `--faint` min 3)
 

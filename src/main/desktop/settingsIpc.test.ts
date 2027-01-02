@@ -179,8 +179,8 @@ describe('settings IPC answers', () => {
 describe('settings IPC appearance', () => {
   it('reads Antics on by default, saves a valid choice and answers it, never asking to confirm', async () => {
     const { settings, confirm, invoke } = rig()
-    expect(await invoke('settings:getAppearance', TRUSTED, { version: 1, backdrop: 'gradient' })).toEqual({ ok: true, data: DEFAULT_APPEARANCE_SETTINGS })
-    const gradient = { version: 1, backdrop: 'gradient' }
+    const gradient = { ...DEFAULT_APPEARANCE_SETTINGS, backdrop: 'gradient' }
+    expect(await invoke('settings:getAppearance', TRUSTED, gradient)).toEqual({ ok: true, data: DEFAULT_APPEARANCE_SETTINGS })
     expect(await invoke('settings:setAppearance', TRUSTED, gradient, DEFAULT_APPEARANCE_SETTINGS)).toEqual({ ok: true, data: gradient })
     expect(settings.appearance()).toEqual(gradient)
     expect(confirm).not.toHaveBeenCalled()
@@ -188,7 +188,13 @@ describe('settings IPC appearance', () => {
 
   it('refuses an invalid shape as invalid_input and keeps the setting', async () => {
     const { settings, invoke, onUnexpectedError } = rig()
-    for (const next of [{ version: 1, backdrop: 'video' }, { version: 1, backdrop: 'gradient', extra: true }, { backdrop: 'gradient' }, 'gradient']) {
+    for (const next of [
+      { ...DEFAULT_APPEARANCE_SETTINGS, backdrop: 'video' },
+      { ...DEFAULT_APPEARANCE_SETTINGS, extra: true },
+      { version: 1, backdrop: 'gradient' },
+      { backdrop: 'gradient' },
+      'gradient'
+    ]) {
       expect(await invoke('settings:setAppearance', TRUSTED, next)).toMatchObject({ ok: false, error: { code: 'invalid_input' } })
     }
     expect(settings.appearance()).toEqual(DEFAULT_APPEARANCE_SETTINGS)

@@ -27,8 +27,11 @@ import {
 import {
   appearanceSettingsSchema,
   DEFAULT_APPEARANCE_SETTINGS,
+  isKnownTheme,
+  OWN_THEME_LIMIT,
   type AppearanceSettings
 } from '../../shared/desktop/appearanceSettings'
+import { deriveTheme, ownThemeSchema, type OwnTheme } from '../../shared/desktop/themeDerivation'
 import {
   bindingProblem,
   readSavedKeymap,
@@ -59,7 +62,10 @@ export interface AppSettings {
   onChange(listener: (settings: NotificationSettings) => void): () => void
   /** The Appearance settings, read from the cache (loaded from the database on first use). Frozen. */
   appearance(): AppearanceSettings
-  /** Validates `next` strictly (`invalid_input`) and saves it; no confirmation, as it loosens nothing. */
+  /**
+   * Validates `next` strictly, refuses an own theme `deriveTheme` finds a fault in (`invalid_input` in the fault's
+   * words) and saves it; no confirmation, as it loosens no security setting.
+   */
   setAppearance(next: unknown): AppearanceSettings
   /** The saved keyboard keymap (command ids to their chords, or null for no keys; the overrides), from the cache. */
   keymap(): SavedKeymap
@@ -130,17 +136,21 @@ function appearanceStore(deps: AppSettingsDeps): Pick<AppSettings, 'appearance' 
   let appearance: AppearanceSettings | undefined
   return {
     appearance: () => {
-      appearance ??= Object.freeze(readStoredAppearance(deps))
+      appearance ??= frozenAppearance(readStoredAppearance(deps))
       return appearance
     },
     setAppearance: (next) => {
       const parsed = parseInput(appearanceSettingsSchema, next, 'appearance settings')
+      for (const theme of parsed.ownThemes) {
+        const { faults } = deriveTheme(theme)
+        if (faults.length > 0) throw new DomainError('invalid_input', `The theme "${theme.name}" cannot be used. ${faults.join(' ')}`)
+      }
       deps.db.run(
         'INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
         APPEARANCE_KEY,
         JSON.stringify(parsed)
       )
-      appearance = Object.freeze(parsed)
+      appearance = frozenAppearance(parsed)
       return appearance
     }
   }
@@ -250,9 +260,14 @@ function lenientArbitration(stored: unknown): NotificationSettings['arbitration'
   return { enabled: false, alwaysAsk, autoHandleNotes: notes.success ? notes.data : '' }
 }
 
+/** The Appearance settings before themes: read as version 2 with the new defaults. */
+const appearanceV1Schema = z.strictObject({ version: z.literal(1), backdrop: appearanceSettingsSchema.shape.backdrop })
+
 /**
  * The stored Appearance settings, read leniently like the notification settings: nothing stored (a profile from before
- * the Appearance settings), text that is not a JSON object, or a missing or invalid backdrop takes the default, Antics on.
+ * the Appearance settings) or text that is not a JSON object gives the defaults, a version 1 value keeps its backdrop,
+ * and each missing or invalid part of any other value takes its default. An own theme that no longer derives without a
+ * fault is left out, so every theme read here can be painted and saved again.
  */
 function readStoredAppearance(deps: AppSettingsDeps): AppearanceSettings {
   const row = deps.db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', APPEARANCE_KEY)
@@ -264,15 +279,52 @@ function readStoredAppearance(deps: AppSettingsDeps): AppearanceSettings {
     deps.logger.warn('The stored appearance settings are unreadable; using the defaults.', error)
     return DEFAULT_APPEARANCE_SETTINGS
   }
+  const v1 = appearanceV1Schema.safeParse(stored)
+  if (v1.success) return { ...DEFAULT_APPEARANCE_SETTINGS, backdrop: v1.data.backdrop }
   const strict = appearanceSettingsSchema.safeParse(stored)
-  if (strict.success) return strict.data
+  if (strict.success && strict.data.ownThemes.every(isUsable)) return strict.data
   deps.logger.warn('Parts of the stored appearance settings were invalid or missing and took their defaults.')
   return lenientAppearance(stored)
 }
 
+function isUsable(theme: OwnTheme): boolean {
+  return deriveTheme(theme).faults.length === 0
+}
+
 function lenientAppearance(stored: Record<string, unknown>): AppearanceSettings {
-  const backdrop = appearanceSettingsSchema.shape.backdrop.safeParse(stored.backdrop)
-  return { version: 1, backdrop: backdrop.success ? backdrop.data : DEFAULT_APPEARANCE_SETTINGS.backdrop }
+  const defaults = DEFAULT_APPEARANCE_SETTINGS
+  const { backdrop, theme, privateDetails } = appearanceSettingsSchema.shape
+  const ownThemes = lenientOwnThemes(stored.ownThemes)
+  const chosen = theme.safeParse(stored.theme).data ?? defaults.theme
+  return {
+    version: 2,
+    backdrop: backdrop.safeParse(stored.backdrop).data ?? defaults.backdrop,
+    theme: isKnownTheme(chosen, ownThemes) ? chosen : defaults.theme,
+    ownThemes,
+    privateDetails: privateDetails.safeParse(stored.privateDetails).data ?? defaults.privateDetails
+  }
+}
+
+/** The stored own themes that parse and derive without a fault, the first of each id, up to the limit. */
+function lenientOwnThemes(stored: unknown): OwnTheme[] {
+  const byId = new Map<string, OwnTheme>()
+  for (const entry of Array.isArray(stored) ? stored : []) {
+    if (byId.size === OWN_THEME_LIMIT) break
+    const theme = ownThemeSchema.safeParse(entry).data
+    if (theme !== undefined && !byId.has(theme.id) && isUsable(theme)) byId.set(theme.id, theme)
+  }
+  return [...byId.values()]
+}
+
+/** A deeply frozen copy, like `frozen` below. */
+function frozenAppearance(settings: AppearanceSettings): AppearanceSettings {
+  const copy = structuredClone(settings)
+  for (const theme of copy.ownThemes) {
+    Object.freeze(theme.colors)
+    Object.freeze(theme)
+  }
+  Object.freeze(copy.ownThemes)
+  return Object.freeze(copy)
 }
 
 /** A deeply frozen copy, so no consumer can change the cache (or the shared defaults) in place. */

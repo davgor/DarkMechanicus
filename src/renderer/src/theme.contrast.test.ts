@@ -2,24 +2,28 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { BASE_TOKENS } from '../../shared/desktop/baseTokens'
+import {
+  ANSI_TOKENS,
+  ART_TOKENS,
+  checkRatio,
+  contrastFailures,
+  contrastRatio,
+  describeCheck,
+  LIGHT_CHECKS,
+  over,
+  PALETTE_CHECKS,
+  parseColor,
+  type Rgba
+} from '../../shared/desktop/contrast'
 
 const RENDERER_DIR = fileURLToPath(new URL('.', import.meta.url))
 const STYLES = readFileSync(join(RENDERER_DIR, 'styles.css'), 'utf8')
 const PALETTE_DOC = readFileSync(join(RENDERER_DIR, '..', '..', '..', 'docs', 'design', 'palette.md'), 'utf8')
 
-/** An sRGB color: 0–255 channels, 0–1 alpha. */
-interface Rgba {
-  r: number
-  g: number
-  b: number
-  a: number
-}
-
 const COMMENT = /\/\*[\s\S]*?\*\//g
 const DECLARATION = /(--[\w-]+)\s*:\s*([^;]+);/g
 const COLOR_VALUE = /^(#|(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\()/i
-const HEX = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i
-const RGBA = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/i
 const DOC_TOKEN_ROW = /^\|\s*`(--[\w-]+)`[^|]*\|[^|]*\|\s*`([^`]+)`/
 
 /** The dark Mechanicus `:root` block, and the light theme's `:root[data-theme='light']` block. */
@@ -73,147 +77,6 @@ function lightDocTokens(markdown: string): Record<string, string> {
     .filter((row): row is RegExpExecArray => row !== null)
   return Object.fromEntries(rows.map(([, name, value]) => [name, normalizeColor(value)]))
 }
-
-/** `#rrggbb`, `rgb()` or `rgba()`; anything else, including `var()`, is not a color this guard can measure. */
-function parseColor(value: string | undefined): Rgba | undefined {
-  const hex = HEX.exec(value?.trim() ?? '')
-  if (hex) return { r: parseInt(hex[1], 16), g: parseInt(hex[2], 16), b: parseInt(hex[3], 16), a: 1 }
-  const rgba = RGBA.exec(value?.trim() ?? '')
-  if (rgba) return { r: Number(rgba[1]), g: Number(rgba[2]), b: Number(rgba[3]), a: rgba[4] === undefined ? 1 : Number(rgba[4]) }
-  return undefined
-}
-
-/** `top` painted over the opaque color `bottom` (source-over, in sRGB as browsers blend). */
-function over(top: Rgba, bottom: Rgba): Rgba {
-  const blend = (t: number, b: number): number => t * top.a + b * (1 - top.a)
-  return { r: blend(top.r, bottom.r), g: blend(top.g, bottom.g), b: blend(top.b, bottom.b), a: 1 }
-}
-
-/** WCAG 2.x relative luminance. */
-function luminance({ r, g, b }: Rgba): number {
-  const linear = (channel: number): number => {
-    const c = channel / 255
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
-  }
-  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-}
-
-/** WCAG 2.x contrast ratio of two opaque colors, from 1 to 21. */
-function contrastRatio(a: Rgba, b: Rgba): number {
-  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x)
-  return (light + 0.05) / (dark + 0.05)
-}
-
-/** One pair from the palette doc's contrast tables. */
-interface ContrastCheck {
-  /** The text or indicator token. */
-  fg: string
-  /** What it sits on, bottom layer first. The first is an opaque surface; translucent tokens above it are composited. */
-  bg: string[]
-  /** The foreground's own tint at this opacity, laid over `bg` first, as inside a state pill. */
-  tint?: number
-  min: number
-}
-
-function describeCheck({ fg, bg, tint }: ContrastCheck): string {
-  const below = [...bg].reverse().join(' over ')
-  return tint === undefined ? `${fg} on ${below}` : `${fg} in its ${Math.round(tint * 100)}% tint over ${below}`
-}
-
-/** The contrast ratio of one check against the tokens, or why it cannot be measured. */
-function checkRatio(tokens: Record<string, string>, check: ContrastCheck): number | string {
-  const missing = [check.fg, ...check.bg].find((token) => parseColor(tokens[token]) === undefined)
-  if (missing) return `${missing} is not a color token`
-  const [surface, ...layers] = check.bg.map((token) => parseColor(tokens[token]) as Rgba)
-  if (surface.a !== 1) return `${check.bg[0]} is translucent; name the surface under it`
-  const fg = parseColor(tokens[check.fg]) as Rgba
-  const ground = layers.reduce((below, layer) => over(layer, below), surface)
-  const tinted = check.tint === undefined ? ground : over({ ...fg, a: check.tint }, ground)
-  return contrastRatio(over(fg, tinted), tinted)
-}
-
-/** Measures one check against the tokens; returns why it fails, or undefined when it passes. */
-function checkFailure(tokens: Record<string, string>, check: ContrastCheck): string | undefined {
-  const ratio = checkRatio(tokens, check)
-  if (typeof ratio === 'string') return `${describeCheck(check)}: ${ratio}`
-  return ratio >= check.min ? undefined : `${describeCheck(check)}: ${ratio.toFixed(2)} (needs ${check.min})`
-}
-
-/** Every check the tokens fail, in order. */
-function contrastFailures(tokens: Record<string, string>, checks: ContrastCheck[]): string[] {
-  return checks.map((check) => checkFailure(tokens, check)).filter((failure): failure is string => failure !== undefined)
-}
-
-const TEXT_SURFACES = ['--bg', '--panel', '--panel-2', '--sidebar']
-const TEXT_TOKENS = ['--ink', '--ink-2', '--muted', '--ink-soft', '--ink-display', '--accent']
-const STATE_TOKENS = [
-  '--st-accepted',
-  '--st-review',
-  '--st-running',
-  '--st-ready',
-  '--st-waiting',
-  '--st-failed',
-  '--st-blocked',
-  '--attention'
-]
-const RING_SURFACES = ['--bg', '--panel', '--panel-2', '--panel-3', '--sidebar', '--node-bg']
-const BODY = 4.5
-const NON_TEXT = 3
-
-/** Every pair and threshold in sections 5.1 to 5.5 of docs/design/palette.md. The 5.6 checks are advisory. */
-const PALETTE_CHECKS: ContrastCheck[] = [
-  // 5.1 Text on surfaces; --faint is decorative.
-  ...TEXT_TOKENS.flatMap((fg) => TEXT_SURFACES.map((surface) => ({ fg, bg: [surface], min: BODY }))),
-  ...TEXT_SURFACES.map((surface) => ({ fg: '--faint', bg: [surface], min: NON_TEXT })),
-  // 5.2 State labels: on a panel, on a graph node card, and inside the pill's 12% tint over a panel.
-  ...STATE_TOKENS.flatMap((fg) => [
-    { fg, bg: ['--panel'], min: BODY },
-    { fg, bg: ['--node-bg'], min: BODY },
-    { fg, bg: ['--panel'], tint: 0.12, min: BODY }
-  ]),
-  // 5.3 Text on fills.
-  { fg: '--accent-ink', bg: ['--accent'], min: BODY },
-  { fg: '--danger-ink', bg: ['--danger'], min: BODY },
-  { fg: '--primary-ink', bg: ['--primary'], min: BODY },
-  { fg: '--primary-ink', bg: ['--primary-hover'], min: BODY },
-  { fg: '--danger-ink', bg: ['--btn-danger-hover'], min: BODY },
-  { fg: '--ink', bg: ['--sidebar', '--primary-soft'], min: BODY },
-  { fg: '--ink', bg: ['--panel', '--primary-soft'], min: BODY },
-  // 5.4 The crimson ring is a non-text indicator.
-  ...RING_SURFACES.map((surface) => ({ fg: '--ring', bg: [surface], min: NON_TEXT })),
-  // 5.5 Other tones.
-  { fg: '--tone-edited', bg: ['--panel'], min: BODY },
-  { fg: '--tone-ok', bg: ['--panel'], min: BODY },
-  { fg: '--accent', bg: ['--panel', '--accent-soft'], min: BODY },
-  { fg: '--lens', bg: ['--sidebar'], min: BODY },
-  // Diff view: text and gutter on each line tint, and the code surface.
-  ...['--diff-add-bg', '--diff-del-bg', '--diff-hunk-bg', '--code-bg'].map((surface) => ({ fg: '--ink', bg: [surface], min: BODY })),
-  ...['--diff-add-bg', '--diff-del-bg', '--diff-hunk-bg', '--code-bg'].map((surface) => ({ fg: '--diff-gutter-ink', bg: [surface], min: BODY })),
-  { fg: '--diff-add-ink', bg: ['--diff-add-bg'], min: BODY },
-  { fg: '--diff-del-ink', bg: ['--diff-del-bg'], min: BODY }
-]
-
-/** Solid black as a pseudo-token: no pixel of the Antics art is darker, so a light tint that passes over it always passes. */
-const BLACK_ART = '--black-art'
-const ANSI_COLORS = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white']
-const ANSI_TOKENS = [...ANSI_COLORS.map((name) => `--term-${name}`), ...ANSI_COLORS.map((name) => `--term-bright-${name}`)]
-
-/** The text pairs only the light theme has to prove here: sceneContrast.test.ts and styles.test.ts measure the dark glass. */
-const LIGHT_CHECKS: ContrastCheck[] = [
-  // Danger text, which the light theme splits from the pale danger fill.
-  ...TEXT_SURFACES.map((surface) => ({ fg: '--danger-text', bg: [surface], min: BODY })),
-  // Antics: the panes and menus over the scene, and the speech bubble in it.
-  ...['--glass-bg-pane-antics', '--glass-bg-strong'].flatMap((tint) =>
-    ['--ink', '--muted', '--accent'].map((fg) => ({ fg, bg: [BLACK_ART, tint], min: BODY }))
-  ),
-  ...['--ink', '--muted'].map((fg) => ({ fg, bg: ['--antics-bubble'], min: BODY })),
-  // The gradient backdrop: each glass tint where both glows overlap at full strength.
-  ...['--glass-bg', '--glass-bg-pane'].flatMap((tint) =>
-    ['--ink', '--muted'].map((fg) => ({ fg, bg: ['--bg', '--glow-crimson', '--glow-brass', tint], min: BODY }))
-  ),
-  // Chat terminals: every ANSI color as text on the terminal's background.
-  ...ANSI_TOKENS.map((fg) => ({ fg, bg: ['--code-bg'], min: BODY }))
-]
 
 /** The rows of the light contrast tables (section 5.7) of the palette doc, as `[pair, min, ratio]`. */
 function lightDocRatios(markdown: string): string[][] {
@@ -293,13 +156,18 @@ describe('the Mechanicus palette in styles.css', () => {
     expect(colorTokens(STYLES)).toEqual(doc)
   })
 
+  it('matches the shared base tokens an own theme starts from, in both themes', () => {
+    expect(colorTokens(STYLES)).toEqual(BASE_TOKENS.dark)
+    expect(colorTokens(STYLES, LIGHT_BLOCK)).toEqual(BASE_TOKENS.light)
+  })
+
   it('meets every contrast pair and threshold in sections 5.1 to 5.5 of the palette doc', () => {
     expect(contrastFailures(rootTokens(STYLES), PALETTE_CHECKS)).toEqual([])
   })
 })
 
 describe('the light theme in styles.css', () => {
-  const light: Record<string, string> = { ...rootTokens(STYLES, LIGHT_BLOCK), [BLACK_ART]: '#000000' }
+  const light: Record<string, string> = { ...rootTokens(STYLES, LIGHT_BLOCK), ...ART_TOKENS }
 
   it('overrides every color token of the dark :root block, and no other', () => {
     expect(Object.keys(colorTokens(STYLES, LIGHT_BLOCK)).sort()).toEqual(Object.keys(colorTokens(STYLES)).sort())

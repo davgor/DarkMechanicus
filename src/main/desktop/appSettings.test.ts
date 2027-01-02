@@ -8,7 +8,8 @@ import {
   DEFAULT_NOTIFICATION_SETTINGS,
   type NotificationSettings
 } from '../../shared/desktop/notificationSettings'
-import { DEFAULT_APPEARANCE_SETTINGS } from '../../shared/desktop/appearanceSettings'
+import { DEFAULT_APPEARANCE_SETTINGS, type AppearanceSettings } from '../../shared/desktop/appearanceSettings'
+import type { OwnTheme } from '../../shared/desktop/themeDerivation'
 import { keyChord, systemOf } from '../../shared/keyboard/chords'
 import { resolveBindings } from '../../shared/keyboard/keymap'
 import { openAppDatabase } from './appDatabase'
@@ -363,12 +364,28 @@ function appearanceRig(stored?: string, dir?: string) {
   return { ...base, settings, storedAppearance }
 }
 
+const GRADIENT: AppearanceSettings = { ...DEFAULT_APPEARANCE_SETTINGS, backdrop: 'gradient' }
+const PHOSPHOR: OwnTheme = {
+  id: 'own-phosphor',
+  name: 'Phosphor',
+  base: 'dark',
+  colors: { background: '#0b1a0b', text: '#33ff66', accent: '#33ff66', primary: '#2a8f3a' }
+}
+/** A theme no lightness can save: its accent is its background. */
+const FAULTY: OwnTheme = { ...PHOSPHOR, id: 'own-faulty', name: 'Faulty', colors: { ...PHOSPHOR.colors, accent: '#0b1a0b' } }
+
 describe('app settings: reading the appearance (the Antics backdrop)', () => {
-  it('defaults to Antics when nothing is stored (a profile from before the setting), without a warning', () => {
+  it('defaults to Antics on Mechanicus when nothing is stored (a profile from before the setting), without a warning', () => {
     const { settings, logger } = appearanceRig()
-    expect(settings.appearance()).toEqual(DEFAULT_APPEARANCE_SETTINGS)
-    expect(settings.appearance()).toEqual({ version: 1, backdrop: 'antics' })
+    expect(settings.appearance()).toEqual({ version: 2, backdrop: 'antics', theme: 'mechanicus', ownThemes: [], privateDetails: false })
     expect(logger.warn).not.toHaveBeenCalled()
+  })
+
+  it('reads a version 1 row as version 2 with its backdrop kept and the new defaults, without a warning', () => {
+    const { settings, logger, confirm } = appearanceRig('{"version":1,"backdrop":"gradient"}')
+    expect(settings.appearance()).toEqual({ version: 2, backdrop: 'gradient', theme: 'mechanicus', ownThemes: [], privateDetails: false })
+    expect(logger.warn).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
   })
 
   it('reads Antics for an older stored value with no backdrop key, and for an invalid backdrop or unreadable text, logged once', () => {
@@ -382,43 +399,100 @@ describe('app settings: reading the appearance (the Antics backdrop)', () => {
 
   it('keeps a valid backdrop next to an unknown key from a later version', () => {
     const { settings, logger } = appearanceRig('{"version":1,"backdrop":"gradient","sky":"blue"}')
-    expect(settings.appearance()).toEqual({ version: 1, backdrop: 'gradient' })
+    expect(settings.appearance()).toEqual(GRADIENT)
     expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back to Mechanicus for an own theme that is not stored, and keeps the rest', () => {
+    const stored = { ...GRADIENT, theme: 'own-gone', ownThemes: [PHOSPHOR], privateDetails: true }
+    const { settings, logger } = appearanceRig(JSON.stringify(stored))
+    expect(settings.appearance()).toEqual({ ...stored, theme: 'mechanicus' })
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops stored own themes that are malformed, repeated or faulty, and the choice of one, so the rest can be saved again', () => {
+    const ownThemes = [{ id: 'own-half' }, FAULTY, PHOSPHOR, { ...PHOSPHOR, name: 'Again' }]
+    const { settings, logger } = appearanceRig(JSON.stringify({ ...DEFAULT_APPEARANCE_SETTINGS, theme: 'own-faulty', ownThemes, privateDetails: 'yes' }))
+    const read = settings.appearance()
+    expect(read).toEqual({ ...DEFAULT_APPEARANCE_SETTINGS, ownThemes: [PHOSPHOR] })
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+    expect(settings.setAppearance({ ...read, theme: 'own-phosphor' }).theme).toBe('own-phosphor')
+  })
+
+  it('drops a faulty own theme from a value that is otherwise valid', () => {
+    const { settings } = appearanceRig(JSON.stringify({ ...DEFAULT_APPEARANCE_SETTINGS, theme: 'own-phosphor', ownThemes: [FAULTY, PHOSPHOR] }))
+    expect(settings.appearance()).toEqual({ ...DEFAULT_APPEARANCE_SETTINGS, theme: 'own-phosphor', ownThemes: [PHOSPHOR] })
+  })
+
+  it('keeps at most twelve stored own themes', () => {
+    const ownThemes = Array.from({ length: 13 }, (_, index) => ({ ...PHOSPHOR, id: `own-${index}` }))
+    const { settings } = appearanceRig(JSON.stringify({ ...DEFAULT_APPEARANCE_SETTINGS, ownThemes }))
+    expect(settings.appearance().ownThemes).toEqual(ownThemes.slice(0, 12))
   })
 })
 
 describe('app settings: saving the appearance', () => {
   it('round-trips a save, keeps it after the database is reopened and never asks to confirm', () => {
     const { dir, settings, confirm, storedAppearance, db } = appearanceRig()
-    expect(settings.setAppearance({ version: 1, backdrop: 'gradient' })).toEqual({ version: 1, backdrop: 'gradient' })
-    expect(settings.appearance()).toEqual({ version: 1, backdrop: 'gradient' })
-    expect(Object.isFrozen(settings.appearance())).toBe(true)
-    expect(JSON.parse(storedAppearance()!)).toEqual({ version: 1, backdrop: 'gradient' })
+    const next = { ...GRADIENT, theme: 'own-phosphor', ownThemes: [PHOSPHOR], privateDetails: true }
+    expect(settings.setAppearance(next)).toEqual(next)
+    const saved = settings.appearance()
+    expect(saved).toEqual(next)
+    for (const part of [saved, saved.ownThemes, saved.ownThemes[0], saved.ownThemes[0].colors]) expect(Object.isFrozen(part)).toBe(true)
+    expect(JSON.parse(storedAppearance()!)).toEqual(next)
     expect(confirm).not.toHaveBeenCalled()
     db.close()
     openDbs.splice(openDbs.indexOf(db), 1)
-    expect(appearanceRig(undefined, dir).settings.appearance()).toEqual({ version: 1, backdrop: 'gradient' })
+    expect(appearanceRig(undefined, dir).settings.appearance()).toEqual(next)
   })
 
+  it('keeps the notification settings apart from the appearance settings', () => {
+    const { settings, stored } = appearanceRig()
+    settings.setAppearance(GRADIENT)
+    expect(stored()).toBeUndefined()
+    expect(settings.notifications()).toEqual(DEFAULT_NOTIFICATION_SETTINGS)
+  })
+})
+
+describe('app settings: refusing an appearance', () => {
   it('refuses an invalid shape strictly as invalid_input and changes nothing', () => {
     const { settings, storedAppearance } = appearanceRig()
-    for (const next of [{ version: 1, backdrop: 'video' }, { version: 1, backdrop: 'antics', extra: 1 }, { backdrop: 'antics' }, null]) {
-      expect(() => settings.setAppearance(next), JSON.stringify(next)).toThrow(DomainError)
-      try {
-        settings.setAppearance(next)
-      } catch (error) {
-        expect((error as DomainError).code).toBe('invalid_input')
-      }
+    const defaults = DEFAULT_APPEARANCE_SETTINGS
+    const invalid = [
+      { ...defaults, backdrop: 'video' },
+      { ...defaults, extra: 1 },
+      { ...defaults, theme: 'solarized' },
+      { ...defaults, theme: 'own-gone' },
+      { ...defaults, privateDetails: 'yes' },
+      { ...defaults, ownThemes: [PHOSPHOR, PHOSPHOR] },
+      { ...defaults, ownThemes: [{ ...PHOSPHOR, id: 'phosphor' }] },
+      { ...defaults, ownThemes: [{ ...PHOSPHOR, colors: { ...PHOSPHOR.colors, text: 'green' } }] },
+      { ...defaults, ownThemes: Array.from({ length: 13 }, (_, index) => ({ ...PHOSPHOR, id: `own-${index}` })) },
+      { version: 1, backdrop: 'antics' },
+      { backdrop: 'antics' },
+      null
+    ]
+    for (const next of invalid) {
+      expect(() => settings.setAppearance(next), JSON.stringify(next)).toThrow(expect.objectContaining({ code: 'invalid_input' }))
     }
     expect(settings.appearance()).toEqual(DEFAULT_APPEARANCE_SETTINGS)
     expect(storedAppearance()).toBeUndefined()
   })
 
-  it('keeps the notification settings apart from the appearance settings', () => {
-    const { settings, stored } = appearanceRig()
-    settings.setAppearance({ version: 1, backdrop: 'gradient' })
-    expect(stored()).toBeUndefined()
-    expect(settings.notifications()).toEqual(DEFAULT_NOTIFICATION_SETTINGS)
+  it('refuses a faulty own theme as invalid_input naming the failing pair, and saves nothing', () => {
+    const { settings, storedAppearance } = appearanceRig()
+    let refused: unknown
+    try {
+      settings.setAppearance({ ...DEFAULT_APPEARANCE_SETTINGS, ownThemes: [PHOSPHOR, FAULTY] })
+    } catch (error) {
+      refused = error
+    }
+    expect(refused).toBeInstanceOf(DomainError)
+    expect(refused).toMatchObject({ code: 'invalid_input' })
+    expect((refused as DomainError).message).toContain('"Faulty"')
+    expect((refused as DomainError).message).toContain('--accent on --bg is 1.00:1 and needs 4.5:1')
+    expect(settings.appearance()).toEqual(DEFAULT_APPEARANCE_SETTINGS)
+    expect(storedAppearance()).toBeUndefined()
   })
 })
 
