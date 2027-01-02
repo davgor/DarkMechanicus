@@ -8,9 +8,9 @@ import {
   CODEX_DESKTOP_MISSING,
   currentCodexPath,
   locateCodex,
-  locateCodexDesktop,
-  type CodexLocatorDeps
+  locateCodexDesktop
 } from './codexLocator'
+import type { AgentLocatorDeps } from './agentLocator'
 
 const OLD = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1101.100.0_x64__2p2nqsd0c76g0'
 const NEW = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0'
@@ -19,7 +19,7 @@ const RECIPE_BIN = 'C:\\Users\\me\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\
 const POWERSHELL = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
 
 interface Machine {
-  deps: CodexLocatorDeps
+  deps: AgentLocatorDeps
   /** Every process started, with its time bound. */
   runs: { launch: ProbeLaunch; timeoutMs: number }[]
 }
@@ -27,7 +27,7 @@ interface Machine {
 function machine(options: { platform?: string; files?: string[]; path?: string; outcome?: ProcessOutcome | (() => ProcessOutcome) } = {}): Machine {
   const files = new Set(options.files ?? [])
   const runs: Machine['runs'] = []
-  const deps: CodexLocatorDeps = {
+  const deps: AgentLocatorDeps = {
     environment: {
       platform: options.platform ?? 'win32',
       arch: 'x64',

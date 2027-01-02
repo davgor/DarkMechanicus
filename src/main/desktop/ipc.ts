@@ -36,6 +36,8 @@ export function registerDesktopIpc(ipcMain: Pick<IpcMain, 'handle'>, handlers: D
   ipcMain.handle('agents:addCustom', (_event, request: unknown) => handlers.addCustomAgent(request))
   ipcMain.handle('agents:updateCustom', (_event, request: unknown) => handlers.updateCustomAgent(request))
   ipcMain.handle('agents:download', (_event, kind: unknown) => handlers.downloadAgent(kind))
+  ipcMain.handle('agents:detect', () => handlers.detectAgents())
+  ipcMain.handle('agents:connectDetected', (_event, kind: unknown) => handlers.connectDetectedAgent(kind))
   ipcMain.handle('agents:status', (_event, id: unknown) => handlers.agentStatus(id))
   ipcMain.handle('agents:folderDefault', (_event, folder: unknown) => handlers.folderDefaultAgent(folder))
   ipcMain.handle('agents:ompTerminalTheme', () => handlers.ompTerminalTheme())

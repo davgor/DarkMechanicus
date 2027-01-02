@@ -8,11 +8,11 @@
 import { z } from 'zod'
 import { DomainError } from '../../core/errors'
 import { parseInput } from '../../core/schemas'
-import { AGENT_KINDS, agentIdSchema } from '../../shared/desktop/agentKinds'
-import type { AgentDownloadResult, AgentFindResult, AgentView, BuiltInAgentKind } from '../../shared/desktop/api'
+import { AGENT_DEFINITIONS, AGENT_KINDS, agentIdSchema } from '../../shared/desktop/agentKinds'
+import type { AgentDetection, AgentDownloadResult, AgentFindResult, AgentView, BuiltInAgentKind } from '../../shared/desktop/api'
 import { DOWNLOADABLE_AGENT_KINDS, type DownloadableAgentKind } from './agentInstallRecipes'
 import type { AgentProbeResult } from './agentProbe'
-import type { CodexLocation } from './codexLocator'
+import type { AgentLocation } from './agentLocator'
 import type { AgentRegistry } from './agentRegistry'
 import type { CustomAgents } from './customAgent'
 
@@ -44,7 +44,9 @@ export interface AgentHandlerDeps {
   /** Native file dialog for the kind's executable; null when the person cancels. The only source of a path to run besides `locateCodex`. */
   pickExecutable: (kind: BuiltInAgentKind) => Promise<string | null>
   /** Codex on PATH, in the Desktop app or where its installer puts it (`locateCodex`, wired in main); never a renderer path. */
-  locateCodex: () => Promise<CodexLocation | null>
+  locateCodex: () => Promise<AgentLocation | null>
+  /** Where a built-in kind's CLI is (`locateAgent`, wired in main with the Codex Desktop lookup for Codex); never a renderer path. */
+  locateAgent: (kind: BuiltInAgentKind) => Promise<AgentLocation | null>
   /** Runs the executable's version flag and says whether it is that kind's CLI (`probeAgent`, wired in main). */
   probeAgent: (kind: BuiltInAgentKind, executablePath: string) => Promise<AgentProbeResult>
   /** Confirms, downloads, installs, probes and stores a kind's CLI (`createAgentInstaller`, wired in main). Owns the source URL, command and location. */
@@ -60,6 +62,59 @@ export interface AgentHandlers {
   addCustomAgent(request: unknown): Promise<AgentFindResult>
   updateCustomAgent(request: unknown): Promise<AgentFindResult>
   downloadAgent(kind: unknown): Promise<AgentDownloadResult>
+  /** The built-in CLIs found on this machine and not yet connected, with their versions; never a path. */
+  detectAgents(): Promise<AgentDetection[]>
+  /** Connects a kind found by `detectAgents`, after locating and probing it again in main; refused when it is gone or already connected. */
+  connectDetectedAgent(kind: unknown): Promise<AgentView>
+}
+
+/** The whole detection, bounded: a kind that has not answered by then counts as not found. */
+export const DETECT_TIMEOUT_MS = 10_000
+
+/** Locates and probes one kind; null when it is not found, or what is found does not answer as that kind's CLI. */
+async function locateVerified(deps: AgentHandlerDeps, kind: BuiltInAgentKind): Promise<(AgentLocation & { version: string | null }) | null> {
+  const found = await deps.locateAgent(kind)
+  if (found === null) return null
+  const probe = await deps.probeAgent(kind, found.path)
+  return probe.ok ? { ...found, version: probe.version } : null
+}
+
+/**
+ * Every built-in kind not connected that is found on this machine and probes as its CLI. All kinds share one time
+ * bound, and each is raced against it on its own, so a slow kind is left out without losing those that answered.
+ */
+async function detectAgents(deps: AgentHandlerDeps): Promise<AgentDetection[]> {
+  const connected = new Set(deps.agents.list().map((agent) => agent.kind))
+  const unconnected = AGENT_KINDS.filter((kind) => !connected.has(kind))
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const bound = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), DETECT_TIMEOUT_MS)
+  })
+  try {
+    const results = await Promise.all(unconnected.map(async (kind): Promise<AgentDetection | null> => {
+      const found = await Promise.race([locateVerified(deps, kind), bound])
+      return found === null ? null : { kind, version: found.version, source: found.source }
+    }))
+    return results.filter((entry) => entry !== null)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Connects a kind found by detection: re-located and re-probed here, so a file removed since is refused and stores
+ * nothing. It never replaces a row, including one connected while this was probing.
+ */
+async function connectDetectedAgent(deps: AgentHandlerDeps, input: unknown): Promise<AgentView> {
+  const kind = parseInput(agentKindSchema, input, 'agent kind')
+  const found = await locateVerified(deps, kind)
+  if (found === null) {
+    throw new DomainError('not_found', `${AGENT_DEFINITIONS[kind].displayName} is no longer found on this computer. Find it under Agents or reinstall it.`)
+  }
+  if (deps.agents.get(kind) !== null) {
+    throw new DomainError('conflict', `${AGENT_DEFINITIONS[kind].displayName} is already connected. To use another copy, choose Find under Agents.`)
+  }
+  return deps.agents.upsert({ kind, executablePath: found.path, version: found.version, connectedVia: 'found' })
 }
 
 /**
@@ -107,6 +162,8 @@ export function createAgentHandlers(deps: AgentHandlerDeps): AgentHandlers {
       await deps.endAgentSessions(id)
       return deps.agents.list()
     },
-    downloadAgent: async (kind) => deps.installAgent(parseInput(downloadableAgentKindSchema, kind, 'downloadable agent kind'))
+    downloadAgent: async (kind) => deps.installAgent(parseInput(downloadableAgentKindSchema, kind, 'downloadable agent kind')),
+    detectAgents: () => detectAgents(deps),
+    connectDetectedAgent: (kind) => connectDetectedAgent(deps, kind)
   }
 }

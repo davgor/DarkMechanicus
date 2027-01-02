@@ -15,6 +15,7 @@ import type { CommandName } from '../../../../shared/domain/api'
 import type { DomainErrorShape } from '../../../../shared/domain/errors'
 import type {
   AgentAuthStatus,
+  AgentDetection,
   AgentDownloadResult,
   AgentFindResult,
   AgentId,
@@ -302,6 +303,14 @@ export class FakeBackend implements DmApi {
 
   findAgent(): Promise<AgentFindResult> {
     return Promise.resolve({ outcome: 'cancelled' })
+  }
+
+  detectAgents(): Promise<AgentDetection[]> {
+    return Promise.resolve([])
+  }
+
+  connectDetectedAgent(): Promise<AgentView> {
+    return Promise.reject(new Error('fakeBackend has no detected agent to connect'))
   }
 
   removeAgent(): Promise<AgentView[]> {

@@ -118,7 +118,8 @@ import {
 } from './agentInstallerNode'
 import { agentDialogOptions, probeAgent, type AgentProbeDeps } from './agentProbe'
 import { inspectExecutable, runProcess } from './agentProbeNode'
-import { currentCodexPath, locateCodex, locateCodexDesktop, type CodexLocatorDeps } from './codexLocator'
+import { currentCodexPath, locateCodex, locateCodexDesktop } from './codexLocator'
+import { locateAgent, type AgentLocatorDeps } from './agentLocator'
 import { openAppDatabase } from './appDatabase'
 import { createAppSettings, type AppSettings } from './appSettings'
 import { createFirstLaunch, registerFirstLaunchIpc } from './firstLaunch'
@@ -239,14 +240,14 @@ function probeExecutable(kind: BuiltInAgentKind, executablePath: string): Return
   return probeAgent(kind, executablePath, agentRunDeps())
 }
 
-/** What finding Codex reads of this machine: its PATH, the Codex Desktop package, the install recipe's folder. */
-function codexLocatorDeps(): CodexLocatorDeps {
+/** What finding an agent CLI reads of this machine: its PATH, and the install recipe's folder. */
+function agentLocatorDeps(): AgentLocatorDeps {
   return { environment: nodeInstallEnvironment(), env: process.env, run: runProcess, inspect: inspectExecutable }
 }
 
 /** A Codex Desktop row re-resolved to the installed package (and the row updated) before each sign-in check and launch. */
 function codexPathResolver(agents: Pick<AgentRegistry, 'upsert'>): (agent: AgentView) => Promise<string> {
-  return (agent) => currentCodexPath(agent, { locateDesktop: () => locateCodexDesktop(codexLocatorDeps()), agents })
+  return (agent) => currentCodexPath(agent, { locateDesktop: () => locateCodexDesktop(agentLocatorDeps()), agents })
 }
 
 /**
@@ -1678,7 +1679,8 @@ function bridgeHandlers(options: BridgeHandlerOptions) {
       return mode === 'forge-world' ? forge.openWorld(source) : forge.openProject(source)
     },
     pickExecutable,
-    locateCodex: () => locateCodex(codexLocatorDeps()),
+    locateCodex: () => locateCodex(agentLocatorDeps()),
+    locateAgent: (kind) => locateAgent(kind, agentLocatorDeps(), kind === 'codex' ? locateCodexDesktop : null),
     probeAgent: probeExecutable,
     installAgent: (kind) => installer.download(kind),
     checkAuth: (agent) => getCurrentAgentAuthStatus(agent, codexPathResolver(agents), agentRunDeps()),

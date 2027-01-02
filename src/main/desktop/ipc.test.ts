@@ -58,6 +58,14 @@ function createRecordingAgentHandlers(calls: unknown[][]): AgentHandlers & Agent
       calls.push(['downloadAgent', kind])
       return { outcome: 'cancelled' }
     },
+    detectAgents: async () => {
+      calls.push(['detectAgents'])
+      return []
+    },
+    connectDetectedAgent: async (kind) => {
+      calls.push(['connectDetectedAgent', kind])
+      throw new Error('not connected in this test')
+    },
     addCustomAgent: async (request) => {
       calls.push(['addCustomAgent', request])
       return { outcome: 'cancelled' }
@@ -145,6 +153,8 @@ function createRecordingHandlers(): { handlers: DesktopHandlers; calls: unknown[
 
 const EXPECTED_CHANNELS = [
   'agents:addCustom',
+  'agents:connectDetected',
+  'agents:detect',
   'agents:download',
   'agents:find',
   'agents:folderDefault',
@@ -297,6 +307,17 @@ describe('agent channels never carry an executable path', () => {
     ])
   })
 
+  it('detect takes nothing and connectDetected forwards only the kind, dropping any path the renderer adds', async () => {
+    const ipc = createFakeIpcMain()
+    const { handlers, calls } = createRecordingHandlers()
+    registerDesktopIpc(ipc, handlers)
+
+    expect(await ipc.invoke('agents:detect', 'C:\\evil.exe')).toEqual([])
+    await expect(ipc.invoke('agents:connectDetected', 'claude', 'C:\\evil.exe', { executablePath: '/bin/sh' })).rejects.toThrow('not connected in this test')
+
+    expect(calls).toEqual([['detectAgents'], ['connectDetectedAgent', 'claude']])
+  })
+
   it('status forwards only the kind, dropping any path, key or other option the renderer adds', async () => {
     const ipc = createFakeIpcMain()
     const { handlers, calls } = createRecordingHandlers()
@@ -440,6 +461,8 @@ describe('preload bridge', () => {
 
     expect(preload).toContain("listAgents: () => ipcRenderer.invoke('agents:list')")
     expect(preload).toContain("findAgent: (kind) => ipcRenderer.invoke('agents:find', kind)")
+    expect(preload).toContain("detectAgents: () => ipcRenderer.invoke('agents:detect')")
+    expect(preload).toContain("connectDetectedAgent: (kind) => ipcRenderer.invoke('agents:connectDetected', kind)")
     expect(preload).toContain("removeAgent: (id) => ipcRenderer.invoke('agents:remove', id)")
     expect(preload).toContain("agentStatus: (id) => ipcRenderer.invoke('agents:status', id)")
     expect(preload).toContain("folderDefaultAgent: (folder) => ipcRenderer.invoke('agents:folderDefault', folder)")

@@ -19,6 +19,7 @@ import type { DomainErrorShape } from '../../../shared/domain/errors'
 import type { BoardRemovalResultView, BoardRemovalView } from '../../../shared/domain/views'
 import type {
   AgentAuthStatus,
+  AgentDetection,
   AgentDownloadProgress,
   AgentDownloadResult,
   AgentFindResult,
@@ -209,6 +210,8 @@ export class FakeDm implements DmApi {
   agents: AgentView[] = []
   /** Answers to findAgent, in order; once used up the file dialog is closed without a pick. */
   findOutcomes: AgentFindResult[] = []
+  /** What detectAgents reports; empty by default. */
+  detections: AgentDetection[] = []
   /** Answers to downloadAgent, in order; once used up the confirmation is declined. */
   downloadOutcomes: AgentDownloadResult[] = []
   /** What agentStatus answers per agent id; an agent with no entry is `unknown`. */
@@ -244,6 +247,16 @@ export class FakeDm implements DmApi {
 
   findAgent(kind: BuiltInAgentKind): Promise<AgentFindResult> {
     return this.agentCall('findAgent', [kind], () => this.findOutcomes.shift() ?? { outcome: 'cancelled' })
+  }
+
+  detectAgents(): Promise<AgentDetection[]> {
+    return this.agentCall('detectAgents', [], () => [...this.detections])
+  }
+
+  connectDetectedAgent(kind: BuiltInAgentKind): Promise<AgentView> {
+    return this.agentCall('connectDetectedAgent', [kind], () => {
+      throw new Error(`fakeDm has no detection of ${kind}`)
+    })
   }
 
   removeAgent(id: AgentId): Promise<AgentView[]> {

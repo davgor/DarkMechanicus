@@ -1,11 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { DomainError } from '../../core/errors'
 import { AGENT_DEFINITIONS, AGENT_KINDS } from '../../shared/desktop/agentKinds'
 import type { AgentDownloadResult, AgentFindResult, BuiltInAgentKind } from '../../shared/desktop/api'
 import { agentKindSchema, createAgentHandlers, type AgentHandlers } from './agentHandlers'
 import { DOWNLOADABLE_AGENT_KINDS } from './agentInstallRecipes'
-import type { AgentProbeResult } from './agentProbe'
-import type { CodexLocation } from './codexLocator'
+import { locateAgent, type AgentLocation, type AgentLocatorDeps } from './agentLocator'
+import { probeAgent, type AgentProbeResult } from './agentProbe'
 import { type Db, openDatabase } from '../../core/db/database'
 import { migrate } from '../../core/db/migrations'
 import { createAgentRegistry, type AgentRegistry } from './agentRegistry'
@@ -27,8 +27,10 @@ interface WorldOptions {
   picks?: (string | null)[]
   /** What the probe says about each picked executable; defaults to Claude Code 2.1.281. */
   probe?: (kind: BuiltInAgentKind, path: string) => AgentProbeResult
+  /** Kinds whose probe never answers, so detection has to hit its bound. */
+  hangs?: BuiltInAgentKind[]
   /** What `locateCodex` finds; nothing by default. */
-  located?: CodexLocation | null
+  located?: AgentLocation | null
   db?: Db
 }
 
@@ -47,6 +49,8 @@ interface World {
   custom: [string, unknown][]
   /** The agents whose live chat processes were ended. */
   ended: string[]
+  /** What `locateAgent` finds per kind (Codex's also serves `locateCodex`); nothing by default. */
+  locatable: Partial<Record<BuiltInAgentKind, AgentLocation>>
 }
 
 const CUSTOM_RESULT: AgentFindResult = { outcome: 'refused', code: 'timed_out', reason: 'It did not finish the ACP handshake.' }
@@ -54,12 +58,16 @@ const CUSTOM_RESULT: AgentFindResult = { outcome: 'refused', code: 'timed_out', 
 function createWorld(options: WorldOptions = {}): World {
   const picks = [...(options.picks ?? [])]
   const registry = sqlRegistry(() => '2026-01-01T00:00:00.000Z', options.db)
-  const world: World = { registry, dialogs: [], locates: 0, probed: [], downloaded: [], custom: [], ended: [], handlers: undefined as never }
+  const world: World = { registry, dialogs: [], locates: 0, probed: [], downloaded: [], custom: [], ended: [], locatable: {}, handlers: undefined as never }
   world.handlers = createAgentHandlers({
     agents: registry,
     pickExecutable: (kind) => {
       world.dialogs.push(kind)
       return Promise.resolve(picks.shift() ?? null)
+    },
+    locateAgent: (kind) => {
+      if (kind === 'codex' && options.located !== undefined) return Promise.resolve(options.located)
+      return Promise.resolve(world.locatable[kind] ?? null)
     },
     locateCodex: () => {
       world.locates += 1
@@ -67,6 +75,7 @@ function createWorld(options: WorldOptions = {}): World {
     },
     probeAgent: (kind, path) => {
       world.probed.push([kind, path])
+      if (options.hangs?.includes(kind)) return new Promise<AgentProbeResult>(() => undefined)
       return Promise.resolve(options.probe?.(kind, path) ?? { ok: true, version: '2.1.281' })
     },
     installAgent: (kind) => {
@@ -337,6 +346,146 @@ const HOSTILE_INPUTS: [string, unknown][] = [
   ['a number', 7]
 ]
 
+describe('detectAgents lists the CLIs found on this machine that are not connected yet', () => {
+  it('lists the found-but-unconnected kind with its version and never its path, omitting the connected Codex', async () => {
+    const world = createWorld({ probe: (kind) => ({ ok: true, version: kind === 'claude' ? '2.1.0' : '0.171.0' }) })
+    world.registry.upsert({ kind: 'codex', executablePath: 'C:\\old\\codex.exe', version: '0.46.0', connectedVia: 'found' })
+    world.locatable = { claude: { path: 'C:\\tools\\claude.exe', source: 'path' }, codex: { path: 'C:\\tools\\codex.exe', source: 'path' } }
+
+    const detected = await world.handlers.detectAgents()
+
+    expect(detected).toEqual([{ kind: 'claude', version: '2.1.0', source: 'path' }])
+    expect(JSON.stringify(detected)).not.toContain('claude.exe')
+    expect(world.probed.map(([kind]) => kind)).not.toContain('codex')
+  })
+
+  it('leaves out only the kind that never answers: at the 10 s bound the others are still listed', async () => {
+    vi.useFakeTimers()
+    try {
+      const world = createWorld({ hangs: ['omp'], probe: (kind) => ({ ok: true, version: kind === 'claude' ? '2.1.0' : '0.171.0' }) })
+      world.locatable = {
+        claude: { path: '/opt/bin/claude', source: 'path' },
+        codex: { path: '/opt/bin/codex', source: 'msix' },
+        omp: { path: '/opt/bin/omp', source: 'recipe' }
+      }
+      let settled = false
+
+      const detection = world.handlers.detectAgents().finally(() => {
+        settled = true
+      })
+      await vi.advanceTimersByTimeAsync(9_999)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+
+      expect(settled).toBe(true)
+      const detected = await detection
+      expect(detected).toHaveLength(2)
+      expect(detected).toEqual(expect.arrayContaining([
+        { kind: 'claude', version: '2.1.0', source: 'path' },
+        { kind: 'codex', version: '0.171.0', source: 'msix' }
+      ]))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('drops a found CLI whose probe refuses it, so a wrong program is never offered', async () => {
+    const world = createWorld({ probe: () => WRONG_PROGRAM })
+    world.locatable = { omp: { path: 'C:\\tools\\omp.exe', source: 'path' } }
+
+    expect(await world.handlers.detectAgents()).toEqual([])
+  })
+})
+
+describe('connectDetectedAgent connects only what it finds again in main', () => {
+  it('re-locates and re-probes, then connects it through the found path', async () => {
+    const world = createWorld({ probe: () => ({ ok: true, version: '2.1.0' }) })
+    world.locatable = { claude: { path: 'C:\\tools\\claude.exe', source: 'path' } }
+
+    const agent = await world.handlers.connectDetectedAgent('claude')
+
+    expect(agent).toMatchObject({ kind: 'claude', executablePath: 'C:\\tools\\claude.exe', version: '2.1.0', connectedVia: 'found' })
+    expect(world.probed).toEqual([['claude', 'C:\\tools\\claude.exe']])
+    expect(world.dialogs).toEqual([])
+  })
+
+  it('refuses and stores nothing when the file found now is no longer that kind of CLI', async () => {
+    const world = createWorld({ probe: () => WRONG_PROGRAM })
+    world.locatable = { claude: { path: 'C:\\tools\\claude.exe', source: 'path' } }
+
+    expect(await rejectionCode(world.handlers.connectDetectedAgent('claude'))).toBe('not_found')
+    expect(world.registry.list()).toEqual([])
+  })
+
+  it('refuses with not_found and stores nothing when the CLI was removed since detection', async () => {
+    const world = createWorld()
+    world.locatable = {}
+
+    expect(await rejectionCode(world.handlers.connectDetectedAgent('claude'))).toBe('not_found')
+    expect(world.probed).toEqual([])
+    expect(world.registry.list()).toEqual([])
+  })
+
+  it('refuses a kind that is already connected and leaves its row unchanged', async () => {
+    const world = createWorld()
+    world.registry.upsert({ kind: 'claude', executablePath: '/picked/claude', version: '2.0.0', connectedVia: 'downloaded' })
+    const before = world.registry.list()
+    world.locatable = { claude: { path: '/opt/bin/claude', source: 'path' } }
+
+    expect(await rejectionCode(world.handlers.connectDetectedAgent('claude'))).toBe('conflict')
+    expect(world.registry.list()).toEqual(before)
+  })
+
+  it('refuses a kind that gets connected while it is being probed, keeping that connection', async () => {
+    const world: World = createWorld({
+      probe: () => {
+        world.registry.upsert({ kind: 'claude', executablePath: '/picked/claude', version: '2.0.0', connectedVia: 'downloaded' })
+        return { ok: true, version: '2.1.0' }
+      }
+    })
+    world.locatable = { claude: { path: '/opt/bin/claude', source: 'path' } }
+
+    expect(await rejectionCode(world.handlers.connectDetectedAgent('claude'))).toBe('conflict')
+    expect(world.registry.list()).toMatchObject([{ kind: 'claude', executablePath: '/picked/claude', version: '2.0.0', connectedVia: 'downloaded' }])
+  })
+})
+
+describe('detection with the real locator and probe on a Windows machine', () => {
+  function windowsMachine(files: Set<string>): { registry: AgentRegistry; handlers: AgentHandlers } {
+    const registry = sqlRegistry()
+    const machine: AgentLocatorDeps = {
+      environment: { platform: 'win32', arch: 'x64', homeDir: 'C:\\Users\\me', localAppData: 'C:\\Users\\me\\AppData\\Local', systemRoot: 'C:\\Windows' },
+      env: { Path: 'C:\\tools' },
+      inspect: (path) => (files.has(path) ? 'ok' : 'not_a_file'),
+      run: () => Promise.resolve({ kind: 'exited', exitCode: 0, output: '2.1.0 (Claude Code)\n' })
+    }
+    const handlers = createAgentHandlers({
+      agents: registry,
+      pickExecutable: () => Promise.resolve(null),
+      probeAgent: (kind, path) => probeAgent(kind, path, { platform: 'win32', run: machine.run, inspect: machine.inspect }),
+      locateAgent: (kind) => locateAgent(kind, machine),
+      locateCodex: () => Promise.resolve(null),
+      installAgent: () => Promise.resolve({ outcome: 'cancelled' }),
+      customAgents: { add: () => Promise.resolve(CUSTOM_RESULT), update: () => Promise.resolve(CUSTOM_RESULT) },
+      endAgentSessions: () => Promise.resolve()
+    })
+    return { registry, handlers }
+  }
+
+  it('lists claude.exe from PATH but not the connected Codex, then refuses to connect it once the file is gone', async () => {
+    const files = new Set(['C:\\tools\\claude.exe', 'C:\\tools\\codex.exe'])
+    const { registry, handlers } = windowsMachine(files)
+    registry.upsert({ kind: 'codex', executablePath: 'C:\\tools\\codex.exe', version: '0.46.0', connectedVia: 'found' })
+    const before = registry.list()
+
+    expect(await handlers.detectAgents()).toEqual([{ kind: 'claude', version: '2.1.0', source: 'path' }])
+
+    files.delete('C:\\tools\\claude.exe')
+    expect(await rejectionCode(handlers.connectDetectedAgent('claude'))).toBe('not_found')
+    expect(registry.list()).toEqual(before)
+  })
+})
+
 describe('agent channel inputs accept a kind and nothing else', () => {
   it('is a closed set of exactly the supported kinds', () => {
     expect([...agentKindSchema.options]).toEqual([...AGENT_KINDS])
@@ -350,6 +499,15 @@ describe('agent channel inputs accept a kind and nothing else', () => {
 
     expect(await rejectionCode(world.handlers.findAgent(input))).toBe('invalid_input')
     expect(world.dialogs).toEqual([])
+    expect(world.probed).toEqual([])
+    expect(world.registry.list()).toEqual([])
+  })
+
+  it.each<[string, unknown]>([...HOSTILE_INPUTS, ['a custom agent id', CUSTOM_ID]])('connectDetectedAgent rejects %s before anything runs', async (_label, input) => {
+    const world = createWorld()
+    world.locatable = { claude: { path: '/opt/bin/claude', source: 'path' } }
+
+    expect(await rejectionCode(world.handlers.connectDetectedAgent(input))).toBe('invalid_input')
     expect(world.probed).toEqual([])
     expect(world.registry.list()).toEqual([])
   })
@@ -403,6 +561,7 @@ describe('downloadAgent takes a kind and nothing else', () => {
       agents: sqlRegistry(),
       pickExecutable: () => Promise.resolve(null),
       probeAgent: () => Promise.resolve(WRONG_PROGRAM),
+      locateAgent: () => Promise.resolve(null),
       locateCodex: () => Promise.resolve(null),
       installAgent: () => Promise.resolve(failed),
       customAgents: { add: () => Promise.resolve(CUSTOM_RESULT), update: () => Promise.resolve(CUSTOM_RESULT) },

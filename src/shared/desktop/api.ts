@@ -123,6 +123,15 @@ export interface CustomAgentUpdate {
   repick: boolean
 }
 
+/** A built-in CLI found on this machine and not yet connected. The path never leaves main: the person connects it by kind. */
+export interface AgentDetection {
+  kind: BuiltInAgentKind
+  /** As the probe read it; null when the CLI reports no version. */
+  version: string | null
+  /** Where it was found: on PATH, in the Codex Desktop app, or in its install recipe's folder. */
+  source: 'path' | 'msix' | 'recipe'
+}
+
 /** Why a download left nothing connected; each code comes with a specific reason and, for installer failures, its last output lines. */
 export type AgentDownloadFailureCode =
   /** A download of this kind is already running. */
@@ -341,6 +350,10 @@ export interface DmApi {
    * and connects it. Takes the kind only; the renderer never supplies a path to run.
    */
   findAgent(kind: BuiltInAgentKind): Promise<AgentFindResult>
+  /** The built-in CLIs found on this machine and not connected yet, each with its version. */
+  detectAgents(): Promise<AgentDetection[]>
+  /** Connects a kind `detectAgents` found; main locates and probes it again, and refuses when it is gone or already connected. */
+  connectDetectedAgent(kind: BuiltInAgentKind): Promise<AgentView>
   /**
    * Forgets the connection of the agent with this id (never uninstalls the CLI) and returns the remaining
    * agents. A malformed id is refused with `invalid_input`, one that is not connected with `not_found`.
