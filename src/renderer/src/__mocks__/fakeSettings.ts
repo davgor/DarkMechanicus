@@ -34,19 +34,19 @@ export class FakeSettings implements SettingsApi {
     return this.getNotifications()
   }
 
-  appearance: AppearanceSettings = { ...DEFAULT_APPEARANCE_SETTINGS }
+  appearance: AppearanceSettings = structuredClone(DEFAULT_APPEARANCE_SETTINGS)
   /** Every value passed to `setAppearance`, oldest first, including refused ones. */
   readonly savedAppearance: AppearanceSettings[] = []
 
   getAppearance(): Promise<CommandResult<AppearanceSettings>> {
-    return Promise.resolve({ ok: true, data: { ...this.appearance } })
+    return Promise.resolve({ ok: true, data: structuredClone(this.appearance) })
   }
 
   setAppearance(next: AppearanceSettings): Promise<CommandResult<AppearanceSettings>> {
-    this.savedAppearance.push({ ...next })
+    this.savedAppearance.push(structuredClone(next))
     const error = this.failures.shift()
     if (error !== undefined) return Promise.resolve({ ok: false, error })
-    this.appearance = { ...next }
+    this.appearance = structuredClone(next)
     return this.getAppearance()
   }
 

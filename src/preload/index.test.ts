@@ -31,6 +31,7 @@ import type { KnowledgeHandlers } from '../main/desktop/knowledgeHandlers'
 import { registerSourceCheckoutIpc, type SourceCheckoutHandlers } from '../main/desktop/sourceCheckoutIpc'
 import { registerSettingsIpc, type SettingsHandlers } from '../main/desktop/settingsIpc'
 import { registerNotifyIpc, type NotifyHandlers } from '../main/notify/notifyIpc'
+import { DEFAULT_APPEARANCE_SETTINGS } from '../shared/desktop/appearanceSettings'
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../shared/desktop/notificationSettings'
 import { NOTIFICATION_CHANNELS, type NotificationsApi } from '../shared/desktop/notifications'
 import { type LearningApprovalHandlers, registerLearningApprovalIpc } from '../main/desktop/learningApprovalIpc'
@@ -256,7 +257,7 @@ describe('preload bridge settings', () => {
   it('exposes the notification, appearance and keymap settings and the privacy context through exactly their seven settings channels', async () => {
     const dm = bridge.exposed.get('dm') as { settings: Record<string, Listener> }
     const next = { ...DEFAULT_NOTIFICATION_SETTINGS, sound: false }
-    const appearance = { version: 1, backdrop: 'gradient' }
+    const appearance = { ...DEFAULT_APPEARANCE_SETTINGS, backdrop: 'gradient' }
 
     const keymap = { version: 1, commands: {} }
 

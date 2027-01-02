@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_APPEARANCE_SETTINGS } from '../../../shared/desktop/appearanceSettings'
 import { FakeDm } from '../__mocks__/fakeDm'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
@@ -83,8 +84,8 @@ describe('Settings → Appearance: the backdrop choice', () => {
       fireEvent.click(radio(/^Gradient/))
     })
     await settle()
-    expect(dm.settings.savedAppearance).toEqual([{ version: 1, backdrop: 'gradient' }])
-    expect(dm.settings.appearance).toEqual({ version: 1, backdrop: 'gradient' })
+    expect(dm.settings.savedAppearance).toEqual([{ ...DEFAULT_APPEARANCE_SETTINGS, backdrop: 'gradient' }])
+    expect(dm.settings.appearance).toEqual({ ...DEFAULT_APPEARANCE_SETTINGS, backdrop: 'gradient' })
     expect(radio(/^Gradient/).checked).toBe(true)
     expect(chat.dataset.backdrop).toBe('gradient')
     expect(chat.querySelector('.antics-stage')).toBeNull()
@@ -97,7 +98,7 @@ describe('Settings → Appearance: the backdrop choice', () => {
       fireEvent.click(radio(/^Antics/))
     })
     await settle()
-    expect(dm.settings.savedAppearance.at(-1)).toEqual({ version: 1, backdrop: 'antics' })
+    expect(dm.settings.savedAppearance.at(-1)).toEqual({ ...DEFAULT_APPEARANCE_SETTINGS, backdrop: 'antics' })
     expect(chat.querySelectorAll('.antics-stage')).toHaveLength(1)
     expect(requested).toBeGreaterThan(before)
   })
@@ -105,7 +106,7 @@ describe('Settings → Appearance: the backdrop choice', () => {
 
 describe('Settings → Appearance: a stored choice, reduced motion and failures', () => {
   it('mounts no stage, and loads no scene art, for a stored Gradient choice from the first frame', async () => {
-    dm.settings.appearance = { version: 1, backdrop: 'gradient' }
+    dm.settings.appearance = { ...DEFAULT_APPEARANCE_SETTINGS, backdrop: 'gradient' }
     const chat = await mount()
     expect(radio(/^Gradient/).checked).toBe(true)
     expect(chat.dataset.backdrop).toBe('gradient')

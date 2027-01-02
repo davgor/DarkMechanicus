@@ -1,21 +1,49 @@
 /**
- * The "Appearance" settings: what the Agent surfaces (folder GUI chats, the epic Agent tab) draw behind their glass.
- * Main owns them like the notification settings: it stores them in the app database under their own key, and the
- * renderer reads and edits them only through the `settings:*Appearance` channels, which validate strictly.
+ * The "Appearance" settings: the app's theme and the person's own themes, what the Agent surfaces (folder GUI chats, the
+ * epic Agent tab) draw behind their glass, and whether private details are hidden. Main owns them like the notification
+ * settings: it stores them in the app database under their own key, and the renderer reads and edits them only through
+ * the `settings:*Appearance` channels, which validate strictly.
  */
 import { z } from 'zod'
+import { ownThemeSchema, type OwnTheme } from './themeDerivation'
 
 /** `antics`: the Antics scene and its dooders (the default); `gradient`: the brass and crimson `--agent-backdrop` glow. */
 const BACKDROPS = ['antics', 'gradient'] as const
 
 export type Backdrop = (typeof BACKDROPS)[number]
 
-export const appearanceSettingsSchema = z.strictObject({
-  version: z.literal(1),
-  backdrop: z.enum(BACKDROPS)
-})
+/** The most own themes a person can keep. */
+export const OWN_THEME_LIMIT = 12
+
+/** `mechanicus` (dark, the default), `light`, or the id of one of the person's own themes. */
+const themeChoiceSchema = z.union([z.enum(['mechanicus', 'light']), ownThemeSchema.shape.id])
+
+/** Whether `theme` is built in or one of `ownThemes`. */
+export function isKnownTheme(theme: string, ownThemes: readonly OwnTheme[]): boolean {
+  return theme === 'mechanicus' || theme === 'light' || ownThemes.some(({ id }) => id === theme)
+}
+
+export const appearanceSettingsSchema = z
+  .strictObject({
+    version: z.literal(2),
+    backdrop: z.enum(BACKDROPS),
+    theme: themeChoiceSchema,
+    ownThemes: z
+      .array(ownThemeSchema)
+      .max(OWN_THEME_LIMIT)
+      .refine((themes) => new Set(themes.map(({ id }) => id)).size === themes.length, 'Two own themes have the same id'),
+    /** Hides emails, keys, home paths and the person's name until they are revealed. */
+    privateDetails: z.boolean()
+  })
+  .refine(({ theme, ownThemes }) => isKnownTheme(theme, ownThemes), { path: ['theme'], message: 'There is no own theme with this id' })
 
 export type AppearanceSettings = z.infer<typeof appearanceSettingsSchema>
 
-/** Antics on. */
-export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = { version: 1, backdrop: 'antics' }
+/** Mechanicus with Antics on, and nothing hidden. */
+export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
+  version: 2,
+  backdrop: 'antics',
+  theme: 'mechanicus',
+  ownThemes: [],
+  privateDetails: false
+}
