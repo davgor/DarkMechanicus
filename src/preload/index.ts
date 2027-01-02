@@ -12,7 +12,7 @@ import { AGENT_CHAT_CHANNELS, agentChatEventSchema, type AgentChatApi, type Agen
 import { RECOVERY_CHANNELS, recoveryEventSchema, type RecoveryApi } from '../shared/agents/toolingRecovery'
 import type { AutoUpdateState } from '../shared/autoUpdate/types'
 import { BROWSER_CHANNELS, browserStateSchema, type BrowserApi } from '../shared/browser/browserApi'
-import type { AgentDownloadProgress, DmApi } from '../shared/desktop/api'
+import type { AgentDownloadProgress, CommandResult, DmApi } from '../shared/desktop/api'
 import type { CrossRepoCorrectionsApi } from '../shared/desktop/crossRepoCorrections'
 import { SETTINGS_CHANNELS, type SettingsApi } from '../shared/desktop/notificationSettings'
 import { NOTIFICATION_CHANNELS, navigateTargetSchema, type NotificationsApi } from '../shared/desktop/notifications'
@@ -282,6 +282,11 @@ const dm: DmApi = {
   },
   setTelegramEnabled: (enabled) => ipcRenderer.invoke('telegram:setEnabled', enabled),
   telegramStatus: () => ipcRenderer.invoke('telegram:status'),
+  setTelegramOptions: async (options) => {
+    // The handler answers nothing; the guard's refusal (desktop control, sender) resolves, so it must reject here.
+    const refused: CommandResult<never> | undefined = await ipcRenderer.invoke('telegram:setOptions', options)
+    if (refused?.ok === false) throw new Error(refused.error.message)
+  },
   pairTelegram: () => ipcRenderer.invoke('telegram:pair'),
   chats,
   cults,

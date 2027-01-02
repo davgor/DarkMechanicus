@@ -1,10 +1,7 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { openDatabase } from '../../core/db/database'
-import { boundForgeRoot } from '../../core/repo/forgeBinding'
-import { resolveLayout } from '../../core/repo/layout'
-import { nodeFs } from '../../core/repo/nodeFs'
-import { resolveStorageMode } from '../../core/repo/storageMode'
 import { LEARNING_INTEGRATION_OPEN_STATES } from '../../shared/domain/learnings'
+import { projectStoreLayout } from './projectStore'
 
 const OPEN_STATES_SQL = LEARNING_INTEGRATION_OPEN_STATES.map((state) => `'${state}'`).join(', ')
 
@@ -17,8 +14,7 @@ const OPEN_STATES_SQL = LEARNING_INTEGRATION_OPEN_STATES.map((state) => `'${stat
  */
 export function mayHavePendingLearningApprovals(folder: string, home: string): boolean {
   try {
-    const root = boundForgeRoot(nodeFs, home, realpathSync.native(folder))
-    const layout = resolveLayout(root, { mode: resolveStorageMode({ repoRoot: root, homeDir: home, fs: nodeFs }), homeDir: home })
+    const layout = projectStoreLayout(folder, home)
     if (!existsSync(layout.dbFile) || !existsSync(layout.machineFile)) return false
     const record: unknown = JSON.parse(readFileSync(layout.machineFile, 'utf8'))
     const machineId = typeof record === 'object' && record !== null && 'machineId' in record ? record.machineId : undefined

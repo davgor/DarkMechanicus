@@ -288,11 +288,25 @@ export interface YoloStatus {
   audit: { id: number; time: string; grantId: string; sessionId: string; folder: string; runId: string | null; capability: string; command: string; result: string; targetId: string | null; boundCardId: string | null }[]
 }
 
+/** What Telegram may receive: how much of each message, and which notice categories. */
+export interface TelegramOptions {
+  preview: 'masked' | 'generic'
+  events: { blocking: boolean; agent: boolean }
+}
+
+export interface TelegramStatus extends TelegramOptions {
+  configured: boolean
+  paired: boolean
+  enabled: boolean
+  issue: string
+}
+
 export interface DmApi {
   forge?: ForgeApi
   forgeSetup?: ForgeSetupApi
   setTelegramEnabled(enabled: boolean): Promise<void>
-  telegramStatus(): Promise<{ configured: boolean; paired: boolean; enabled: boolean; issue: string }>
+  telegramStatus(): Promise<TelegramStatus>
+  setTelegramOptions(options: TelegramOptions): Promise<void>
   pairTelegram(): Promise<string>
   /** Agent chats run by the main process: the `chats:*` channels and their push channel. */
   chats: ChatsApi

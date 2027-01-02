@@ -85,13 +85,23 @@ describe('the lock classification inventory', () => {
       expect(refusedWhileLocked(channel, [{ on: false }]), channel).toBe(false)
     }
   })
+})
 
+describe('what the lock refuses by its arguments', () => {
   it('refuses an Antigravity mode that approves more and agy MCP registration, and lets tightening, status, remove and a move through', () => {
     for (const mode of ['accept-edits', 'auto', 'unattended']) expect(refusedWhileLocked('agentChat:setMode', [{ folder: null, chatId: 'chat_1', mode }]), mode).toBe(true)
     for (const mode of ['default', 'plan']) expect(refusedWhileLocked('agentChat:setMode', [{ folder: null, chatId: 'chat_1', mode }]), mode).toBe(false)
     expect(refusedWhileLocked('agents:mcp', ['antigravity', 'register'])).toBe(true)
     for (const action of ['status', 'remove']) expect(refusedWhileLocked('agents:mcp', ['antigravity', action]), action).toBe(false)
     expect(refusedWhileLocked('agentChat:transfer', [{ folder: null, chatId: 'chat_1', agent: 'antigravity' }])).toBe(false)
+  })
+
+  it('refuses Telegram preview and category changes while locked, whether they tighten or loosen', () => {
+    for (const preview of ['generic', 'masked']) {
+      for (const on of [false, true]) {
+        expect(refusedWhileLocked('telegram:setOptions', [{ preview, events: { blocking: on, agent: on } }])).toBe(true)
+      }
+    }
   })
 
   it('fails closed for a channel it does not classify, without reading inherited keys', () => {

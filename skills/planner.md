@@ -134,6 +134,7 @@ For each ticket provide:
    - If `capabilities` contains `plan.save`, call `save_plan` with the latest `draftRevision` once the draft validates and the person has seen the summary or asked you to go ahead.
    - Otherwise do not try. Tell the person the draft is ready and ask them to review it in the desktop app and press Save.
 4. Read the save result. `saved` is durable. `pending` means the records are still being written (see `get_storage_status`, retry with `flush_portable_state`). `unchanged` means the draft equals the saved plan. Committing to Git is the person's job.
+5. Only for a long planning hand-off the person asked about, finished while they are away: `notify_human` with a stable `key` such as `plan:<epicId>` (rules in `skills/collaboration.md`). Never for routine progress or a question.
 
 ## 7. Replan while a run is executing
 

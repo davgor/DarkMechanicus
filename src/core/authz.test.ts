@@ -17,7 +17,7 @@ const PLANNER_ONLY: Capability[] = ['project.definition_of_done', 'project.gamed
 const PLANNER_SHARED: Capability[] = [
   'tooling.recover',
   'read',
-  'chat.name', 'human.ask',
+  'chat.name', 'human.ask', 'human.notify',
   'repo.init',
   'repo.flush',
   'repo.reconcile',
@@ -140,6 +140,7 @@ const DESKTOP: Capability[] = [
 
 /** Capabilities the desktop never holds: they belong to the agents that execute work. */
 const AGENT_ONLY = [
+  'human.notify',
   'attempt.claim',
   'attempt.heartbeat',
   'attempt.submit',
