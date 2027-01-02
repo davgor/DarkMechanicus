@@ -384,6 +384,11 @@ attributed, and no marginal cost is recorded (only a list price, with the accoun
 usage is recorded unavailable (`dm usage --unavailable <host>`), so T and K read missing (`host_unavailable`) rather
 than perfect. Nothing promises telemetry a host does not write.
 
+**The usage ledger is a separate record.** **Settings → Usage** reads the app-wide usage ledger, which the desktop app
+fills from its own chats to show what they used ([runbooks/usage.md](runbooks/usage.md)). Grading does not read it:
+grades still come only from each folder's metric observations, and nothing above changes. The tokens of Codex GUI chats
+are in the ledger, yet Codex stays unavailable to `dm usage`, so a ticket's T and K get nothing from them.
+
 **Overhead attribution.** Orchestration, review and verification usage goes to the run's overhead buckets (or one
 sprint's), never to a worker's attempt; usage the host read but could not tie to one attempt is `unattributed` overhead,
 counted once in run totals (see [Attribution](#host-usage-tokens-and-active-time-at-the-boundary)). Aggregate T and K

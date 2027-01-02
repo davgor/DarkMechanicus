@@ -321,6 +321,57 @@ As-built design, trust model and recovery: [`design/skitarii-messaging.md`](desi
 - **Claims pin the saved revision** (`claimWorkflow` in `src/core/services/workflowPolicy.ts`). A ticket, acceptance node or card still on the pin it got at creation moves to the current saved Delivery Standards revision when it is claimed, so the packet's `deliveryStandards` and the acceptance checks follow that revision. An open claim's packet keeps the revision it was issued with, and an explicitly standardized decision keeps its own.
 - **Native naming route.** Only `name_chat` / `nameChat` children additionally receive the launch's `DM_DESKTOP_PIPE`, read from the chat's environment at the call boundary alongside its current grant. The address stays out of the descriptor and every other native command's child environment; the general `DM_*` inheritance ban remains intact. The desktop still authenticates the exact live chat generation and rechecks its grant before publishing metadata.
 
+## Usage ledger (`src/main/usage`)
+
+The desktop app keeps one app-wide record of the tokens and cost its chats used, and the plan allowance readings. It is
+main-process only, in `userData/app.sqlite` (schema v12 for `usage_events`), and separate from the
+[metric observation ledger](#metric-observation-ledger) that grading reads. User guide:
+[`runbooks/usage.md`](runbooks/usage.md).
+
+| Module | Responsibility |
+|--------|----------------|
+| `usageLedger.ts` | The one recorder (`record`): validates (`usageRecordInputSchema`, `src/shared/usage/usage.ts`), screens free text, prices a row without a host cost from `src/shared/usage/prices.ts`, inserts it, and tells `onRecorded` listeners |
+| `sessionSamples.ts`, `sessionSamplesLane.ts`, `sessionSamplesWorker.ts` | Reads the finished requests of a Claude Code or OMP session (`finalOnly`) on a worker thread |
+| `sessionUsage.ts` | Records a chat's session requests: finds its files, names the ticket by the subagent's claim, builds the `dedupe_key` |
+| `usageCollection.ts`, `chatUsage.ts` | When to collect (2 s after a GUI turn, at each chat exit, every 5 minutes for a running terminal, once at startup for chats updated in 7 days) and the wiring to the app's chats and quit |
+| `usageReport.ts`, `localDays.ts` | The summary behind `usage:summary`: sums by local day, folder and epic, and model |
+| `allowances.ts`, `allowanceSources.ts` | Allowance windows from `omp usage` and from Claude and Codex GUI chats, kept in `app_meta` under `usageAllowances` |
+
+Codex GUI usage does not pass through a session file: `agentChatSessions.ts` records the difference between successive
+`thread/tokenUsage/updated` totals (`codexProtocol.ts`). The IPC channels are in the [IPC surface](#ipc-surface).
+
+### The `usage_events` contract
+
+Other features write usage here, so these rules hold for every writer:
+
+- **Only the desktop main process writes it, through `UsageLedger.record`.** No `dm` command and no MCP tool reads or
+  writes the table; `dm usage` and `record_attempt_metrics` write metric observations, not this.
+- **A row is written once and never updated or deleted.** `(host, dedupe_key)` is unique; a second `record` with the
+  same pair changes nothing and answers `{ recorded: false }`. Record a request only when it can no longer grow, and
+  choose a key that stays the same each time that request is read again.
+- **Unknown is NULL, never 0.** A category keeps its provider's meaning, so categories of different hosts do not add up.
+
+| Column | Value |
+|--------|-------|
+| `id` | Integer primary key |
+| `at` | When the usage happened, UTC as `toISOString` writes it; required |
+| `recorded_at` | When the ledger stored it; set by the ledger |
+| `folder` | The chat's folder path; NULL for a chat with no project |
+| `chat_id`, `epic_id`, `run_id`, `attempt_id`, `ticket_key`, `card_id` | What it was for; each may be NULL |
+| `host` | `claude`, `codex`, `omp`, `cursor`, `autonomous` or `custom`; required |
+| `source` | `chat_stream`, `terminal_session`, `session_file` or `tool:<name>` (`a`-`z` and `_`, up to 32); required. Today only `chat_stream` and `session_file` are written |
+| `model` | Model id, or NULL |
+| `input_tokens`, `cached_input_tokens`, `cache_write_tokens`, `output_tokens`, `reasoning_tokens`, `total_tokens` | Whole numbers of 0 or more, or NULL |
+| `cost_usd` | 0 or more, or NULL when unpriced |
+| `cost_source` | `host` (the host's list price), `price_table` (estimated here), or NULL |
+| `price_version` | The price table version of an estimate; else NULL. Set by the ledger |
+| `billing` | `api_key`, `subscription` or `unknown`; required |
+| `dedupe_key` | 1 to 200 characters; required |
+
+`record` refuses an id, model, source or key that reads like a token, credential or local path or has more than one line,
+and a folder that holds a claim or grant token. The ledger prices a row only when `costUsd` is null and the input names
+a `format`, which is not stored.
+
 ## Repository-owned persistence
 
 ```text
