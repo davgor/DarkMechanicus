@@ -21,6 +21,7 @@ const COMMAND_FLAGS: Record<CommandName, true> = {
   getCapabilities: true,
   askHuman: true,
   getHumanAnswer: true,
+  notifyHuman: true,
   nameChat: true,
   recoverTooling: true,
   browserStatus: true,

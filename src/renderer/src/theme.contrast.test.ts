@@ -233,6 +233,17 @@ describe('the light theme over the Antics scene, and its ratios in the doc', () 
   })
 })
 
+describe('an old allowance reading in Settings → Usage', () => {
+  it.each(['--st-failed', '--accent', '--ink'])('keeps its dimmed share left at 4.5:1 in %s', (token) => {
+    const css = readFileSync(join(RENDERER_DIR, 'settings', 'settings.css'), 'utf8')
+    const opacity = Number(/\.usage-meter\[data-stale\] \.usage-left \{\s*opacity: ([\d.]+);/.exec(css)?.[1])
+    const tokens = rootTokens(STYLES)
+    const panel = color(tokens['--panel']!)
+    const ratio = contrastRatio(over({ ...color(tokens[token]!), a: opacity }, panel), panel)
+    expect(ratio).toBeGreaterThanOrEqual(4.5)
+  })
+})
+
 describe('the contrast guard', () => {
   const tokens = rootTokens(STYLES)
 

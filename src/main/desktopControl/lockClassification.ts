@@ -251,6 +251,10 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
   'firstLaunch:get': OPEN,
   'firstLaunch:finish': OPEN,
 
+  'usage:summary': OPEN,
+  'usage:allowances': OPEN,
+  'usage:refreshAllowances': OPEN,
+
   'sourceCheckout:get': OPEN,
   'sourceCheckout:pick': OPEN,
   'sourceCheckout:associate': OPEN,
@@ -307,6 +311,8 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
   // A paired phone answers the person's questions: pairing, and turning it on, are refused.
   'telegram:pair': LOCKED,
   'telegram:setEnabled': lockedWhen(args => args[0] !== false),
+  // Always carries the full options, so its arguments cannot show whether it loosens disclosure or silences an event.
+  'telegram:setOptions': LOCKED,
 
   // The terminal's input frames arrive on its port and are checked there (`dc-voice-lock`).
   'terminals:attach': VOICE

@@ -377,13 +377,13 @@ const FAULTY: OwnTheme = { ...PHOSPHOR, id: 'own-faulty', name: 'Faulty', colors
 describe('app settings: reading the appearance (the Antics backdrop)', () => {
   it('defaults to Antics on Mechanicus when nothing is stored (a profile from before the setting), without a warning', () => {
     const { settings, logger } = appearanceRig()
-    expect(settings.appearance()).toEqual({ version: 2, backdrop: 'antics', theme: 'mechanicus', ownThemes: [], privateDetails: false })
+    expect(settings.appearance()).toEqual({ version: 2, backdrop: 'antics', theme: 'mechanicus', ownThemes: [], privateDetails: false, usageUnit: 'usd' })
     expect(logger.warn).not.toHaveBeenCalled()
   })
 
-  it('reads a version 1 row as version 2 with its backdrop kept and the new defaults, without a warning', () => {
+  it('reads a version 1 row from before the usage unit as version 2 with its backdrop kept and the new defaults, without a warning', () => {
     const { settings, logger, confirm } = appearanceRig('{"version":1,"backdrop":"gradient"}')
-    expect(settings.appearance()).toEqual({ version: 2, backdrop: 'gradient', theme: 'mechanicus', ownThemes: [], privateDetails: false })
+    expect(settings.appearance()).toEqual({ version: 2, backdrop: 'gradient', theme: 'mechanicus', ownThemes: [], privateDetails: false, usageUnit: 'usd' })
     expect(logger.warn).not.toHaveBeenCalled()
     expect(confirm).not.toHaveBeenCalled()
   })
@@ -401,6 +401,33 @@ describe('app settings: reading the appearance (the Antics backdrop)', () => {
     const { settings, logger } = appearanceRig('{"version":1,"backdrop":"gradient","sky":"blue"}')
     expect(settings.appearance()).toEqual(GRADIENT)
     expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the backdrop and the usage unit v0.139.0 stored, without a warning, and through the next save', () => {
+    const { settings, logger, storedAppearance } = appearanceRig('{"version":1,"backdrop":"gradient","usageUnit":"tokens"}')
+    const kept = { ...GRADIENT, usageUnit: 'tokens' }
+    expect(settings.appearance()).toEqual(kept)
+    expect(logger.warn).not.toHaveBeenCalled()
+    settings.setAppearance({ ...settings.appearance(), theme: 'light' })
+    expect(JSON.parse(storedAppearance()!)).toEqual({ ...kept, theme: 'light' })
+  })
+
+  it('gives a version 2 value from before the usage unit dollars and keeps the rest, without a warning', () => {
+    const { usageUnit: _, ...stored } = { ...GRADIENT, theme: 'own-phosphor', ownThemes: [PHOSPHOR], privateDetails: true }
+    const { settings, logger } = appearanceRig(JSON.stringify(stored))
+    expect(settings.appearance()).toEqual({ ...stored, usageUnit: 'usd' })
+    expect(logger.warn).not.toHaveBeenCalled()
+  })
+
+  it('gives an invalid part its default without losing the valid ones, in either version', () => {
+    const read = (stored: object) => appearanceRig(JSON.stringify(stored)).settings.appearance()
+    expect(read({ version: 1, backdrop: 'gradient', usageUnit: 'euro' })).toEqual(GRADIENT)
+    expect(read({ version: 1, backdrop: 'video', usageUnit: 'tokens' })).toEqual({ ...DEFAULT_APPEARANCE_SETTINGS, usageUnit: 'tokens' })
+    const full = { ...GRADIENT, theme: 'own-phosphor', ownThemes: [PHOSPHOR], privateDetails: true, usageUnit: 'tokens' }
+    expect(read({ ...full, usageUnit: 'euro' })).toEqual({ ...full, usageUnit: 'usd' })
+    expect(read({ ...full, backdrop: 'video' })).toEqual({ ...full, backdrop: 'antics' })
+    expect(read({ ...full, theme: 'solarized' })).toEqual({ ...full, theme: 'mechanicus' })
+    expect(read({ ...full, privateDetails: 'yes' })).toEqual({ ...full, privateDetails: false })
   })
 })
 

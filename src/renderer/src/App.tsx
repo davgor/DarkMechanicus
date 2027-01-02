@@ -323,7 +323,9 @@ function FirstLaunchPane({ shell, onClone, onCreateForgeWorld }: PaneProps): JSX
 
 function MainPane(props: PaneProps): JSX.Element | null {
   const view = props.shell.view
-  if (view.kind === 'settings') return <SettingsView landing={settingsLandingFor(props.shell.landing)} onLanded={props.shell.actions.landed} />
+  if (view.kind === 'settings') {
+    return <SettingsView landing={settingsLandingFor(props.shell.landing)} onLanded={props.shell.actions.landed} onOpenEpic={props.shell.actions.selectEpic} />
+  }
   if (view.kind === 'first-launch') return <FirstLaunchPane {...props} />
   if (view.kind === 'cult') {
     return <CultPage cultId={view.cultId} agentName={agentName('omp', props.shell.agents.agents)} scheduler={props.scheduler}

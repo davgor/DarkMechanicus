@@ -467,6 +467,38 @@ function rebuildCults(db: Db): void {
   if (db.all('PRAGMA foreign_key_check').length > 0) fail('internal', 'The cults rebuild left a dangling reference.')
 }
 
+const V12 = `
+CREATE TABLE usage_events (
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  folder TEXT,
+  chat_id TEXT,
+  epic_id TEXT,
+  run_id TEXT,
+  attempt_id TEXT,
+  ticket_key TEXT,
+  card_id TEXT,
+  host TEXT NOT NULL CHECK (host IN ('claude', 'codex', 'omp', 'cursor', 'autonomous', 'custom')),
+  source TEXT NOT NULL,
+  model TEXT,
+  input_tokens INTEGER CHECK (input_tokens IS NULL OR input_tokens >= 0),
+  cached_input_tokens INTEGER CHECK (cached_input_tokens IS NULL OR cached_input_tokens >= 0),
+  cache_write_tokens INTEGER CHECK (cache_write_tokens IS NULL OR cache_write_tokens >= 0),
+  output_tokens INTEGER CHECK (output_tokens IS NULL OR output_tokens >= 0),
+  reasoning_tokens INTEGER CHECK (reasoning_tokens IS NULL OR reasoning_tokens >= 0),
+  total_tokens INTEGER CHECK (total_tokens IS NULL OR total_tokens >= 0),
+  cost_usd REAL CHECK (cost_usd IS NULL OR cost_usd >= 0),
+  cost_source TEXT CHECK (cost_source IS NULL OR cost_source IN ('host', 'price_table')),
+  price_version TEXT,
+  billing TEXT NOT NULL CHECK (billing IN ('api_key', 'subscription', 'unknown')),
+  dedupe_key TEXT NOT NULL CHECK (length(dedupe_key) BETWEEN 1 AND 200),
+  UNIQUE (host, dedupe_key)
+);
+CREATE INDEX usage_events_at ON usage_events (at);
+CREATE INDEX usage_events_folder_at ON usage_events (folder, at);
+`
+
 /** Schema of the app-wide database in user data. Separate from the per-folder `MIGRATIONS`. */
 export const APP_MIGRATIONS: Migration[] = [
   { version: 1, sql: V1 },
@@ -479,7 +511,8 @@ export const APP_MIGRATIONS: Migration[] = [
   { version: 8, sql: V8 },
   { version: 9, sql: V9 },
   { version: 10, sql: V10_JOBS, data: rebuildCults },
-  { version: 11, sql: V11 }
+  { version: 11, sql: V11 },
+  { version: 12, sql: V12 }
 ]
 
 /**

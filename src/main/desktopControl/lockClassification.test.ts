@@ -14,6 +14,7 @@ import { BROWSER_CHANNELS } from '../../shared/browser/browserApi'
 import { FIRST_LAUNCH_CHANNELS } from '../../shared/desktop/firstLaunch'
 import { SETTINGS_CHANNELS } from '../../shared/desktop/notificationSettings'
 import { NOTIFICATION_CHANNELS } from '../../shared/desktop/notifications'
+import { USAGE_CHANNELS } from '../../shared/desktop/usage'
 import { CULT_CHANNELS } from '../cults/cultHandlers'
 import { LOCK_CLASSIFICATION, confirmUnlessLocked, refusedWhileLocked, voiceRefused } from './lockClassification'
 
@@ -23,7 +24,7 @@ const REGISTRATION = /\b(?:ipcMain|ipc)\.handle\(\s*([^,]+?)\s*,/g
 
 /** What each non-literal channel expression in a registration stands for. */
 const EXPRESSIONS: ReadonlyMap<string, readonly string[]> = new Map([
-  ...Object.entries({ AGENT_CHAT_CHANNELS, BROWSER_CHANNELS, SETTINGS_CHANNELS, NOTIFICATION_CHANNELS, RECOVERY_CHANNELS, FIRST_LAUNCH_CHANNELS })
+  ...Object.entries({ AGENT_CHAT_CHANNELS, BROWSER_CHANNELS, SETTINGS_CHANNELS, NOTIFICATION_CHANNELS, RECOVERY_CHANNELS, FIRST_LAUNCH_CHANNELS, USAGE_CHANNELS })
     .flatMap(([name, channels]) => Object.entries(channels).map(([key, channel]): [string, string[]] => [`${name}.${key}`, [channel]])),
   ['TERMINAL_ATTACH_CHANNEL', [TERMINAL_ATTACH_CHANNEL]],
   ['TERMINAL_SIGN_IN_CHANNEL', [TERMINAL_SIGN_IN_CHANNEL]],
@@ -84,6 +85,14 @@ describe('the lock classification inventory', () => {
     // Stop, chat stop and Stop desktop control are never locked.
     for (const channel of ['agentChat:stop', 'agentChat:interrupt', 'agentChat:setDesktopControl', 'browser:stopAgent', 'cults:stop', 'cults:killNow']) {
       expect(refusedWhileLocked(channel, [{ on: false }]), channel).toBe(false)
+    }
+  })
+
+  it('refuses Telegram preview and category changes while locked, whether they tighten or loosen', () => {
+    for (const preview of ['generic', 'masked']) {
+      for (const on of [false, true]) {
+        expect(refusedWhileLocked('telegram:setOptions', [{ preview, events: { blocking: on, agent: on } }])).toBe(true)
+      }
     }
   })
 

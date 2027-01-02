@@ -21,6 +21,7 @@ import type { SettingsApi } from './notificationSettings'
 import type { FirstLaunchApi } from './firstLaunch'
 import type { NotificationsApi } from './notifications'
 import type { SourceCheckoutApi } from './sourceCheckout'
+import type { UsageApi } from './usage'
 
 export interface TrackedFolderView {
   forgeWorld?: ForgeWorld
@@ -285,11 +286,25 @@ export interface YoloStatus {
   audit: { id: number; time: string; grantId: string; sessionId: string; folder: string; runId: string | null; capability: string; command: string; result: string; targetId: string | null; boundCardId: string | null }[]
 }
 
+/** What Telegram may receive: how much of each message, and which notice categories. */
+export interface TelegramOptions {
+  preview: 'masked' | 'generic'
+  events: { blocking: boolean; agent: boolean }
+}
+
+export interface TelegramStatus extends TelegramOptions {
+  configured: boolean
+  paired: boolean
+  enabled: boolean
+  issue: string
+}
+
 export interface DmApi {
   forge?: ForgeApi
   forgeSetup?: ForgeSetupApi
   setTelegramEnabled(enabled: boolean): Promise<void>
-  telegramStatus(): Promise<{ configured: boolean; paired: boolean; enabled: boolean; issue: string }>
+  telegramStatus(): Promise<TelegramStatus>
+  setTelegramOptions(options: TelegramOptions): Promise<void>
   pairTelegram(): Promise<string>
   /** Agent chats run by the main process: the `chats:*` channels and their push channel. */
   chats: ChatsApi
@@ -311,6 +326,8 @@ export interface DmApi {
   settings: SettingsApi
   /** The first-launch record: the `firstLaunch:*` channels. */
   firstLaunch: FirstLaunchApi
+  /** Token and cost summaries and plan allowances: the `usage:*` channels and the `usage_changed` push. */
+  usage: UsageApi
   listFolders(): Promise<TrackedFolderView[]>
   onFoldersChanged?(receive: () => void): () => void
   pickFolder(mode?: 'forge-world'): Promise<FolderPickResult>

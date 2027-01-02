@@ -62,7 +62,7 @@ async function mount(saved: Partial<AppearanceSettings> = {}, children?: JSX.Ele
       <AppearanceProvider>
         <KeyboardProvider>
           <ThemeCommand />
-          <SettingsView />
+          <SettingsView onOpenEpic={() => undefined} />
           {children}
         </KeyboardProvider>
       </AppearanceProvider>

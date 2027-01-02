@@ -8,6 +8,10 @@ import type { ApprovalRequestItem, ChatImageRef, ChatItem, ChatRecord, DarkMecha
 import type { ChatModelOption } from '../../shared/agents/models'
 import type { AgentId, AgentView } from '../../shared/desktop/api'
 import { SIGNED_OUT_PAUSE_REASON } from '../../shared/domain/status'
+import type { AllowanceReading } from '../../shared/usage/allowance'
+import { usageFieldsOf } from '../../shared/usage/usage'
+import { cumulativeDeltas, type UsageBreakdown } from '../../core/space/hostUsage'
+import type { UsageLedger } from '../usage/usageLedger'
 import type { ActivityBinding, ActivityBindings } from '../agents/activityBindings'
 import { reachTargets, type ReachTarget } from '../agents/chatReach'
 import { mailboxChat } from '../agents/chatMailboxOperations'
@@ -30,7 +34,7 @@ import { createOmpState, encodeOmpCommand, initLines, translateOmpLine, type Omp
 import { PendingPrompts, type ArbitrationGate, type AttentionEvent } from './pendingPrompts'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 import { desktopEndText } from '../../shared/agents/desktopControlEnd'
-import type { CommandResultEvent, ThreadClaimEvent } from './translatorEvents'
+import type { CodexUsageEvent, CommandResultEvent, ThreadClaimEvent } from './translatorEvents'
 import type { ChatImages, ChatImagesRef } from './chatImages'
 import type { TurnImage } from './toolResultImages'
 
@@ -53,6 +57,12 @@ export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
    * prompt. `inputClipped`: the translator cut the prompt's tool input for display, so it shows less than the CLI runs.
    */
   arbitrate?: (input: { ref: ChatRef; chat: ChatRecord; agent: AgentView; prompt: PendingPrompt; inputClipped: boolean }) => ArbitrationGate
+  /** Plan allowance readings the CLIs report in their own stream (Claude `rate_limit_event`, Codex `account/rateLimits/updated`). */
+  allowances?: { ingest(reading: AllowanceReading): void }
+  /** The app-wide usage ledger, which takes a Codex chat's tokens as its stream reports them. */
+  usage?: Pick<UsageLedger, 'record'>
+  /** One line with no reading content. */
+  log?: (message: string) => void
   /** Verified worker attempts of a chat's threads, kept next to the chats; never a claim token. */
   bindings: Pick<ActivityBindings, 'bind' | 'threadsOf'>
   /**
@@ -209,6 +219,10 @@ export interface AgentChatSessions {
   onExit(listener: (chatId: string) => void): () => void
   /** Tells `listener` the chat id of every launch that has just started running (a new generation); the returned function stops that. */
   onLaunch(listener: (chatId: string) => void): () => void
+  /** Tells `listener` each Claude or OMP chat whose turn has just gone idle; the returned function stops that. */
+  onTurnEnd(listener: (chat: ChatRecord) => void): () => void
+  /** Tells `listener` each GUI chat whose process exits, with its record, however it ended; the returned function stops that. */
+  onChatExit(listener: (chat: ChatRecord) => void): () => void
 }
 interface Entry {
   chat: ChatRecord
@@ -230,6 +244,8 @@ interface Entry {
   claude: ClaudeProtocolState
   omp: OmpState
   codex: CodexProtocolState
+  /** Each Codex thread's last running token total in this process: the base of the next delta. */
+  codexTotals: Map<string, UsageBreakdown>
   /** Main's own requests awaiting their reply: OMP ones by command id (`ompRequest`), Codex listings by `listing`. */
   requests: Map<string, { resolve(data: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout; listing?: number }>
   grantIds: string[]
@@ -341,7 +357,7 @@ function newEntry(chat: ChatRecord, previous?: Entry): Entry {
   for (const pending of [cancellation, ready, closed]) void pending.catch(() => undefined)
   return { chat, status: 'starting', queued: 0, turnActive: false, todos: previous?.todos ?? new Map(), protocol: 'claude', attention: '[]',
     claude: createClaudeProtocolState(), omp: createOmpState(`${randomUUID()}:`), codex: createCodexProtocolState(`${randomUUID()}:`),
-    requests: new Map(), grantIds: [], cancelled: false,
+    codexTotals: new Map(), requests: new Map(), grantIds: [], cancelled: false,
     cancellation, cancel, ready, admit, rejectReady, closed, completeClose, rejectClose, toolCalls: new Map(), toolImages: new Map(),
     // A restarted chat still waits for (and chains after) the old process's tool images, so deleteChat sees them land.
     imageWork: previous?.imageWork }
@@ -380,7 +396,10 @@ class SessionManager {
   private closing = false
   /** `onExit` and `onLaunch` listeners: told each GUI process's exit and each launch that has started running. */
   private readonly exitListeners = new Set<(chatId: string) => void>()
+  private readonly chatExitListeners = new Set<(chat: ChatRecord) => void>()
   private readonly launchListeners = new Set<(chatId: string) => void>()
+  /** `onTurnEnd` listeners: told each Claude or OMP chat whose turn has just gone idle. */
+  private readonly turnListeners = new Set<(chat: ChatRecord) => void>()
   private disposing?: Promise<void>
 
   constructor(private readonly deps: AgentChatSessionsDeps) {}
@@ -414,6 +433,7 @@ class SessionManager {
       if (safe.status === 'idle') {
         entry.turnActive = false
         this.clearInterrupt(entry)
+        this.turnEnded(entry)
       }
       this.watchStall(entry)
     }
@@ -858,6 +878,7 @@ class SessionManager {
     void entry.ending.then(entry.completeClose, entry.rejectClose)
     // Told once per process, after `ending` is set, so a listener already sees the chat not running.
     this.tell(this.exitListeners, entry.chat.id)
+    this.tell(this.chatExitListeners, entry.chat)
     // Natural close can precede the transport's retained process-tree cleanup.
     void this.awaitCleanup(entry).catch(() => undefined)
     // Auth may require user/network time; it must never hold process shutdown open.
@@ -908,6 +929,15 @@ class SessionManager {
     if (!events.some(event => event.type === 'queued')) this.emit(entry, { type: 'queued', count: entry.queued - 1 })
     if (!ended) this.emit(entry, { type: 'status', status: 'busy' })
   }
+  private ingestAllowances(readings: readonly AllowanceReading[]): void {
+    for (const reading of readings) {
+      try {
+        this.deps.allowances?.ingest(reading)
+      } catch {
+        this.deps.log?.('allowance reading was not recorded')
+      }
+    }
+  }
   private claudeLine(entry: Entry, raw: string): void {
     const result = translateClaudeLine(raw, entry.claude, this.now())
     const mainStarted = result.state.activeMessages.get(null) !== entry.claude.activeMessages.get(null)
@@ -915,6 +945,7 @@ class SessionManager {
     entry.claude = result.state
     this.consumeClaudeQueue(entry, result.events, mainStarted)
     for (const event of result.events) this.emit(entry, event)
+    this.ingestAllowances(result.allowances)
     entry.prompts?.update(this.stampedPrompts(entry))
     for (const claim of result.internalEvents) this.claim(entry, claim)
     this.storeToolImages(entry, result.blobs.map(blob => ({ itemId: blob.itemId, bytes: Buffer.from(blob.base64, 'base64') })))
@@ -922,6 +953,30 @@ class SessionManager {
     else if (result.events.some(event => event.type === 'status' && event.status === 'failed')) {
       entry.rejectReady(new Error('The agent rejected protocol initialization.'))
     }
+  }
+  /**
+   * Records what each running total adds to the thread's last one. A total before any turn of this process is a resumed
+   * thread's history: only a base. A refused row leaves the base as it was, so the next total makes up for it.
+   */
+  private recordCodexUsage(entry: Entry, events: readonly CodexUsageEvent[]): void {
+    for (const event of events) {
+      const previous = entry.codexTotals.get(event.threadId)
+      try {
+        if (previous !== undefined || entry.codex.turnStarted) this.recordCodexDelta(entry, event, previous)
+        entry.codexTotals.set(event.threadId, event.total)
+      } catch {
+        this.deps.log?.('codex usage was not recorded')
+      }
+    }
+  }
+  private recordCodexDelta({ chat, codex }: Entry, { threadId, turnId, total }: CodexUsageEvent, previous: UsageBreakdown | undefined): void {
+    const delta = cumulativeDeltas(previous === undefined ? [total] : [previous, total]).at(-1)
+    if (!delta?.total) return
+    this.deps.usage?.record({
+      ...usageFieldsOf(delta), at: this.now(), folder: chat.folder, chatId: chat.id, epicId: chat.epicId ?? null, runId: chat.runId ?? null,
+      attemptId: null, ticketKey: null, cardId: chat.cardId ?? null, host: 'codex', source: 'chat_stream', model: codex.model,
+      billing: 'unknown', dedupeKey: `codex:${threadId}:${turnId}:${total.total}`
+    })
   }
   /**
    * Codex's replies and requests owed (`lines`) are written at once. The chat is admitted only once the `thread/start` or
@@ -933,6 +988,8 @@ class SessionManager {
     this.settleCodexModels(entry)
     this.write(entry, result.lines)
     for (const event of result.events) this.emit(entry, event)
+    this.ingestAllowances(result.allowances)
+    this.recordCodexUsage(entry, result.internalEvents)
     entry.prompts?.update(this.stampedPrompts(entry))
     const { threadId } = entry.codex
     if (entry.codex.ready && threadId !== null && threadId !== entry.chat.sessionId) this.update(entry, { sessionId: threadId, sessionStarted: true })
@@ -1138,7 +1195,10 @@ class SessionManager {
   private firstTurn(entry: Entry, firstMessage?: string): void {
     const { chat } = entry
     if (chat.kickoffSent || chat.firstPromptDelivery === 'uncertain' || chat.firstPromptDelivery === 'submitted') return
-    const text = firstMessage ?? chat.firstPrompt
+    // Only its supervisor delivers a cult member's kickoff (`cultMemberHost.ts`): any other start of the chat (the Cult
+    // page's view of an ended run, a person's message) never sends its stored first prompt, which would brief it as if
+    // its run were live.
+    const text = chat.cultRunId === undefined ? firstMessage ?? chat.firstPrompt : firstMessage
     if (text === undefined) return
     if (chat.firstPrompt !== undefined) this.update(entry, { firstPromptDelivery: 'uncertain' })
     this.writeTurn(entry, text)
@@ -1233,11 +1293,15 @@ class SessionManager {
     this.firstTurn(entry, firstMessage)
     this.tell(this.launchListeners, entry.chat.id)
   }
-  /** A listener that throws never stands in the way of the exit or launch it is told of. */
-  private tell(listeners: ReadonlySet<(chatId: string) => void>, chatId: string): void {
+  /** A listener that throws never stands in the way of the exit, launch or turn end it is told of. */
+  private tell<T>(listeners: ReadonlySet<(told: T) => void>, told: T): void {
     for (const listener of listeners) {
-      try { listener(chatId) } catch { /* A listener's failure is its own. */ }
+      try { listener(told) } catch { /* A listener's failure is its own. */ }
     }
+  }
+  /** Tells the turn-end listeners of a Claude or OMP chat; a Codex turn end is never told. */
+  private turnEnded(entry: Entry): void {
+    if (entry.protocol !== 'codex') this.tell(this.turnListeners, entry.chat)
   }
   /** A desktop-control launch is a Skitarii chat's own fresh launch: never one already starting or running. */
   private assertComputerLaunch(chat: ChatRecord, computer: ComputerLaunch | undefined, reserved: Entry | undefined, previous: Entry | undefined): void {
@@ -1538,12 +1602,14 @@ class SessionManager {
     entry.grantIds.splice(index, 1)
     return true
   }
-  private listen(listeners: Set<(chatId: string) => void>, listener: (chatId: string) => void): () => void {
+  private listen<T>(listeners: Set<(told: T) => void>, listener: (told: T) => void): () => void {
     listeners.add(listener)
     return () => { listeners.delete(listener) }
   }
   onExit(listener: (chatId: string) => void): () => void { return this.listen(this.exitListeners, listener) }
   onLaunch(listener: (chatId: string) => void): () => void { return this.listen(this.launchListeners, listener) }
+  onTurnEnd(listener: (chat: ChatRecord) => void): () => void { return this.listen(this.turnListeners, listener) }
+  onChatExit(listener: (chat: ChatRecord) => void): () => void { return this.listen(this.chatExitListeners, listener) }
   async deleteChat(ref: ChatRef, remove: () => Promise<void>): Promise<void> {
     const chat = this.deps.store.getChat(ref)
     if (chat === null) return remove()
@@ -1623,5 +1689,6 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     generationOf: chatId => manager.generationOf(chatId), pidOf: chatId => manager.pidOf(chatId), isRunning: chatId => manager.isRunning(chatId),
     addComputerScreen: (chatId, bytes) => manager.addComputerScreen(chatId, bytes),
     attachGrant: (chatId, grantId) => manager.attachGrant(chatId, grantId), detachGrant: (chatId, grantId) => manager.detachGrant(chatId, grantId),
-    onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener) }
+    onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener),
+    onTurnEnd: listener => manager.onTurnEnd(listener), onChatExit: listener => manager.onChatExit(listener) }
 }

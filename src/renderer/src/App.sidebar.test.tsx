@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AppHarness } from './__mocks__/appHarness'
 import { EPIC_A, EPIC_B, EPIC_C, epicSummary, folderView, runSummary } from './__mocks__/fixtures'
+import { usageAmount } from './__mocks__/idleUsage'
 import { settle } from './__mocks__/settle'
 import { FakeBoard, cardSummary, cardView, doneCard } from './kanban/__mocks__/fixtures'
 
@@ -320,5 +321,27 @@ describe('DM-828 c1: the Settings screen from the sidebar footer', () => {
     await settle()
     expect(screen.queryByRole('heading', { level: 1, name: 'Settings' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Settings' }).hasAttribute('aria-current')).toBe(false)
+  })
+
+  it('opens an epic from the Usage section in its folder (DM-1386)', async () => {
+    seed()
+    const amount = usageAmount({ estimateUsd: 2 })
+    h.dm.usage.summary = async ({ period }) => ({
+      ok: true,
+      data: {
+        period, firstDay: '2027-01-02', lastDay: '2027-01-02', total: amount, byDay: [], byModel: [], unavailableHosts: [],
+        byFolder: [{ folder: '/a', name: 'alpha', amount, byEpic: [{ epicId: EPIC_B, title: 'Backlog idea', amount }] }]
+      }
+    })
+    h.mount()
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    await settle()
+    const usage = within(screen.getByRole('region', { name: 'Where it went' }))
+    fireEvent.click(usage.getByText('alpha'))
+    fireEvent.click(usage.getByRole('button', { name: 'Backlog idea', hidden: true }))
+    await settle()
+    expect(screen.queryByRole('heading', { level: 1, name: 'Settings' })).toBeNull()
+    expect(stub()).toContain(EPIC_B)
   })
 })

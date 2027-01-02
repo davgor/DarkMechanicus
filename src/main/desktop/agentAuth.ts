@@ -279,6 +279,15 @@ export async function getOmpSignIn(executablePath: string, deps: AgentProbeDeps)
   return { status, providers: [...new Set(providers)] }
 }
 
+/** `omp usage --json` parsed, for the plan allowances; null when the run fails or prints no document. */
+export async function readOmpUsageDocument(executablePath: string, deps: AgentProbeDeps): Promise<unknown> {
+  const run = await runStatusCommand('omp', executablePath, deps)
+  if ('state' in run || run.outcome.kind !== 'exited') {
+    return null
+  }
+  return parseJsonDocument(run.outcome.output.replace(ANSI_ESCAPE, ''))
+}
+
 /** A connected built-in agent: the only kind whose status and login commands the app knows. */
 type BuiltInAgentView = AgentView & { kind: BuiltInAgentKind }
 

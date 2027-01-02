@@ -132,7 +132,7 @@ it('applies saved notification settings immediately and after a restart without 
 
 it('leaves Telegram unavailable and writes no credentials when enabling without pairing is refused', async () => {
   const f = await bridgeFixture()
-  const status = { configured: false, paired: false, enabled: false, issue: '' }
+  const status = { configured: false, paired: false, enabled: false, issue: '', preview: 'masked', events: { blocking: true, agent: true } }
   expect(await f.invoke('telegram:status')).toEqual(status)
   await expect(f.invoke('telegram:setEnabled', true)).rejects.toThrow('Pair Telegram first.')
   expect(await f.invoke('telegram:status')).toEqual(status)
@@ -183,7 +183,7 @@ async function legacyTelegramRoute(f: BridgeFixture) {
   return { folder, cardId, question }
 }
 
-it('preserves Telegram configuration on a storage refusal, routes replies only to a tracked board, and withdraws availability on close', async () => {
+it('preserves Telegram configuration on a storage refusal, ignores replies to a legacy card route, and withdraws availability on close', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const updates = stubTelegramUpdates()
   const first = await bridgeFixture()
@@ -193,7 +193,7 @@ it('preserves Telegram configuration on a storage refusal, routes replies only t
   const file = join(first.userData, 'telegram.enc')
   const f = await bridgeFixture({ home: first.root, seed: () => writeFileSync(file, JSON.stringify(config)) })
   const home = join(f.root, 'state')
-  const status = { configured: true, paired: true, enabled: false, issue: '' }
+  const status = { configured: true, paired: true, enabled: false, issue: '', preview: 'masked', events: { blocking: true, agent: true } }
   expect(await f.invoke('telegram:status')).toEqual(status)
   await expect(f.invoke('telegram:setEnabled', true)).rejects.toThrow('A protected OS credential store is required.')
   expect(await f.invoke('telegram:status')).toEqual(status)
@@ -203,19 +203,11 @@ it('preserves Telegram configuration on a storage refusal, routes replies only t
   desktop.encryption.mockReturnValue(true)
   await f.invoke('telegram:setEnabled', true)
   expect(telegramAvailable(home)).toBe(true)
-  expect(await f.invoke('dm:untrackFolder', route.folder)).toEqual([])
-  updates.push(telegramReply(1, fixtureChat, 'Ignore while untracked'))
+  updates.push(telegramReply(1, fixtureChat, 'Blue'))
   await vi.advanceTimersByTimeAsync(5_000)
-  expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ enabled: true, offset: 2 })
-
-  desktop.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [route.folder] })
-  expect(await f.invoke('dm:pickFolder')).toMatchObject({ added: true, folder: { path: route.folder, initialized: true } })
-  const messages = () => f.command<KanbanMessageView[]>(route.folder, 'listKanbanMessages', { cardId: route.cardId })
-  expect(await messages()).toMatchObject([{ id: route.question, body: questionBody }])
-  updates.push(telegramReply(2, fixtureChat + 1, 'Ignore an unpaired sender'), telegramReply(3, fixtureChat, 'Blue'))
-  await vi.advanceTimersByTimeAsync(5_000)
-  await vi.waitFor(() => expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ enabled: true, offset: 4 }))
-  expect(await messages()).toMatchObject([{ id: route.question, body: questionBody }, { body: 'Blue' }])
+  await vi.waitFor(() => expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ enabled: true, offset: 2 }))
+  expect(await f.command<KanbanMessageView[]>(route.folder, 'listKanbanMessages', { cardId: route.cardId }))
+    .toMatchObject([{ id: route.question, body: questionBody }])
   expect(await f.invoke('telegram:status')).toEqual({ ...status, enabled: true })
 
   const { questionId } = askHuman(home, route.folder, 'Undelivered fixture question')

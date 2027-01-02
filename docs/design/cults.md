@@ -172,7 +172,8 @@ and its later exit is no event of the run. The person ends it in its chat; quit 
 (`AgentChatSessions.dispose`); the next run of the cult ends every kept Magos of its earlier runs gracefully before its own
 Magos starts; deleting the cult kills it with every member chat. A message sent to a kept Magos whose process has exited
 (or to the Magos of a run that was killed) starts its chat again as any GUI chat: its start reads the run's cult rules
-file again, and its cult tools stay refused because the run is not supervised.
+file again, and its cult tools stay refused because the run is not supervised. Only the supervisor delivers a member's
+stored first prompt (its kickoff), so a start from the Cult page or a person's message never sends the charter again.
 
 Ending one member (`endMember`, `gracefulEnd`): write `shutdown` to its control file; if it still runs 2 s later, call
 `CultMemberHost.endGracefully` (close the rpc-ui process's stdin; its tree is killed if it still runs 3 s later, and the

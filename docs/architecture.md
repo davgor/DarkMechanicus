@@ -321,6 +321,57 @@ As-built design, trust model and recovery: [`design/skitarii-messaging.md`](desi
 - **Claims pin the saved revision** (`claimWorkflow` in `src/core/services/workflowPolicy.ts`). A ticket, acceptance node or card still on the pin it got at creation moves to the current saved Delivery Standards revision when it is claimed, so the packet's `deliveryStandards` and the acceptance checks follow that revision. An open claim's packet keeps the revision it was issued with, and an explicitly standardized decision keeps its own.
 - **Native naming route.** Only `name_chat` / `nameChat` children additionally receive the launch's `DM_DESKTOP_PIPE`, read from the chat's environment at the call boundary alongside its current grant. The address stays out of the descriptor and every other native command's child environment; the general `DM_*` inheritance ban remains intact. The desktop still authenticates the exact live chat generation and rechecks its grant before publishing metadata.
 
+## Usage ledger (`src/main/usage`)
+
+The desktop app keeps one app-wide record of the tokens and cost its chats used, and the plan allowance readings. It is
+main-process only, in `userData/app.sqlite` (schema v12 for `usage_events`), and separate from the
+[metric observation ledger](#metric-observation-ledger) that grading reads. User guide:
+[`runbooks/usage.md`](runbooks/usage.md).
+
+| Module | Responsibility |
+|--------|----------------|
+| `usageLedger.ts` | The one recorder (`record`): validates (`usageRecordInputSchema`, `src/shared/usage/usage.ts`), screens free text, prices a row without a host cost from `src/shared/usage/prices.ts`, inserts it, and tells `onRecorded` listeners |
+| `sessionSamples.ts`, `sessionSamplesLane.ts`, `sessionSamplesWorker.ts` | Reads the finished requests of a Claude Code or OMP session (`finalOnly`) on a worker thread |
+| `sessionUsage.ts` | Records a chat's session requests: finds its files, names the ticket by the subagent's claim, builds the `dedupe_key` |
+| `usageCollection.ts`, `chatUsage.ts` | When to collect (2 s after a GUI turn, at each chat exit, every 5 minutes for a running terminal, once at startup for chats updated in 7 days) and the wiring to the app's chats and quit |
+| `usageReport.ts`, `localDays.ts` | The summary behind `usage:summary`: sums by local day, folder and epic, and model |
+| `allowances.ts`, `allowanceSources.ts` | Allowance windows from `omp usage` and from Claude and Codex GUI chats, kept in `app_meta` under `usageAllowances` |
+
+Codex GUI usage does not pass through a session file: `agentChatSessions.ts` records the difference between successive
+`thread/tokenUsage/updated` totals (`codexProtocol.ts`). The IPC channels are in the [IPC surface](#ipc-surface).
+
+### The `usage_events` contract
+
+Other features write usage here, so these rules hold for every writer:
+
+- **Only the desktop main process writes it, through `UsageLedger.record`.** No `dm` command and no MCP tool reads or
+  writes the table; `dm usage` and `record_attempt_metrics` write metric observations, not this.
+- **A row is written once and never updated or deleted.** `(host, dedupe_key)` is unique; a second `record` with the
+  same pair changes nothing and answers `{ recorded: false }`. Record a request only when it can no longer grow, and
+  choose a key that stays the same each time that request is read again.
+- **Unknown is NULL, never 0.** A category keeps its provider's meaning, so categories of different hosts do not add up.
+
+| Column | Value |
+|--------|-------|
+| `id` | Integer primary key |
+| `at` | When the usage happened, UTC as `toISOString` writes it; required |
+| `recorded_at` | When the ledger stored it; set by the ledger |
+| `folder` | The chat's folder path; NULL for a chat with no project |
+| `chat_id`, `epic_id`, `run_id`, `attempt_id`, `ticket_key`, `card_id` | What it was for; each may be NULL |
+| `host` | `claude`, `codex`, `omp`, `cursor`, `autonomous` or `custom`; required |
+| `source` | `chat_stream`, `terminal_session`, `session_file` or `tool:<name>` (`a`-`z` and `_`, up to 32); required. Today only `chat_stream` and `session_file` are written |
+| `model` | Model id, or NULL |
+| `input_tokens`, `cached_input_tokens`, `cache_write_tokens`, `output_tokens`, `reasoning_tokens`, `total_tokens` | Whole numbers of 0 or more, or NULL |
+| `cost_usd` | 0 or more, or NULL when unpriced |
+| `cost_source` | `host` (the host's list price), `price_table` (estimated here), or NULL |
+| `price_version` | The price table version of an estimate; else NULL. Set by the ledger |
+| `billing` | `api_key`, `subscription` or `unknown`; required |
+| `dedupe_key` | 1 to 200 characters; required |
+
+`record` refuses an id, model, source or key that reads like a token, credential or local path or has more than one line,
+and a folder that holds a claim or grant token. The ledger prices a row only when `costUsd` is null and the input names
+a `format`, which is not stored.
+
 ## Repository-owned persistence
 
 ```text
@@ -714,16 +765,19 @@ All of these go through the guarded `ipc` (see [Bridge hardening](#bridge-harden
 | `browser:event` | push, main to renderer | `browserIpc.ts` | a `BrowserState`, validated before it is sent and again in the preload |
 | `settings:getNotifications`, `settings:setNotifications` | invoke | `settingsIpc.ts`, `appSettings.ts` | the Notifications & approvals settings; a loosening save needs the native confirmation (see [Desktop](#desktop-srcmain-srcpreload-srcrenderer)) |
 | `settings:getPrivacyContext` | invoke | `settingsIpc.ts`, `privacyContext.ts` | none; the home folder, account name and full name that `src/shared/privacy/privateDetails.ts` hides |
+| `usage:summary` | invoke | `usageIpc.ts`, `usageReport.ts` | `7d`, `30d` or `month`, and optionally a folder; tokens and estimated dollars by local day, folder and epic, and model. A category no row reported and an unpriced group are null, never 0 |
+| `usage:allowances`, `usage:refreshAllowances` | invoke | `usageIpc.ts`, `allowances.ts` | the plan allowance readings with their age; the refresh runs `omp usage` first |
+| `usage_changed` | push, main to renderer | `usageIpc.ts` | no payload; at most once a second after a new ledger row or allowance reading |
 | `notifications:raise` | invoke | `notifyIpc.ts` | folder, `checkpoint_ready` or `run_failed`, epic id and run id; main reads the titles and raises the OS notification |
 | `notifications:navigate` | push, main to renderer | `notifier.ts` | the `NavigateTarget` of a clicked notification, validated in the preload |
 
-The preload exposes the invoke channels as `window.dm.listAgents`, `findAgent`, `removeAgent`, `addCustomAgent`, `updateCustomAgent`, `downloadAgent`, `agentStatus`, `folderDefaultAgent` and `setFolderDefaultAgent`, `window.dm.chats.*`, `window.dm.terminals.attach` and `window.dm.terminals.signIn` (each resolving to the answer and, when running, the terminal handle `{ write, resize, onOutput, onExit, close }`), `window.dm.agentChat.*`, `window.dm.settings.*` and `window.dm.notifications.raise`, and the push channels as `onAgentDownloadProgress`, `chats.onEvent`, `agentChat.onEvent` and `notifications.onNavigate`, each returning its unsubscribe function.
+The preload exposes the invoke channels as `window.dm.listAgents`, `findAgent`, `removeAgent`, `addCustomAgent`, `updateCustomAgent`, `downloadAgent`, `agentStatus`, `folderDefaultAgent` and `setFolderDefaultAgent`, `window.dm.chats.*`, `window.dm.terminals.attach` and `window.dm.terminals.signIn` (each resolving to the answer and, when running, the terminal handle `{ write, resize, onOutput, onExit, close }`), `window.dm.agentChat.*`, `window.dm.settings.*`, `window.dm.usage.*` and `window.dm.notifications.raise`, and the push channels as `onAgentDownloadProgress`, `chats.onEvent`, `agentChat.onEvent`, `usage.onChanged` and `notifications.onNavigate`, each returning its unsubscribe function.
 
 ## Bridge hardening
 
 Defense in depth on both bridges (desktop IPC and MCP); the command layer's authorization stays the real boundary.
 
-- **IPC sender check** (`src/main/ipcGuard.ts`). `index.ts` wraps `ipcMain` once with `guardIpc` and passes the result to every registrar (`dm:*`, `agents:*`, `chats:*`, `agentChat:*`, `terminals:*`, `settings:*`, `notifications:*` (`notifications:raise`; `notifications:navigate` is a push), `git:*`, `github:*`, auto-update, app version); nothing else touches `ipcMain`, and a test scans `src/main` to keep it that way. A call runs only when `event.senderFrame` is live, attached, top-level, and shows the app's own page: `isAppUrl` (shared with the navigation guard) compares the dev server's origin in development, and in production the packaged `index.html` by parsed protocol, host, and resolved path (query and hash ignored, never a prefix). Anything else gets `{ ok: false, error: { code: 'unauthorized' } }`, the handler never runs, and main logs the refusal. A chat terminal's message port is posted only to the frame of an attach that passed this check, so the port needs no `ipcMain.on` channel of its own.
+- **IPC sender check** (`src/main/ipcGuard.ts`). `index.ts` wraps `ipcMain` once with `guardIpc` and passes the result to every registrar (`dm:*`, `agents:*`, `chats:*`, `agentChat:*`, `terminals:*`, `settings:*`, `usage:*`, `notifications:*` (`notifications:raise`; `notifications:navigate` is a push), `git:*`, `github:*`, auto-update, app version); nothing else touches `ipcMain`, and a test scans `src/main` to keep it that way. A call runs only when `event.senderFrame` is live, attached, top-level, and shows the app's own page: `isAppUrl` (shared with the navigation guard) compares the dev server's origin in development, and in production the packaged `index.html` by parsed protocol, host, and resolved path (query and hash ignored, never a prefix). Anything else gets `{ ok: false, error: { code: 'unauthorized' } }`, the handler never runs, and main logs the refusal. A chat terminal's message port is posted only to the frame of an attach that passed this check, so the port needs no `ipcMain.on` channel of its own.
 - **Tools per role** (`src/mcp/tools/define.ts`). Each tool adapts one command (its camel-cased name, or an explicit `command` the compiler requires otherwise). `createMcpServer` grants the server the session's capabilities (`capabilitiesForRole(role, { allowSave })`), and `registerTools` registers a tool only when that set holds `COMMAND_CAPABILITIES[command]`. Read-only tools need `read`, which every role has; `save_plan` needs `plan.save`, which only `--allow-save` adds for planner and orchestrator. A withheld tool is still known to the server: calling it answers `unauthorized` without running anything.
 - **Structured validation errors.** The SDK validates tool arguments before the tool callback and answers failures as plain text. The server replaces the SDK's `tools/call` handler with one that parses each tool's zod shape itself and answers failures with `invalid_input` (`details.issues`: path and message per field). `tools/list` stays the SDK's, so advertised JSON schemas are unchanged; a test pins each one to its fingerprint from before the change.
 

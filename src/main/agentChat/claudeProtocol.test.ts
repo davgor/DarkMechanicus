@@ -502,3 +502,14 @@ it('notes unsupported, mismatched and URL images as not shown, and lifts WebP to
     '1 image (image/jpeg, not shown)', '1 image (unknown type, not shown)', '1 image (image/png, not shown)'].join('\n') })
   for (const prefix of [webp, gif, swatchBase64]) expect(JSON.stringify(result.events)).not.toContain(prefix.slice(0, 32))
 })
+
+it('reads a rate_limit_event into an allowance reading, and does not count it as skipped', () => {
+  const REPORTED = '2026-11-01T10:00:00.000Z'
+  const line = JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'seven_day', utilization: 0.12, resetsAt: 1794261599 } })
+  const result = translateClaudeLine(line, createClaudeProtocolState(), REPORTED)
+  expect(result.allowances).toEqual([{
+    provider: 'claude', account: 'Account 1', source: 'claude_stream', status: 'ok', measuredAt: Date.parse(REPORTED),
+    windows: [{ id: 'anthropic:7d', label: 'Claude 7 Day', usedFraction: 0.12, resetsAt: 1794261599000, durationMs: 604800000, measuredAt: Date.parse(REPORTED) }]
+  }])
+  expect(result.state.skipped).toBe(0)
+})

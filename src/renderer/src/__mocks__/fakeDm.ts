@@ -7,6 +7,7 @@ import { idleCrossRepoCorrections } from './idleCrossRepoCorrections'
 import { idleSourceCheckout } from './idleSourceCheckout'
 import { idleRecovery } from './idleRecovery'
 import { idleTerminals } from './idleTerminals'
+import { idleUsage } from './idleUsage'
 import { idleCults } from './idleCults'
 import { FakeAgentChat } from './fakeAgentChat'
 import { FakeBrowser } from './fakeBrowser'
@@ -39,6 +40,8 @@ import type {
   KnowledgeChooseResult,
   KnowledgeStatusView,
   McpConfigView,
+  TelegramOptions,
+  TelegramStatus,
   TrackedFolderView,
   YoloStatus
 } from '../../../shared/desktop/api'
@@ -69,7 +72,10 @@ export const MCP_JSON = '{\n  "mcpServers": {\n    "darkmechanicus": { "command"
  */
 export class FakeDm implements DmApi {
   async setTelegramEnabled(_enabled: boolean) {}
-  async telegramStatus() { return { enabled: false, configured: false, paired: false, issue: '' } }
+  async telegramStatus(): Promise<TelegramStatus> {
+    return { enabled: false, configured: false, paired: false, issue: '', preview: 'masked', events: { blocking: true, agent: true } }
+  }
+  async setTelegramOptions(_options: TelegramOptions) {}
   async pairTelegram() { return 'pair-code' }
   chats = new FakeChats()
   cults = idleCults()
@@ -81,6 +87,7 @@ export class FakeDm implements DmApi {
   crossRepoCorrections = idleCrossRepoCorrections()
   settings = new FakeSettings()
   firstLaunch = new FakeFirstLaunch()
+  usage = idleUsage()
   notifications = new FakeNotifications()
   folders: TrackedFolderView[] = []
   pickQueue: FolderPickResult[] = []
