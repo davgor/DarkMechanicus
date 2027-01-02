@@ -1140,10 +1140,17 @@ if (mode === 'arbiter') {
   ;(codexRun({ mode, argv, env: process.env, io }) ?? runCli)()
 }
 
-/** What `omp usage --json` prints: no account signed out, the recorded report with FAKE_AGENT_USAGE, else one fixture account. */
-function ompAccounts(loggedIn) {
-  if (loggedIn && reportsUsage()) return ompUsageReport()
-  return { reports: loggedIn ? [{ provider: 'fixture', accounts: 1 }] : [], accountsWithoutUsage: [], disabledCredentials: [] }
+/** Runs `omp usage --json`: no account signed out, the recorded report with FAKE_AGENT_USAGE (exit 1 when it gives none), else one fixture account. */
+function printAccounts(loggedIn) {
+  if (loggedIn && reportsUsage()) {
+    const report = ompUsageReport()
+    if (report === null) {
+      process.stderr.write('fake-agent usage failed\n')
+      process.exitCode = 1
+    } else emit(report)
+    return
+  }
+  emit({ reports: loggedIn ? [{ provider: 'fixture', accounts: 1 }] : [], accountsWithoutUsage: [], disabledCredentials: [] })
 }
 
 /** Every run but the arbiter's and Codex's (`fakeCodex.mjs`). */
@@ -1153,7 +1160,7 @@ function runCli() {
     emit(persona === 'omp' ? 'omp/18.16.0' : '2.1.329 (Claude Code)')
   } else if (mode === 'auth' && persona === 'omp') {
     // OMP's `usage --json` (docs/reports/omp-cli.md section 5): signed in lists an account, signed out every list is empty; both exit 0.
-    emit(ompAccounts(loggedIn))
+    printAccounts(loggedIn)
   } else if (mode === 'auth') {
     emit({ loggedIn })
     process.exitCode = loggedIn ? 0 : 1

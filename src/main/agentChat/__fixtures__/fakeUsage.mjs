@@ -85,10 +85,21 @@ export function ompTurnUsage(file, sessionId, subagent) {
   write(join(dirname(file), basename(file, '.jsonl'), `${name}.jsonl`), name, [header, ...ompRequests(recorded('omp', OMP_SESSION, 'DM-1Helper.jsonl'))])
 }
 
-/** The recorded `omp usage --json`, moved in time as a whole so that it was generated at FAKE_AGENT_USAGE_REPORTED_AT (now without it). */
+/**
+ * The recorded `omp usage --json`, as the last whole line of FAKE_AGENT_USAGE_REPORT_FILE says at each call (JSON, every field optional):
+ * moved in time as a whole so that it was generated at `reportedAt` (now without it), with `used` percent of Claude's
+ * 7-day window; null for `none`, a run that gives no report. Each call is logged.
+ */
 export function ompUsageReport(env = process.env) {
+  const { reportedAt = Date.now(), used, none = false } = env.FAKE_AGENT_USAGE_REPORT_FILE ? JSON.parse(readFileSync(env.FAKE_AGENT_USAGE_REPORT_FILE, 'utf8').split('\n').at(-2)) : {}
+  logUsage({ kind: 'report', reportedAt, used, none }, env)
+  if (none) return null
   const report = JSON.parse(readFileSync(join(HERE, 'omp', 'usage.json'), 'utf8'))
-  const shift = (Number(env.FAKE_AGENT_USAGE_REPORTED_AT) || Date.now()) - report.generatedAt
+  const shift = reportedAt - report.generatedAt
+  if (used !== undefined) {
+    const { amount } = report.reports[0].limits.find(({ id }) => id === 'anthropic:7d')
+    Object.assign(amount, { used, remaining: 100 - used, usedFraction: used / 100, remainingFraction: 1 - used / 100 })
+  }
   report.generatedAt += shift
   for (const entry of report.reports) {
     entry.fetchedAt += shift

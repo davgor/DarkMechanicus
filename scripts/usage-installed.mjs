@@ -11,21 +11,30 @@
  * rehearses them on the built sources. Every usage row comes from the app reading a fake's stream or session files.
  * Each step runs once under a fixed deadline. Writes `<out>/<command>.json`; exits 1 unless every step passed.
  */
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
-import { pngSize, runStep, usageHarness as h, verdict, waitFor } from './e2e-agent-chat.mjs'
+import { isAlive, pngSize, runStep, usageHarness as h, verdict, waitFor } from './e2e-agent-chat.mjs'
 
 const RELEASES = 'https://github.com/davgor/DarkMechanicus/releases/download'
 /** Taller than the runner's desktop, so the page is emulated at this size; one image then holds the whole section. */
 const VIEW = { width: 1440, height: 1600 }
-/** The fake `omp usage` report is this old, so its windows show an age. */
+const FAKE_CLI = join(import.meta.dirname, '..', 'src', 'main', 'agentChat', '__fixtures__', 'fakeAgentCli.mjs')
+/** The fake `omp usage` report is this old, so its windows show an age; the one Refresh gets is newer, with another share used. */
 const REPORT_AGE_MS = 3 * 60 * 60_000
+const NEWER_REPORT = { ageMs: 90 * 60_000, used: 55, left: '45% left', age: 'as of 1h ago' }
+/** How long a new report lies ready before Refresh is pressed, to see that nothing else reads it. */
+const UNPRESSED_MS = 2_000
 /** How long the restarted app is watched for a row its startup pass should not add. */
 const STARTUP_WATCH_MS = 10_000
+/** How long a finished terminal turn is watched without a row before `/exit`: longer than the 2 s a GUI turn's rows take. */
+const TERMINAL_QUIET_MS = 4_000
+/** The app collects a running terminal every 5 minutes; its rows may take this much longer to be read and stored. */
+const INTERVAL_MS = 5 * 60_000
+const INTERVAL_MARGIN_MS = 15_000
 const CHAT = { codex: 'hello codex usage', claude: '[subagent] hello claude usage', omp: 'hello omp usage' }
 
 const check = (ok, message, detail) => { if (!ok) throw new Error(`${message}${detail === undefined ? '' : `: ${JSON.stringify(detail)}`}`) }
@@ -208,9 +217,10 @@ function epicShown(_h, title) {
   return { ok: !!epic && epic.textContent.includes(title) }
 }
 
-function chipShown(_h) {
+/** The header's version, once it is `expected`: before the app's state is read it shows a v0.0.0 placeholder. */
+function chipShown(_h, expected) {
   const label = document.querySelector('.app-version-label')
-  return { ok: !!label, text: label?.textContent ?? null, label: label?.getAttribute('aria-label') ?? null }
+  return { ok: label?.getAttribute('aria-label') === `Application version ${expected}`, text: label?.textContent ?? null, label: label?.getAttribute('aria-label') ?? null }
 }
 
 // ---- steps ----
@@ -235,8 +245,7 @@ async function ready(session, signal) {
 
 /** a: the header's version and the program Windows says is running. */
 async function versionShown(session, signal) {
-  const header = await h.until(session, signal, chipShown)
-  check(header.label === `Application version ${session.version}`, 'The header shows another version', header)
+  const header = await h.until(session, signal, chipShown, session.version)
   const running = session.exe === null ? null : {
     execPath: await h.evaluateMain(session, 'process.execPath'), packaged: await h.evaluateMain(session, 'app.isPackaged'),
     userData: await h.evaluateMain(session, `app.getPath('userData')`), windowsPath: powershell(`(Get-Process -Id ${session.child.pid}).Path`), pid: session.child.pid
@@ -254,9 +263,9 @@ async function emptyState(session, signal) {
   return { shown, rows: 0, screenshot: await shot(session, 'empty.png') }
 }
 
-async function folderChat(session, signal, agent) {
+async function folderChat(session, signal, agent, prompt = CHAT[agent]) {
   await h.until(session, signal, h.folderDefault, session.folderPath, agent)
-  const chat = await h.openFolderChat(session, signal, CHAT[agent])
+  const chat = await h.openFolderChat(session, signal, prompt)
   check(chat.agent === agent, `The chat runs ${chat.agent}, not ${agent}`)
   return chat
 }
@@ -271,7 +280,18 @@ async function chatRows(session, signal, chat, count) {
 
 const TOTALS = { input_tokens: 'inputTokens', cached_input_tokens: 'cachedInputTokens', cache_write_tokens: 'cacheWriteInputTokens', output_tokens: 'outputTokens', reasoning_tokens: 'reasoningOutputTokens', total_tokens: 'totalTokens' }
 
-/** c: two Codex turns, the second with an approval and two totals: the rows add up to the last total the fake sent. */
+/** Each Codex row is what its total adds to the one before it, in every category, under that total's own key; answers the differences. */
+function assertDeltas(rows, totals) {
+  return totals.map(({ threadId, turnId, total }, index) => {
+    const before = totals[index - 1]?.total
+    const expected = Object.fromEntries(Object.entries(TOTALS).map(([column, field]) => [column, total[field] - (before?.[field] ?? 0)]))
+    const stored = Object.fromEntries(Object.keys(TOTALS).map((column) => [column, rows[index][column]]))
+    check(same(stored, expected) && rows[index].dedupe_key === `codex:${threadId}:${turnId}:${total.totalTokens}`, `Codex row ${index + 1} is not the difference of two totals`, { stored, expected, key: rows[index].dedupe_key })
+    return stored
+  })
+}
+
+/** c: two Codex turns, the second with an approval and two totals: each row is one total's difference, and they add up to the last one. */
 async function codexTurns(session, signal) {
   const chat = await folderChat(session, signal, 'codex')
   const text = '[approval] and once more'
@@ -280,6 +300,7 @@ async function codexTurns(session, signal) {
   await h.until(session, signal, h.turnDone, session.folderPath, chat.id, { text })
   const totals = usageLog(session).filter((entry) => entry.kind === 'codex_total')
   const rows = await chatRows(session, signal, chat, totals.length)
+  const deltas = assertDeltas(rows, totals)
   const recorded = Object.fromEntries(Object.entries(TOTALS).map(([column, field]) => [field, sum(rows, column)]))
   const last = totals.at(-1).total
   check(Object.values(TOTALS).every((field) => recorded[field] === last[field]), 'The rows do not add up to the last total', { recorded, last })
@@ -289,7 +310,7 @@ async function codexTurns(session, signal) {
   const figures = totals.flatMap(({ total }) => [String(total.totalTokens), total.totalTokens.toLocaleString('en-US')])
   check(!kinds.some((kind) => /usage|token/i.test(kind)) && !figures.some((figure) => transcript.shown.includes(figure)), 'The transcript holds a usage item', kinds)
   return {
-    totalsSent: totals.map(({ total }) => total.totalTokens), lastTotal: last, recorded, rows: rows.length, itemKinds: kinds,
+    totalsSent: totals.map(({ total }) => total.totalTokens), lastTotal: last, recorded, deltas, rows: rows.length, itemKinds: kinds,
     msFromTotalToRow: rows.map((row, index) => Date.parse(row.recorded_at) - totals[index].at), screenshot: await shot(session, 'codex-chat.png')
   }
 }
@@ -319,6 +340,7 @@ const lastRecorded = (rows) => Math.max(...rows.map((row) => Date.parse(row.reco
 async function claudeTurns(session, signal) {
   const before = usageRows(session).length
   const chat = await folderChat(session, signal, 'claude')
+  session.claudeChat = chat
   const firstRows = await chatRows(session, signal, chat, before + 5)
   const first = assertRequests(session, firstRows, { host: 'claude', sessionId: chat.sessionId })
   const firstMs = lastRecorded(firstRows) - turnEnds(session, chat.sessionId).at(-1)
@@ -350,27 +372,58 @@ async function typeLine(session, signal, text) {
   await h.cdp(session, 'Input.dispatchKeyEvent', { type: 'keyUp', ...key })
 }
 
-const terminalEntry = (session, signal, kind) => waitFor(() => usageLog(session).find((entry) => entry.kind === kind && entry.surface === 'terminal'), signal)
+const terminalLog = (session, chat, kind) => usageLog(session).find((entry) => entry.kind === kind && entry.surface === 'terminal' && entry.sessionId === chat.sessionId)
+const terminalEntry = (session, signal, chat, kind) => waitFor(() => terminalLog(session, chat, kind), signal)
 
-/** d: an OMP chat moved to its terminal, one turn with a subagent typed there, then `/exit`: the exit collects it. */
-async function terminalTurn(session, signal) {
+/** An OMP chat (its GUI turn's 3 rows stored) moved to its terminal, and one turn with a subagent typed there. */
+async function openTerminalTurn(session, signal, prompt) {
   const before = usageRows(session).length
-  const chat = await folderChat(session, signal, 'omp')
+  const chat = await folderChat(session, signal, 'omp', prompt)
   await chatRows(session, signal, chat, before + 3)
   session.chat = { chatId: chat.id, sessionId: chat.sessionId }
   await h.until(session, signal, h.clickButton, 'section.agent-chat header.agent-chat-header', 'Terminal')
   const terminal = await h.terminalShown(session, signal)
   await typeLine(session, signal, '[subagent] terminal turn')
-  const turn = await terminalEntry(session, signal, 'turn_end')
-  const beforeExit = usageRows(session).length
+  const turn = await terminalEntry(session, signal, chat, 'turn_end')
+  return { before, chat, terminal, turn }
+}
+
+/** d: a terminal turn that has no row while the terminal runs, then `/exit`: the exit collects it. */
+async function terminalTurn(session, signal) {
+  const { before, chat, terminal, turn } = await openTerminalTurn(session, signal, CHAT.omp)
+  await delay(TERMINAL_QUIET_MS, undefined, { signal })
+  const rowsBeforeExit = usageRows(session).length - before - 3
+  check(rowsBeforeExit === 0, `The terminal turn has ${rowsBeforeExit} rows before the exit, not 0`)
   const screenshot = await shot(session, 'omp-terminal.png')
   await typeLine(session, signal, '/exit')
-  const exit = await terminalEntry(session, signal, 'exit')
+  const exit = await terminalEntry(session, signal, chat, 'exit')
   const rows = await chatRows(session, signal, chat, before + 7)
   return {
-    terminal, rowsWhileRunning: beforeExit - before - 3, ...assertRequests(session, rows, { host: 'omp', sessionId: chat.sessionId }),
+    terminal, rowsBeforeExit, quietMs: TERMINAL_QUIET_MS, ...assertRequests(session, rows, { host: 'omp', sessionId: chat.sessionId }),
     msFromExitToRows: lastRecorded(rows) - exit.at, msFromTurnEndToRows: lastRecorded(rows) - turn.at, screenshot
   }
+}
+
+/** d: a second terminal stays open: the app's 5-minute collection stores its turn without an exit, and the later exit adds nothing. */
+async function openTerminal(session, signal) {
+  const { before, chat, turn } = await openTerminalTurn(session, signal, 'hello open terminal')
+  const rowsAtTurnEnd = usageRows(session).length - before - 3
+  check(rowsAtTurnEnd === 0, `The terminal turn has ${rowsAtTurnEnd} rows as it ends, not 0`)
+  const limit = AbortSignal.timeout(Math.max(0, turn.at + INTERVAL_MS + INTERVAL_MARGIN_MS - Date.now()))
+  const rows = await waitFor(() => {
+    const all = usageRows(session)
+    return all.length >= before + 7 && all
+  }, AbortSignal.any([signal, limit]), 1_000).catch((error) => {
+    throw new Error(limit.aborted ? `The open terminal's turn has no row ${INTERVAL_MS + INTERVAL_MARGIN_MS} ms after it ended` : error.message)
+  })
+  check(terminalLog(session, chat, 'exit') === undefined && isAlive(turn.pid), 'The terminal did not stay open')
+  const own = rows.filter((row) => row.chat_id === chat.id)
+  const collected = { ...assertRequests(session, own, { host: 'omp', sessionId: chat.sessionId }), msFromTurnEndToRows: lastRecorded(own) - turn.at }
+  await typeLine(session, signal, '/exit')
+  await terminalEntry(session, signal, chat, 'exit')
+  await delay(TERMINAL_QUIET_MS, undefined, { signal })
+  check(same(usageRows(session), rows), 'The exit collected the turn again')
+  return { rowsAtTurnEnd, terminalOpen: true, limitMs: INTERVAL_MS + INTERVAL_MARGIN_MS, ...collected, rowsAddedByExit: 0 }
 }
 
 const SUMS = ['input_tokens', 'cached_input_tokens', 'cache_write_tokens', 'output_tokens', 'reasoning_tokens', 'total_tokens', 'cost_usd']
@@ -437,11 +490,9 @@ async function reportMeters(session, signal) {
   return { meters, screenshot: await shot(session, 'meters-report-only.png') }
 }
 
-/** f: after the Codex chat reported the same window live, it still shows once, now from the newer source; Refresh works. */
+/** f: after the Codex chat reported the same window live, it still shows once, now from the newer source. */
 async function liveMeters(session, signal) {
   await usagePage(session, signal)
-  await h.until(session, signal, h.clickSelector, 'button[aria-label="Refresh allowances"]')
-  await h.until(session, signal, (_h) => ({ ok: document.querySelector('button[aria-label="Refresh allowances"]')?.disabled === false }))
   const stored = meta(session, 'usageAllowances').readings
   const shown = await h.until(session, signal, usageShown)
   const held = stored.flatMap(({ source, windows }) => windows.map(({ id }) => `${source} ${id}`))
@@ -451,7 +502,71 @@ async function liveMeters(session, signal) {
   return { held, cards: shown.cards, screenshot: await shot(session, 'meters.png') }
 }
 
-/** g: a quit and a start: the same rows, unit and readings, and the startup pass adds nothing. */
+/** What the fake's next `omp usage` runs answer: a line added, never a file replaced, as the app may run one at any time. */
+const setReport = (session, report) => appendFileSync(session.env.FAKE_AGENT_USAGE_REPORT_FILE, `${JSON.stringify(report)}\n`)
+
+const reportCalls = (session, since) => usageLog(session).filter((entry) => entry.kind === 'report' && entry.at >= since)
+const ompReading = (stored) => stored.readings.find(({ source, provider }) => source === 'omp_usage' && provider === 'claude')
+
+/** The Claude 7-day meter and the allowances' error, once Refresh is done and the meter shows `left` and `age`. */
+function refreshed(_h, want) {
+  const text = (selector) => document.querySelector(`.usage-allowances ${selector}`)?.textContent ?? null
+  const error = text('.form-error')
+  const left = text('[role="meter"][aria-label="Claude 7 Day"] .usage-left')
+  const age = text('[role="meter"][aria-label="Claude 7 Day"] .usage-age')
+  const idle = document.querySelector('button[aria-label="Refresh allowances"]')?.disabled === false
+  return { ok: idle && left === want.left && age === want.age && (error !== null) === want.failed, left, age, error, idle }
+}
+
+const pressRefresh = async (session, signal) => {
+  const pressedAt = Date.now()
+  await h.until(session, signal, h.clickSelector, 'button[aria-label="Refresh allowances"]')
+  return pressedAt
+}
+
+/** f: a newer report with another share lies ready and nothing shows it; Refresh runs `omp usage` and shows it. */
+async function refreshNewer(session, signal) {
+  await usagePage(session, signal)
+  session.report = { reportedAt: Date.now() - NEWER_REPORT.ageMs, used: NEWER_REPORT.used }
+  setReport(session, session.report)
+  const before = meta(session, 'usageAllowances')
+  await delay(UNPRESSED_MS, undefined, { signal })
+  const old = await h.until(session, signal, refreshed, { left: '88% left', age: 'as of 3h ago', failed: false })
+  check(same(meta(session, 'usageAllowances'), before), 'The readings changed before Refresh was pressed')
+  const pressedAt = await pressRefresh(session, signal)
+  const shown = await h.until(session, signal, refreshed, { ...NEWER_REPORT, failed: false })
+  const calls = reportCalls(session, pressedAt).filter(({ reportedAt }) => reportedAt === session.report.reportedAt)
+  const stored = meta(session, 'usageAllowances')
+  const reading = ompReading(stored)
+  check(calls.length > 0 && stored.ompCheckedAt >= pressedAt, 'Refresh ran no omp usage', { calls, ompCheckedAt: stored.ompCheckedAt, pressedAt })
+  check(reading.windows.find(({ id }) => id === 'anthropic:7d').usedFraction === NEWER_REPORT.used / 100 && reading.measuredAt > ompReading(before).measuredAt, 'The newer reading was not stored', reading)
+  check(codexMeters(await h.until(session, signal, usageShown)).length === 1, 'The Codex window does not show once after Refresh')
+  return { old, shown, callsAfterPress: calls.length, measuredAt: { before: ompReading(before).measuredAt, after: reading.measuredAt, reportedAt: session.report.reportedAt }, screenshot: await shot(session, 'meters-refreshed.png') }
+}
+
+/** f: an `omp usage` that gives no report: Refresh says so and the last readings stay, on screen and stored. */
+async function refreshFails(session, signal) {
+  const cards = (await h.until(session, signal, usageShown)).cards
+  const before = meta(session, 'usageAllowances').readings
+  setReport(session, { none: true })
+  const pressedAt = await pressRefresh(session, signal)
+  const shown = await h.until(session, signal, refreshed, { ...NEWER_REPORT, failed: true })
+  check(shown.error.startsWith('Could not read the allowances.') && shown.error.endsWith('Still showing the last readings.'), 'The failed Refresh says something else', shown.error)
+  const calls = reportCalls(session, pressedAt).filter(({ none }) => none)
+  const stored = meta(session, 'usageAllowances')
+  check(calls.length > 0 && stored.ompCheckedAt >= pressedAt, 'Refresh ran no omp usage', { calls })
+  const after = (await h.until(session, signal, usageShown)).cards
+  const shares = (list) => list.map(({ provider, meters }) => [provider, meters.map(({ label, text }) => [label, text])])
+  check(same(stored.readings, before) && same(shares(after), shares(cards)), 'The failed Refresh changed the readings', { cards, after })
+  const screenshot = await shot(session, 'meters-refresh-failed.png')
+  // The report comes back: the next Refresh clears the message, and the restarted app finds its agent signed in.
+  setReport(session, session.report)
+  await pressRefresh(session, signal)
+  const recovered = await h.until(session, signal, refreshed, { ...NEWER_REPORT, failed: false })
+  return { error: shown.error, callsAfterPress: calls.length, readingsKept: true, recovered, screenshot }
+}
+
+/** g: a quit, which leaves the rows, unit and readings the next start must show. */
 async function beforeRestart(session, signal) {
   await h.until(session, signal, h.folderDefault, session.folderPath, 'claude')
   await h.until(session, signal, folderHome, h.FOLDER_NAME)
@@ -461,18 +576,43 @@ async function beforeRestart(session, signal) {
   return { ...quit, ...await h.fakeProcessesExited(session, signal), rows: session.before.rows.length, unit: session.before.appearance.usageUnit }
 }
 
+/** g: with the app closed, the fake CLI resumes the Claude chat's session for one turn: one more finished request in its file. */
+async function requestWhileClosed(session, signal) {
+  const { sessionId } = session.claudeChat
+  const requests = () => usageLog(session).filter((entry) => entry.kind === 'request').length
+  const before = requests()
+  const args = [FAKE_CLI, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--resume', sessionId]
+  const child = spawn(process.execPath, args, { cwd: session.folderPath, env: session.env, signal, stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true })
+  let stderr = ''
+  child.stderr.on('data', (chunk) => { stderr += chunk })
+  const exited = new Promise((done, reject) => { child.once('error', reject).once('close', done) })
+  child.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: 'hello while closed' } })}\n`)
+  await waitFor(() => requests() > before, signal)
+  child.stdin.end()
+  const code = await exited
+  check(code === 0 && requests() === before + 1, 'The fake did not write one request', { code, stderr, written: requests() - before })
+  check(same(usageRows(session), session.before.rows), 'The ledger changed while the app was closed')
+  return { sessionId, requestsWritten: 1, rows: session.before.rows.length }
+}
+
+/** g: the startup pass stores that one request and no other row; the unit and the readings are kept. */
 async function afterRestart(session, signal) {
   await usagePage(session, signal)
   await h.until(session, signal, choosePeriod, '30d')
+  await h.until(session, signal, recordsAre, session.before.rows.length + 1)
   await delay(STARTUP_WATCH_MS, undefined, { signal })
   const shown = await h.until(session, signal, usageShown)
   const now = { rows: usageRows(session), readings: meta(session, 'usageAllowances').readings, appearance: meta(session, 'appearanceSettings') }
-  check(same(now.rows, session.before.rows), 'The rows changed over the restart', { before: session.before.rows.length, after: now.rows.length })
+  const kept = session.before.rows.length
+  check(now.rows.length === kept + 1 && same(now.rows.slice(0, kept), session.before.rows), 'The start did not add exactly one row', { before: kept, after: now.rows.length })
+  const { chat_id: chatId, total_tokens: tokens, dedupe_key: key } = now.rows.at(-1)
+  check(chatId === session.claudeChat.id, 'The new row is of another chat', now.rows.at(-1))
+  assertRequests(session, now.rows.filter((row) => row.chat_id === chatId), { host: 'claude', sessionId: session.claudeChat.sessionId })
   check(shown.unit === 'Tokens' && now.appearance.usageUnit === 'tokens', 'The unit was not kept', shown.unit)
   const bySource = (readings) => [...readings].sort((a, b) => `${a.source}${a.provider}`.localeCompare(`${b.source}${b.provider}`))
   check(same(bySource(now.readings), bySource(session.before.readings)), 'The readings changed over the restart', { before: session.before.readings, after: now.readings })
   check(shown.total === `${sum(now.rows, 'total_tokens').toLocaleString('en-US')} tokens`, 'The total shown changed', shown.total)
-  return { rows: now.rows.length, watchedMs: STARTUP_WATCH_MS, unit: shown.unit, total: shown.total, cards: shown.cards, screenshot: await shot(session, 'after-restart.png') }
+  return { rowsBefore: kept, rows: now.rows.length, added: { tokens, key }, watchedMs: STARTUP_WATCH_MS, unit: shown.unit, total: shown.total, cards: shown.cards, screenshot: await shot(session, 'after-restart.png') }
 }
 
 const USAGE_STEPS = [
@@ -485,10 +625,15 @@ const USAGE_STEPS = [
   ['d claude turn with a subagent', claudeTurns, 45_000],
   ['d epic turn', epicTurn, 45_000],
   ['d omp terminal turn', terminalTurn, 60_000],
+  // The product's own 5-minute interval, its margin, and 45 s for the chat, the terminal and the exit around it.
+  ['d omp terminal left open', openTerminal, INTERVAL_MS + INTERVAL_MARGIN_MS + 45_000],
   ['e units and sums', unitsAndSums, 30_000],
   ['f live meters', liveMeters, 30_000],
+  ['f refresh', refreshNewer, 30_000],
+  ['f refresh without a report', refreshFails, 30_000],
   ['i folder to epic', folderToEpic, 30_000],
   ['g quit', beforeRestart, 30_000],
+  ['g request while closed', requestWhileClosed, 20_000],
   ['g relaunch', ready, 60_000],
   ['g kept', afterRestart, 40_000],
   ['quit', h.quit, 20_000]
@@ -496,13 +641,17 @@ const USAGE_STEPS = [
 
 // ---- upgrade ----
 
-async function plainLaunch(session, signal) {
-  await h.launch(session, signal)
-  await h.attach(session, signal)
-  const header = await h.until(session, signal, chipShown)
-  await h.page(session, h.installHelpers)
-  await h.resizeWindow(session, signal, VIEW)
-  return { header, version: session.version, execPath: await h.evaluateMain(session, 'process.execPath') }
+/** h: the release `expected` opens the profile, and its header says so. */
+function plainLaunch(expected) {
+  return async (session, signal) => {
+    await h.launch(session, signal)
+    await h.attach(session, signal)
+    const header = await h.until(session, signal, chipShown, expected)
+    check(session.version === expected, `The app is v${session.version}, not v${expected}`)
+    await h.page(session, h.installHelpers)
+    await h.resizeWindow(session, signal, VIEW)
+    return { header, version: session.version, execPath: await h.evaluateMain(session, 'process.execPath') }
+  }
 }
 
 /** h: the older release makes its database and saves one setting that is not the default. */
@@ -530,16 +679,17 @@ function schemaIs(expected) {
 
 const COMMANDS = {
   usage: USAGE_STEPS,
-  'upgrade-before': [['h launch', plainLaunch, 90_000], ['h save a setting', saveGradient, 20_000], ['quit', h.quit, 20_000], ['h schema', schemaIs(11), 10_000]],
-  'upgrade-after': [['h schema before', schemaIs(11), 10_000], ['h launch', plainLaunch, 90_000], ['h setting kept', readGradient, 30_000], ['quit', h.quit, 20_000], ['h schema after', schemaIs(12), 10_000]]
+  'upgrade-before': [['h launch', plainLaunch('0.138.0'), 90_000], ['h save a setting', saveGradient, 20_000], ['quit', h.quit, 20_000], ['h schema', schemaIs(11), 10_000]],
+  'upgrade-after': [['h schema before', schemaIs(11), 10_000], ['h launch', plainLaunch('0.139.0'), 90_000], ['h setting kept', readGradient, 30_000], ['quit', h.quit, 20_000], ['h schema after', schemaIs(12), 10_000]]
 }
 
 function openSession(out, exe, profile) {
   const session = h.createSession(out, exe, 'claude')
   Object.assign(session, { omp: true, everyAgent: true, emulated: true }, profile === null ? {} : { userData: profile })
   Object.assign(session.env, {
-    FAKE_AGENT_USAGE: '1', FAKE_AGENT_USAGE_LOG: join(session.root, 'fake-usage.jsonl'), FAKE_AGENT_USAGE_REPORTED_AT: String(Date.now() - REPORT_AGE_MS)
+    FAKE_AGENT_USAGE: '1', FAKE_AGENT_USAGE_LOG: join(session.root, 'fake-usage.jsonl'), FAKE_AGENT_USAGE_REPORT_FILE: join(session.root, 'fake-report.json')
   })
+  setReport(session, { reportedAt: Date.now() - REPORT_AGE_MS })
   for (const folder of [session.userData, session.env.APPDATA, session.env.LOCALAPPDATA]) mkdirSync(folder, { recursive: true })
   return session
 }
