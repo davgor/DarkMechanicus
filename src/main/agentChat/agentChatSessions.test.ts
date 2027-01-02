@@ -3027,3 +3027,53 @@ describe("desktop control's kill runs first on every chat path (DM-1160)", () =>
     expect(r.sessions.isRunning(chat.id)).toBe(true)
   })
 })
+
+/** Hands every stdout line to the test (`deliver`), so it can feed a line the CLI never printed. */
+function capturedStdout(r: Rig) {
+  const start = r.deps.startProcess!
+  const feed = { deliver: (_raw: string): void => undefined }
+  r.deps.startProcess = spec => {
+    const child = start(spec)
+    return { ...child, onLine: listener => { feed.deliver = listener; return child.onLine(listener) } }
+  }
+  return feed
+}
+
+describe('plan allowance lines (DM-1384)', () => {
+  it('hands a Claude rate_limit_event to the allowance store and keeps it off the chat stream', async () => {
+    const ingest = vi.fn()
+    const r = rig('claude', { allowances: { ingest } })
+    const feed = capturedStdout(r)
+    const chat = r.newChat()
+    await r.sessions.start(chat)
+    const before = r.pushes.length
+    feed.deliver(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'seven_day', utilization: 0.12, resetsAt: 1794261599 } }))
+    expect(ingest).toHaveBeenCalledWith(expect.objectContaining({ provider: 'claude', account: 'Account 1', source: 'claude_stream', status: 'ok',
+      windows: [expect.objectContaining({ id: 'anthropic:7d', usedFraction: 0.12 })] }))
+    expect(JSON.stringify(r.pushes.slice(before))).not.toContain('seven_day')
+  })
+
+  it('hands a Codex rate-limit snapshot to the allowance store and keeps it off the chat stream', async () => {
+    const ingest = vi.fn()
+    const r = rig('codex', { allowances: { ingest } })
+    const feed = capturedStdout(r)
+    const chat = r.newChat()
+    await r.sessions.start(chat)
+    const before = r.pushes.length
+    feed.deliver(JSON.stringify({ method: 'account/rateLimits/updated', params: { rateLimits: { limitId: 'codex', primary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1796836968 }, secondary: null, planType: 'pro' } } }))
+    expect(ingest).toHaveBeenCalledWith(expect.objectContaining({ provider: 'codex', account: 'Account 1', plan: 'pro', source: 'codex_stream', status: 'ok',
+      windows: [expect.objectContaining({ id: 'openai-codex:7d', usedFraction: 0.4, durationMs: 604800000 })] }))
+    expect(JSON.stringify(r.pushes.slice(before))).not.toContain('openai-codex')
+  })
+
+  it('a reading the store refuses is logged without its error text, and the chat stays running', async () => {
+    const log = vi.fn()
+    const r = rig('claude', { allowances: { ingest: () => { throw new Error('disk full') } }, log })
+    const feed = capturedStdout(r)
+    const chat = r.newChat()
+    await r.sessions.start(chat)
+    feed.deliver(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.5, resetsAt: 1794261599 } }))
+    expect(log).toHaveBeenCalledWith('allowance reading was not recorded')
+    expect(r.sessions.isRunning(chat.id)).toBe(true)
+  })
+})

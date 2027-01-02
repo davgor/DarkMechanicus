@@ -56,6 +56,8 @@ export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
   arbitrate?: (input: { ref: ChatRef; chat: ChatRecord; agent: AgentView; prompt: PendingPrompt; inputClipped: boolean }) => ArbitrationGate
   /** Plan allowance readings the CLIs report in their own stream (Claude `rate_limit_event`, Codex `account/rateLimits/updated`). */
   allowances?: { ingest(reading: AllowanceReading): void }
+  /** One line with no reading content. */
+  log?: (message: string) => void
   /** Verified worker attempts of a chat's threads, kept next to the chats; never a claim token. */
   bindings: Pick<ActivityBindings, 'bind' | 'threadsOf'>
   /**
@@ -912,7 +914,13 @@ class SessionManager {
     if (!ended) this.emit(entry, { type: 'status', status: 'busy' })
   }
   private ingestAllowances(readings: readonly AllowanceReading[]): void {
-    for (const reading of readings) this.deps.allowances?.ingest(reading)
+    for (const reading of readings) {
+      try {
+        this.deps.allowances?.ingest(reading)
+      } catch {
+        this.deps.log?.('allowance reading was not recorded')
+      }
+    }
   }
   private claudeLine(entry: Entry, raw: string): void {
     const result = translateClaudeLine(raw, entry.claude, this.now())

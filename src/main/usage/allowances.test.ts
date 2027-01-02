@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Db } from '../../core/db/database'
+import type { AllowanceReading } from '../../shared/usage/allowance'
 import { openAppDatabase } from '../desktop/appDatabase'
 import { createAllowances } from './allowances'
 
@@ -38,8 +39,16 @@ const OMP_USAGE = {
           label: 'Claude 5 Hour',
           scope: { provider: 'anthropic', windowId: '5h', shared: true },
           window: { id: '5h', label: '5 Hour', durationMs: 18000000, resetsAt: CLAUDE_RESET - MINUTE },
-          amount: { used: 3, limit: 100 },
+          amount: { used: 3, limit: 100, remaining: 97, usedFraction: 0.03, remainingFraction: 0.97, unit: 'percent' },
           status: 'ok'
+        },
+        {
+          id: 'anthropic:opus',
+          label: 'Claude Opus',
+          scope: { provider: 'anthropic', windowId: 'opus', shared: false },
+          window: { id: 'opus', label: 'Opus', durationMs: 604800000, resetsAt: CLAUDE_RESET },
+          amount: { used: 0, limit: 100 },
+          status: 'unavailable'
         }
       ]
     },
@@ -76,20 +85,28 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
+function store(readOmpUsage: () => Promise<unknown>, now: () => number, log: (message: string) => void = () => undefined) {
+  return createAllowances({ db, readOmpUsage, log, now })
+}
+
+function codexStream(windows: AllowanceReading['windows'], measuredAt: number): AllowanceReading {
+  return { provider: 'codex', account: 'Account 1', source: 'codex_stream', status: 'ok', measuredAt, windows }
+}
+
 describe('usage allowances from omp usage --json', () => {
   it('reads the Claude 7-day window at 12% used, with its reset, and leaves out the window without a usage figure', async () => {
-    const allowances = createAllowances({ db, readOmpUsage: async () => OMP_USAGE, now: () => T0 })
+    const allowances = store(async () => OMP_USAGE, () => T0)
     await allowances.refresh()
-    const anthropic = allowances.read().find(reading => reading.provider === 'anthropic')
-    expect(anthropic).toEqual({
-      provider: 'anthropic',
-      source: 'omp',
-      windows: [{ id: 'anthropic:7d', label: 'Claude 7 Day', usedFraction: 0.12, resetsAt: CLAUDE_RESET, measuredAt: T0 }]
+    const claude = allowances.read().find(reading => reading.provider === 'claude')
+    expect(claude).toMatchObject({ account: 'Account 1', source: 'omp_usage', status: 'ok' })
+    expect(claude?.windows.map(window => window.id)).toEqual(['anthropic:7d', 'anthropic:5h'])
+    expect(claude?.windows[0]).toEqual({
+      id: 'anthropic:7d', label: 'Claude 7 Day', usedFraction: 0.12, resetsAt: CLAUDE_RESET, durationMs: 604800000, measuredAt: T0
     })
   })
 
   it('stores and returns no email, organisation or account id from the report', async () => {
-    const allowances = createAllowances({ db, readOmpUsage: async () => OMP_USAGE, now: () => T0 })
+    const allowances = store(async () => OMP_USAGE, () => T0)
     await allowances.refresh()
     const stored = db.get<{ value: string }>("SELECT value FROM app_meta WHERE key = 'usageAllowances'")?.value ?? ''
     const returned = JSON.stringify(allowances.read())
@@ -98,10 +115,12 @@ describe('usage allowances from omp usage --json', () => {
       expect(returned).not.toContain(secret)
     }
   })
+})
 
+describe('usage allowances from omp usage --json: refresh and expiry', () => {
   it('runs the CLI at most once per five minutes unless the person forces a refresh', async () => {
     let now = T0, runs = 0
-    const allowances = createAllowances({ db, readOmpUsage: async () => { runs++; return OMP_USAGE }, now: () => now })
+    const allowances = store(async () => { runs++; return OMP_USAGE }, () => now)
     await allowances.refresh()
     now = T0 + 4 * MINUTE
     await allowances.refresh()
@@ -115,24 +134,70 @@ describe('usage allowances from omp usage --json', () => {
 
   it('drops a window whose reset has passed, and keeps the other windows with their age', async () => {
     let now = T0
-    const allowances = createAllowances({ db, readOmpUsage: async () => OMP_USAGE, now: () => now })
+    const allowances = store(async () => OMP_USAGE, () => now)
     await allowances.refresh()
     now = CLAUDE_RESET + MINUTE
     const remaining = allowances.read()
-    expect(remaining.map(reading => reading.provider)).toEqual(['openai-codex'])
+    expect(remaining.map(reading => reading.provider)).toEqual(['codex'])
     expect(remaining[0].windows[0].measuredAt).toBe(T0)
+  })
+
+  it('keeps the previous readings when a run returns no document or throws, and logs the throw without its content', async () => {
+    let now = T0
+    let next: () => Promise<unknown> = async () => OMP_USAGE
+    const log = vi.fn()
+    const allowances = store(() => next(), () => now, log)
+    await allowances.refresh()
+    now = T0 + 6 * MINUTE
+    next = async () => null
+    await allowances.refresh()
+    now = T0 + 12 * MINUTE
+    next = async () => { throw new Error(`failed for ${EMAIL}`) }
+    await allowances.refresh()
+    expect(allowances.read().find(reading => reading.provider === 'claude')?.windows).toHaveLength(2)
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(log.mock.calls[0][0]).not.toContain(EMAIL)
+  })
+
+  it('shares one run between two refresh calls made at the same time', async () => {
+    let runs = 0
+    const allowances = store(async () => { runs++; return OMP_USAGE }, () => T0)
+    await Promise.all([allowances.refresh(), allowances.refresh()])
+    expect(runs).toBe(1)
+  })
+})
+
+describe('usage allowances from live CLI sessions', () => {
+  it('shows a window once when omp and a live Codex update both report it, from the newer report', async () => {
+    const allowances = store(async () => OMP_USAGE, () => T0)
+    await allowances.refresh()
+    allowances.ingest(codexStream([{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.3, measuredAt: T0 + MINUTE }], T0 + MINUTE))
+    const codex = allowances.read().filter(reading => reading.provider === 'codex')
+    expect(codex).toHaveLength(1)
+    expect(codex[0]).toMatchObject({ source: 'codex_stream' })
+    expect(codex[0].windows).toEqual([{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.3, measuredAt: T0 + MINUTE }])
+  })
+
+  it('keeps a reset and duration that a sparse live update leaves out, and the plan', async () => {
+    const allowances = store(async () => null, () => T0)
+    allowances.ingest({ ...codexStream([{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.1, resetsAt: CODEX_RESET, durationMs: 604800000, measuredAt: T0 }], T0), plan: 'pro' })
+    allowances.ingest(codexStream([{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.4, measuredAt: T0 + MINUTE }], T0 + MINUTE))
+    const [codex] = allowances.read()
+    expect(codex.plan).toBe('pro')
+    expect(codex.windows[0]).toEqual({ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.4, resetsAt: CODEX_RESET, durationMs: 604800000, measuredAt: T0 + MINUTE })
   })
 })
 
 describe('usage allowances across restarts', () => {
   it('keeps the last reading and its measuredAt across a restart, and does not rerun the CLI inside the interval', async () => {
-    await createAllowances({ db, readOmpUsage: async () => OMP_USAGE, now: () => T0 }).refresh()
-    const reopened = createAllowances({
-      db,
-      readOmpUsage: async () => { throw new Error('the CLI ran again inside five minutes') },
-      now: () => T0 + MINUTE
-    })
-    expect(reopened.read().find(reading => reading.provider === 'anthropic')?.windows[0]?.measuredAt).toBe(T0)
+    await store(async () => OMP_USAGE, () => T0).refresh()
+    const reopened = store(async () => { throw new Error('the CLI ran again inside five minutes') }, () => T0 + MINUTE)
+    expect(reopened.read().find(reading => reading.provider === 'claude')?.windows[0]?.measuredAt).toBe(T0)
     await reopened.refresh()
+  })
+
+  it('treats a stored value that does not match its schema as empty', () => {
+    db.run("INSERT INTO app_meta (key, value) VALUES ('usageAllowances', '{\"readings\":\"bad\"}')")
+    expect(store(async () => null, () => T0).read()).toEqual([])
   })
 })

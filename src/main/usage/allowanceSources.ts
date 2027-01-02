@@ -1,74 +1,121 @@
 import { z } from 'zod'
-import type { AllowanceReading, AllowanceWindow } from '../../shared/usage/allowance'
+import type { AllowanceProvider, AllowanceReading, AllowanceWindow } from '../../shared/usage/allowance'
 
 /**
  * Pure readers of the three CLI reports. Each takes only the fields an allowance needs, so account data (emails,
- * organisation names, account ids) is never copied. A window missing its figure or reset is left out.
+ * organisation names, account ids) is never copied. A window without a usage figure is left out. A missing reset or
+ * duration is left out of the window, never guessed. Usage above the window is clamped to full.
  */
+
+const HOUR_MS = 3_600_000
+const DAY_MS = 24 * HOUR_MS
+const DAY_MINUTES = 1440
+
+const PROVIDERS: Readonly<Record<string, AllowanceProvider>> = { anthropic: 'claude', 'openai-codex': 'codex' }
+
+function present<T>(value: T | null | undefined): value is T {
+  return value !== null && value !== undefined
+}
 
 const ompLimit = z.object({
   id: z.string(),
   label: z.string(),
-  window: z.object({ resetsAt: z.number() }),
-  amount: z.object({ usedFraction: z.number().min(0).max(1) })
+  window: z.object({ resetsAt: z.number().nullish(), durationMs: z.number().positive().nullish() }).nullish(),
+  amount: z.object({ usedFraction: z.number().nonnegative() })
 })
 const ompReport = z.object({ provider: z.string(), fetchedAt: z.number(), limits: z.array(z.unknown()) })
 
-/** The readings of `omp usage --json`, one per provider that reported a usable window. Malformed parts are skipped. */
-export function ompAllowances(document: unknown): AllowanceReading[] {
+/**
+ * The readings of `omp usage --json`: one per reported account of a provider the app shows. Accounts of one provider
+ * are labelled `Account 1`, `Account 2`, ... by position. Null when the document holds no report list at all.
+ */
+export function ompAllowances(document: unknown): AllowanceReading[] | null {
   const reports = z.object({ reports: z.array(z.unknown()) }).safeParse(document)
-  if (!reports.success) return []
-  return reports.data.reports.flatMap((report) => {
+  if (!reports.success) return null
+  const ordinals = new Map<AllowanceProvider, number>()
+  return reports.data.reports.flatMap((report): AllowanceReading[] => {
     const parsed = ompReport.safeParse(report)
     if (!parsed.success) return []
+    const provider = PROVIDERS[parsed.data.provider]
+    if (!provider) return []
+    const ordinal = (ordinals.get(provider) ?? 0) + 1
+    ordinals.set(provider, ordinal)
     const measuredAt = parsed.data.fetchedAt
     const windows = parsed.data.limits.flatMap((limit): AllowanceWindow[] => {
       const valid = ompLimit.safeParse(limit)
-      return valid.success
-        ? [{ id: valid.data.id, label: valid.data.label, usedFraction: valid.data.amount.usedFraction, resetsAt: valid.data.window.resetsAt, measuredAt }]
-        : []
+      if (!valid.success) return []
+      const resetsAt = valid.data.window?.resetsAt
+      const durationMs = valid.data.window?.durationMs
+      return [{
+        id: valid.data.id, label: valid.data.label, usedFraction: Math.min(1, valid.data.amount.usedFraction),
+        resetsAt: present(resetsAt) ? resetsAt : undefined,
+        durationMs: present(durationMs) ? durationMs : undefined,
+        measuredAt
+      }]
     })
-    return windows.length > 0 ? [{ provider: parsed.data.provider, source: 'omp', windows }] : []
+    return [{ provider, account: `Account ${ordinal}`, source: 'omp_usage', status: windows.length > 0 ? 'ok' : 'unavailable', measuredAt, windows }]
   })
 }
 
-const codexWindow = z.object({ usedPercent: z.number().min(0).max(100), windowDurationMins: z.number().positive(), resetsAt: z.number() })
+const codexWindow = z.object({ usedPercent: z.number().nonnegative().nullish(), windowDurationMins: z.number().positive().nullish(), resetsAt: z.number().nullish() })
+const codexSnapshot = z.object({ primary: z.unknown(), secondary: z.unknown(), planType: z.string().nullish() })
 
-/** The Codex reading of an `account/rateLimits/updated` snapshot: its `primary` and `secondary` windows (percent; reset in seconds). */
+/**
+ * The Codex reading of an `account/rateLimits/updated` snapshot: its `primary` and `secondary` windows (percent; reset in
+ * seconds) and the plan it reports. Null when no window has a usage figure.
+ */
 export function codexAllowance(rateLimits: unknown, measuredAt: number): AllowanceReading | null {
-  const snapshot = z.object({ primary: z.unknown(), secondary: z.unknown() }).safeParse(rateLimits)
+  const snapshot = codexSnapshot.safeParse(rateLimits)
   if (!snapshot.success) return null
   const windows = [snapshot.data.primary, snapshot.data.secondary].flatMap((window): AllowanceWindow[] => {
     const parsed = codexWindow.safeParse(window)
     if (!parsed.success) return []
-    const { usedPercent, windowDurationMins, resetsAt } = parsed.data
-    return [{ id: `openai-codex:${windowDurationMins}m`, label: `Codex ${durationName(windowDurationMins)}`, usedFraction: usedPercent / 100, resetsAt: resetsAt * 1000, measuredAt }]
+    const used = parsed.data.usedPercent
+    const minutes = parsed.data.windowDurationMins
+    if (!present(used) || !present(minutes)) return []
+    const reset = parsed.data.resetsAt
+    return [{
+      id: `openai-codex:${durationId(minutes)}`, label: `Codex ${durationName(minutes)}`,
+      usedFraction: Math.min(1, used / 100), resetsAt: present(reset) ? reset * 1000 : undefined,
+      durationMs: minutes * 60_000, measuredAt
+    }]
   })
-  return windows.length > 0 ? { provider: 'openai-codex', source: 'codex', windows } : null
+  if (windows.length === 0) return null
+  const plan = snapshot.data.planType
+  return { provider: 'codex', account: 'Account 1', plan: present(plan) ? plan : undefined, source: 'codex_stream', status: 'ok', measuredAt, windows }
 }
 
-const claudeInfo = z.object({ rateLimitType: z.string(), utilization: z.number().min(0).max(1), resetsAt: z.number() })
-const CLAUDE_WINDOWS: Readonly<Record<string, { id: string; label: string }>> = {
-  five_hour: { id: 'anthropic:5h', label: 'Claude 5 Hour' },
-  seven_day: { id: 'anthropic:7d', label: 'Claude 7 Day' }
+const claudeInfo = z.object({ rateLimitType: z.string(), utilization: z.number().nonnegative().nullish(), resetsAt: z.number().nullish() })
+const CLAUDE_WINDOWS: Readonly<Record<string, { id: string; label: string; durationMs: number }>> = {
+  five_hour: { id: 'anthropic:5h', label: 'Claude 5 Hour', durationMs: 5 * HOUR_MS },
+  seven_day: { id: 'anthropic:7d', label: 'Claude 7 Day', durationMs: 7 * DAY_MS }
 }
 
-/** The Claude reading of a `rate_limit_event`'s `rate_limit_info`; its reset is in seconds. */
+/** The Claude reading of a `rate_limit_event`'s `rate_limit_info`: one window per event, its reset in seconds. Null without a usage figure. */
 export function claudeAllowance(rateLimitInfo: unknown, measuredAt: number): AllowanceReading | null {
   const parsed = claudeInfo.safeParse(rateLimitInfo)
   if (!parsed.success) return null
   const { rateLimitType, utilization, resetsAt } = parsed.data
+  if (!present(utilization)) return null
   const known = CLAUDE_WINDOWS[rateLimitType]
   const window: AllowanceWindow = {
     id: known?.id ?? `anthropic:${rateLimitType}`, label: known?.label ?? `Claude ${rateLimitType}`,
-    usedFraction: utilization, resetsAt: resetsAt * 1000, measuredAt
+    usedFraction: Math.min(1, utilization), resetsAt: present(resetsAt) ? resetsAt * 1000 : undefined,
+    durationMs: known?.durationMs, measuredAt
   }
-  return { provider: 'anthropic', source: 'claude', windows: [window] }
+  return { provider: 'claude', account: 'Account 1', source: 'claude_stream', status: 'ok', measuredAt, windows: [window] }
+}
+
+/** `10080` → `7d`, `300` → `5h`, `45` → `45m`: the same id `omp usage` gives the window. */
+function durationId(minutes: number): string {
+  if (minutes % DAY_MINUTES === 0) return `${minutes / DAY_MINUTES}d`
+  if (minutes % 60 === 0) return `${minutes / 60}h`
+  return `${minutes}m`
 }
 
 /** `10080` → `7 Day`, `300` → `5 Hour`, `45` → `45 Min`. */
 function durationName(minutes: number): string {
-  if (minutes % 1440 === 0) return `${minutes / 1440} Day`
+  if (minutes % DAY_MINUTES === 0) return `${minutes / DAY_MINUTES} Day`
   if (minutes % 60 === 0) return `${minutes / 60} Hour`
   return `${minutes} Min`
 }

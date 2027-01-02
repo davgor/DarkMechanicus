@@ -503,11 +503,11 @@ export function translateCodexLine(line: string, previous: CodexProtocolState, a
  */
 export function codexInitLines(previous: CodexProtocolState, start: CodexStart): Translation {
   const state = structuredClone(previous)
-  if (state.sent.size || state.ready) return { state, events: [], lines: [] }
+  if (state.sent.size || state.ready) return { state, events: [], lines: [], allowances: [] }
   state.thread = { ...start.thread }
   state.threadId = start.thread.threadId
   return { state, events: [{ type: 'status', status: 'starting' }], lines: [request(state, 'initialize', {
-    clientInfo: { name: 'dark-mechanicus', version: start.clientVersion }, capabilities: { experimentalApi: true } })] }
+    clientInfo: { name: 'dark-mechanicus', version: start.clientVersion }, capabilities: { experimentalApi: true } })], allowances: [] }
 }
 
 // ---- Commands ------------------------------------------------------------------------------------------------

@@ -621,8 +621,8 @@ describe('codex allowance report', () => {
     const line = readFileSync(join(root, 'turn_text.out.jsonl'), 'utf8').split('\n')[18]
     const result = translateCodexLine(line, createCodexProtocolState(), REPORTED)
     expect(result.allowances).toEqual([{
-      provider: 'openai-codex', source: 'codex',
-      windows: [{ id: 'openai-codex:10080m', label: 'Codex 7 Day', usedFraction: 0, resetsAt: 1796836965000, measuredAt: Date.parse(REPORTED) }]
+      provider: 'codex', account: 'Account 1', plan: 'pro', source: 'codex_stream', status: 'ok', measuredAt: Date.parse(REPORTED),
+      windows: [{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0, resetsAt: 1796836965000, durationMs: 604800000, measuredAt: Date.parse(REPORTED) }]
     }])
   })
 })

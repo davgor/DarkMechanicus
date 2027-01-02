@@ -508,8 +508,8 @@ it('reads a rate_limit_event into an allowance reading, and does not count it as
   const line = JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'seven_day', utilization: 0.12, resetsAt: 1794261599 } })
   const result = translateClaudeLine(line, createClaudeProtocolState(), REPORTED)
   expect(result.allowances).toEqual([{
-    provider: 'anthropic', source: 'claude',
-    windows: [{ id: 'anthropic:7d', label: 'Claude 7 Day', usedFraction: 0.12, resetsAt: 1794261599000, measuredAt: Date.parse(REPORTED) }]
+    provider: 'claude', account: 'Account 1', source: 'claude_stream', status: 'ok', measuredAt: Date.parse(REPORTED),
+    windows: [{ id: 'anthropic:7d', label: 'Claude 7 Day', usedFraction: 0.12, resetsAt: 1794261599000, durationMs: 604800000, measuredAt: Date.parse(REPORTED) }]
   }])
   expect(result.state.skipped).toBe(0)
 })
