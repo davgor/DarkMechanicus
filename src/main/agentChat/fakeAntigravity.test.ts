@@ -207,7 +207,19 @@ describe('fake Antigravity kept sessions', () => {
       expect((await done).result).toMatchObject({ stopReason: 'end_turn' })
     }
     const text = JSON.stringify(run.rows)
-    expect([text.includes('session-0001'), text.includes('"toolCallId":"tc-T1-'), text.includes('"toolCallId":"tc-T2-')]).toEqual([false, true, true])
+    expect([text.includes('session-0001'), text.includes('"toolCallId":"T1-tc-'), text.includes('"toolCallId":"T2-tc-')]).toEqual([false, true, true])
+  })
+
+  it('gives two [image_result] turns of one chat tool calls of their own, the permission request\'s included', async () => {
+    const run = agy(), sessionId = await run.open()
+    for (const [turn, id] of [[1, 1105], [2, 2105]] as const) {
+      const done = run.prompt(10 + turn, sessionId, '[image_result]')
+      await run.seen(row => row.id === id)
+      run.send({ id, result: { outcome: { outcome: 'selected', optionId: 'allow_once' } } })
+      await done
+    }
+    const ids = [...JSON.stringify(run.rows).matchAll(/"toolCallId":"([^"]+)"/g)].map(([, id]) => id)
+    expect(ids).toEqual([...Array<string>(5).fill('T1-call_1'), ...Array<string>(5).fill('T2-call_1')])
   })
 
   it('takes the last bracketed scenario, never an ordinary word, and runs [cancel] until it is cancelled', async () => {

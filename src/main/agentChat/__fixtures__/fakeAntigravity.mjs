@@ -116,7 +116,7 @@ class FakeAcp {
   identified(value) {
     if (this.sessionId === null) return value
     const line = typeof value === 'string' ? value : JSON.stringify(value)
-    return line.replaceAll(KNOWN_SESSION, this.sessionId).replaceAll('"toolCallId":"tc-', `"toolCallId":"tc-T${this.turn}-`)
+    return line.replaceAll(KNOWN_SESSION, this.sessionId).replaceAll('"toolCallId":"', `"toolCallId":"T${this.turn}-`)
   }
 
   /** Records the prompt as the session's next input and turn; peer mail only in `close` with FAKE_AGENT_LATE_MAIL=1. */
