@@ -7,8 +7,9 @@
  * A custom agent runs the system's own shell (zsh, or PowerShell on Windows) as a chat. The shell prints its home folder, an
  * email, a key and the user name; the terminal is captured with the mode on, after a click revealed the email, after
  * Esc, on the alternate screen after a partial redraw (ten email lines, the screen cleared from row 6 down, four more),
- * and with the mode off. Each image is read back: every cover must be one flat color in it, and the same cells must
- * show letters once the mode is off. Then a chat named with an email asks for an approval, and what the app handed the
+ * and with the mode off. The covers must be exactly the six expected ones, each on its row, from its column and as wide
+ * as its detail. Each image is read back: every cover must be one flat color in it, and the same cells must show
+ * letters once the mode is off. Then a chat named with an email asks for an approval, and what the app handed the
  * system's notification is written to `observations.json`; the step fails if any notification still holds the email.
  *
  * `--show-notification` also lets the system draw the notification and captures the whole screen: use it only where the
@@ -119,7 +120,7 @@ async function switchMode(_h, on) {
 function covers(_h, count) {
   const origin = document.querySelector('section.terminal-pane [data-testid="terminal-host"] .xterm-screen')?.getBoundingClientRect()
   const shown = [...document.querySelectorAll('.xterm-decoration')].filter((element) => element.style.display !== 'none')
-  const rects = shown.map((element) => element.getBoundingClientRect()).map(({ x, y, width, height }) => ({ x: x - origin.x, y: y - origin.y, width, height })).sort((a, b) => a.y - b.y)
+  const rects = shown.map((element) => element.getBoundingClientRect()).map(({ x, y, width, height }) => ({ x: x - origin.x, y: y - origin.y, width, height })).sort((a, b) => a.y - b.y || a.x - b.x)
   return { ok: rects.length === count, rects }
 }
 
@@ -211,19 +212,50 @@ function view(_h) {
 
 /**
  * Saves the page as `name`, and keeps where the terminal was in it as `session.view`: measured before and after the
- * image, and taken again if the terminal moved in between, as it does when the chat's header gains or loses a line.
+ * image, and taken again after a wait if the terminal moved in between, as it does when the chat's header gains or
+ * loses a line, or was not there. Ends with the step: `signal` aborts the wait.
  */
-async function shot(session, name) {
-  await delay(400)
-  for (;;) {
+async function shot(session, signal, name) {
+  await delay(400, undefined, { signal })
+  return waitFor(async () => {
     const before = await harness.page(session, view)
     const { data } = await session.page.call('Page.captureScreenshot', { format: 'png' })
     const after = await harness.page(session, view)
-    if (!before.ok || JSON.stringify(before) !== JSON.stringify(after)) continue
+    session.lastProbe = { shot: name, before, after }
+    if (!before.ok || JSON.stringify(before) !== JSON.stringify(after)) return null
     writeFileSync(join(session.out, name), Buffer.from(data, 'base64'))
     session.view = after
     return name
-  }
+  }, signal)
+}
+
+/**
+ * Where the shell's lines put each detail, as the row, first column and number of cells of its cover: the home folder,
+ * the email, the key and the name in the second command line as the shell echoes it, then the key and the name printed.
+ */
+function expectedPlaces(home) {
+  const [command, between] = WINDOWS ? ['> "key ', '"; "by '] : ['> echo key ', '; echo by ']
+  return [
+    [0, 'home '.length, home.length],
+    [1, 'mail '.length, 'you@example.com'.length],
+    [2, command.length, KEY.length],
+    [2, command.length + KEY.length + between.length, 'sam'.length],
+    [3, 'key '.length, KEY.length],
+    [4, 'by '.length, 'sam'.length]
+  ]
+}
+
+/**
+ * The covers once they are exactly the expected ones, each at its place; null until then. The second is the email's,
+ * whose width gives a cell's: were it another's, the places would not match.
+ */
+async function expectedCovers(session) {
+  const found = await harness.page(session, covers, -1)
+  const expected = expectedPlaces(session.env.HOME)
+  const cell = { width: found.rects[1]?.width / 'you@example.com'.length, height: found.rects[1]?.height }
+  const places = found.rects.map(({ x, y, width }) => [Math.round(y / cell.height), Math.round(x / cell.width), Math.round(width / cell.width)])
+  session.lastProbe = { expected, places, rects: found.rects }
+  return JSON.stringify(places) === JSON.stringify(expected) ? { rects: found.rects, places, cell } : null
 }
 
 /**
@@ -233,7 +265,7 @@ async function shot(session, name) {
 async function redrawn(session, signal, cell) {
   await typeLine(session, REDRAW)
   await delay(WINDOWS ? 6_000 : 4_000, undefined, { signal })
-  const name = await shot(session, 'terminal-alternate-redrawn.png')
+  const name = await shot(session, signal, 'terminal-alternate-redrawn.png')
   const row = (number, index, from, length) => ({ x: from * cell.width, y: index * cell.height, width: length * cell.width, height: cell.height })
   assertDrawn(session, name, REDRAWN.map((number, index) => row(number, index, `${number} `.length, `mail${number}@ex.com`.length)), true)
   assertDrawn(session, name, REDRAWN.map((number, index) => row(number, index, 0, `${number}`.length)), false)
@@ -254,31 +286,26 @@ async function terminal(session, signal) {
   await reloadWith(session, signal, true)
   await delay(WINDOWS ? 4_000 : 1_000, undefined, { signal })
   for (const line of SHELL_LINES) await typeLine(session, line)
-  // The home folder, the email, the key and the name as printed; the second command line echoes the last two.
-  const on = await waitFor(async () => {
-    const found = await harness.page(session, covers, -1)
-    session.lastProbe = found
-    return found.rects.length >= 4 && found
-  }, signal)
-  const files = [await shot(session, 'terminal-on.png')]
+  // Exactly the six expected covers, each at its place: one that is missing, or one too many, fails the step at its deadline.
+  const on = await waitFor(() => expectedCovers(session), signal)
+  const files = [await shot(session, signal, 'terminal-on.png')]
   assertDrawn(session, 'terminal-on.png', on.rects, true)
   await click(session, onPage(session, on.rects[1]))
   const revealed = await harness.until(session, signal, covers, on.rects.length - 1)
-  files.push(await shot(session, 'terminal-revealed.png'))
+  files.push(await shot(session, signal, 'terminal-revealed.png'))
   assertDrawn(session, 'terminal-revealed.png', [on.rects[1]], false)
   assertDrawn(session, 'terminal-revealed.png', revealed.rects, true)
   await key(session, 'Escape', 27)
   await harness.until(session, signal, covers, on.rects.length)
-  files.push(await shot(session, 'terminal-hidden-again.png'))
+  files.push(await shot(session, signal, 'terminal-hidden-again.png'))
   assertDrawn(session, 'terminal-hidden-again.png', on.rects, true)
-  // The second cover is the email `you@example.com`: its width gives a cell's.
-  files.push(await redrawn(session, signal, { width: on.rects[1].width / 'you@example.com'.length, height: on.rects[1].height }))
+  files.push(await redrawn(session, signal, on.cell))
   await reloadWith(session, signal, false)
   await delay(1_000, undefined, { signal })
   await harness.until(session, signal, covers, 0)
-  files.push(await shot(session, 'terminal-off.png'))
+  files.push(await shot(session, signal, 'terminal-off.png'))
   assertDrawn(session, 'terminal-off.png', on.rects, false)
-  return { on: on.rects, revealed: revealed.rects, files }
+  return { on: on.rects, places: on.places, revealed: revealed.rects, files }
 }
 
 async function rename(_h, folder, chatId, title) {
