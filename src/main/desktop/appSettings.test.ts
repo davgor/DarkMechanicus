@@ -446,6 +446,15 @@ describe('app settings: saving the appearance', () => {
     expect(appearanceRig(undefined, dir).settings.appearance()).toEqual(next)
   })
 
+  it('keeps the notification settings apart from the appearance settings', () => {
+    const { settings, stored } = appearanceRig()
+    settings.setAppearance(GRADIENT)
+    expect(stored()).toBeUndefined()
+    expect(settings.notifications()).toEqual(DEFAULT_NOTIFICATION_SETTINGS)
+  })
+})
+
+describe('app settings: refusing an appearance', () => {
   it('refuses an invalid shape strictly as invalid_input and changes nothing', () => {
     const { settings, storedAppearance } = appearanceRig()
     const defaults = DEFAULT_APPEARANCE_SETTINGS
@@ -484,13 +493,6 @@ describe('app settings: saving the appearance', () => {
     expect((refused as DomainError).message).toContain('--accent on --bg is 1.00:1 and needs 4.5:1')
     expect(settings.appearance()).toEqual(DEFAULT_APPEARANCE_SETTINGS)
     expect(storedAppearance()).toBeUndefined()
-  })
-
-  it('keeps the notification settings apart from the appearance settings', () => {
-    const { settings, stored } = appearanceRig()
-    settings.setAppearance(GRADIENT)
-    expect(stored()).toBeUndefined()
-    expect(settings.notifications()).toEqual(DEFAULT_NOTIFICATION_SETTINGS)
   })
 })
 
