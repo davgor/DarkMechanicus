@@ -88,15 +88,19 @@ const worldTemplate = useTemplate(templateCleanups => {
 /** A test's own copy of the template, which starts no git process, and the timing report it prints if the test fails. */
 function copiedWorld(): { root: string; trace: ForgeFixtureTiming } {
   const removals: Array<() => void> = []
+  const removeCopy = (): void => { for (const remove of removals) remove() }
+  let trace: ForgeFixtureTiming | undefined
+  // Registered before the copy, whose folder is in `removals` as soon as it exists: a copy that throws is removed too.
+  cleanups.push(() => {
+    if (trace === undefined) return removeCopy()
+    trace.observe('fixture:scratch cleanup', removeCopy)
+    trace.finished()
+  })
   const started = performance.now()
   const root = copyRepositories(worldTemplate(), removals)
   const copied = performance.now() - started
-  const trace = new ForgeFixtureTiming(root)
+  trace = new ForgeFixtureTiming(root)
   trace.record('fixture:copy', copied)
-  cleanups.push(() => {
-    trace.observe('fixture:scratch cleanup', () => { for (const remove of removals) remove() })
-    trace.finished()
-  })
   return { root, trace }
 }
 
