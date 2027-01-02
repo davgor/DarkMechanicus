@@ -414,6 +414,9 @@ jobs:
       - name: Export two ready jobs to an epic, then refuse the second export
         shell: bash
         run: node scripts/export-cult-jobs.mjs 2>&1 | tee "$RUNNER_TEMP/electron-scripts/export-cult-jobs.log"
+      - name: Capture Settings → Usage
+        shell: bash
+        run: node scripts/capture-usage-settings.mjs --out "$RUNNER_TEMP/electron-scripts/usage" 2>&1 | tee "$RUNNER_TEMP/electron-scripts/capture-usage-settings.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

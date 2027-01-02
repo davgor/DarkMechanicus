@@ -11,6 +11,8 @@ import type { SendConversationResult, StartOrchestratorResult } from '../../shar
 import type { TerminalAttachWire, TerminalPortGrant } from '../../shared/agents/terminalApi'
 import type { AgentFindResult, CommandResult, McpConfigView } from '../../shared/desktop/api'
 import { ATTACHMENT_SCHEME } from '../../shared/desktop/attachmentUrl'
+import type { UsageSummary } from '../../shared/desktop/usage'
+import type { UsageRecordInput } from '../../shared/usage/usage'
 import { DEFAULT_NOTIFICATION_SETTINGS, type NotificationSettings } from '../../shared/desktop/notificationSettings'
 import type { ForgeSetupConversationStatus, ForgeSetupProjectView } from '../../shared/desktop/forgeSetup'
 import type { BoardImportView, BoardRemovalView } from '../../shared/domain/views'
@@ -482,6 +484,41 @@ it('puts renderer-safe text on the clipboard and never sends unsafe links to the
   desktop.openExternal.mockResolvedValueOnce(undefined)
   expect(await f.invoke('dm:openExternal', link)).toBe(true)
   expect(desktop.openExternal.mock.calls).toEqual([[link], [link]])
+})
+
+it('serves the usage ledger with the titles of the folder workspaces, and tells the windows of a new row until it closes', async () => {
+  const f = await bridgeFixture()
+  const { path: folder } = await track(f, 'usage-project')
+  await f.command(folder, 'initializeRepository', { name: 'Usage project' })
+  const epic = await f.command<{ id: string }>(folder, 'createEpic', { title: 'Usage ledger' })
+  const usageRow = (dedupeKey: string, where: { folder: string | null; epicId: string | null }): UsageRecordInput => ({
+    at: new Date().toISOString(), ...where, chatId: null, runId: null, attemptId: null, ticketKey: null, cardId: null,
+    host: 'claude', source: 'chat_stream', model: 'claude-opus', inputTokens: 10, cachedInputTokens: null, cacheWriteTokens: null,
+    outputTokens: 5, reasoningTokens: null, totalTokens: null, costUsd: null, costSource: null, billing: 'unknown', dedupeKey
+  })
+  const pushes = () => desktop.send.mock.calls.filter(([channel]) => channel === 'usage_changed')
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  f.bridge.usage.record(usageRow('one', { folder, epicId: epic.id }))
+  f.bridge.usage.record(usageRow('two', { folder: join(f.root, 'never-tracked'), epicId: epic.id }))
+  vi.advanceTimersByTime(1_000)
+  expect(pushes()).toEqual([['usage_changed']])
+  f.bridge.usage.record(usageRow('three', { folder: null, epicId: null }))
+  vi.useRealTimers()
+
+  const summary = await data(f.invoke<CommandResult<UsageSummary>>('usage:summary', { period: '7d' }))
+  expect(summary.total.records).toBe(3)
+  expect(summary.byFolder.map(({ name, byEpic }) => [name, byEpic.map(({ title }) => title)])).toEqual([
+    [join(f.root, 'never-tracked'), [epic.id]], ['usage-project', ['Usage ledger']], ['No folder', ['Chats and cards']]
+  ])
+  expect(await data(f.invoke<CommandResult<unknown>>('usage:allowances'))).toEqual([])
+
+  // The fake timer of the last row never fired, so the one push above is the only one.
+  await f.finish()
+  expect(pushes()).toHaveLength(1)
+  // The database is closed: the days not read before fail, and the failure is logged.
+  expect(await f.invoke('usage:summary', { period: '30d' })).toMatchObject({ ok: false, error: { code: 'internal' } })
+  expect(logged.error).toContainEqual(['Usage request failed:', expect.any(Error)])
 })
 
 it('requires native consent to loosen approvals and persists only the confirmed settings across startup', async () => {

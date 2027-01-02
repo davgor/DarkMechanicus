@@ -128,6 +128,29 @@ describe('terminal sessions: Claude Code session ids', () => {
   })
 })
 
+describe('terminal sessions: exit listeners', () => {
+  it('tells each listener the chat once per exit, past a failing one, and none once it unsubscribes', async () => {
+    const chat = rig.newChat()
+    const exited: string[] = []
+    rig.sessions.onExit(() => { throw new Error('exit listener failed') })
+    const stop = rig.sessions.onExit((ended) => { exited.push(ended.id) })
+    const heard = recorder()
+    const first = await startTerminal(rig, chat, heard.listener)
+    expect(exited).toEqual([])
+    await exitAndSettle(first.pty)
+    expect(exited).toEqual([chat.id])
+    expect(exitOf(heard.events)).toMatchObject({ kind: 'exited', exitCode: 0 })
+
+    const second = await startTerminal(rig, chat)
+    await exitAndSettle(second.pty)
+    expect(exited).toEqual([chat.id, chat.id])
+    stop()
+    const third = await startTerminal(rig, chat)
+    await exitAndSettle(third.pty)
+    expect(exited).toEqual([chat.id, chat.id])
+  })
+})
+
 describe('terminal sessions: Autonomous sessions', () => {
   it('starts with a8s start until the person has typed into the chat, then resumes with a8s resume', async () => {
     const chat = rig.newChat('autonomous')
