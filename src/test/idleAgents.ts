@@ -15,6 +15,7 @@ export function idleAgentDeps(): AgentHandlerDeps & AgentAuthHooks & FolderDefau
     agents: { list: () => [], get: () => null, upsert: () => failTest('no agent should be stored'), remove: () => undefined },
     pickExecutable: () => Promise.resolve(null),
     locateCodex: () => Promise.resolve(null),
+    locateAgent: () => Promise.resolve(null),
     probeAgent: () => failTest('no agent should be probed'),
     installAgent: () => failTest('no agent should be downloaded'),
     checkAuth: () => failTest('no agent should be asked for its sign-in state'),

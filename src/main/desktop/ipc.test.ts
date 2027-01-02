@@ -58,6 +58,14 @@ function createRecordingAgentHandlers(calls: unknown[][]): AgentHandlers & Agent
       calls.push(['downloadAgent', kind])
       return { outcome: 'cancelled' }
     },
+    detectAgents: async () => {
+      calls.push(['detectAgents'])
+      return []
+    },
+    connectDetectedAgent: async (kind) => {
+      calls.push(['connectDetectedAgent', kind])
+      throw new Error('not connected in this test')
+    },
     addCustomAgent: async (request) => {
       calls.push(['addCustomAgent', request])
       return { outcome: 'cancelled' }
@@ -145,6 +153,8 @@ function createRecordingHandlers(): { handlers: DesktopHandlers; calls: unknown[
 
 const EXPECTED_CHANNELS = [
   'agents:addCustom',
+  'agents:connectDetected',
+  'agents:detect',
   'agents:download',
   'agents:find',
   'agents:folderDefault',
@@ -440,6 +450,8 @@ describe('preload bridge', () => {
 
     expect(preload).toContain("listAgents: () => ipcRenderer.invoke('agents:list')")
     expect(preload).toContain("findAgent: (kind) => ipcRenderer.invoke('agents:find', kind)")
+    expect(preload).toContain("detectAgents: () => ipcRenderer.invoke('agents:detect')")
+    expect(preload).toContain("connectDetectedAgent: (kind) => ipcRenderer.invoke('agents:connectDetected', kind)")
     expect(preload).toContain("removeAgent: (id) => ipcRenderer.invoke('agents:remove', id)")
     expect(preload).toContain("agentStatus: (id) => ipcRenderer.invoke('agents:status', id)")
     expect(preload).toContain("folderDefaultAgent: (folder) => ipcRenderer.invoke('agents:folderDefault', folder)")

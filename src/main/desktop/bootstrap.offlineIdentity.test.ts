@@ -23,7 +23,8 @@ vi.mock('../github/ghCli', async original => ({
 // Always reach the picker, even with Codex installed on the host. Inspect the selected path for real.
 vi.mock('./codexLocator', async original => ({
   ...await original<typeof CodexLocator>(),
-  locateCodex: async () => null
+  locateCodex: async () => null,
+  locateAgent: async () => null
 }))
 
 vi.mock('./agentProbeNode', async original => ({

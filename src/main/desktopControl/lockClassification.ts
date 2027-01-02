@@ -221,6 +221,9 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
 
   'agents:list': OPEN,
   'agents:find': OPEN,
+  // Connects only a kind main found and probed itself (`agents:detect`); it is the same no-dialog path as Find.
+  'agents:detect': OPEN,
+  'agents:connectDetected': OPEN,
   'agents:remove': OPEN,
   // Adding, changing and downloading need `confirmCustomAgent` or `confirmInstall`, which refuse while locked (rule 3).
   'agents:addCustom': OPEN,
