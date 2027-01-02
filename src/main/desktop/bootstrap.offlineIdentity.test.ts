@@ -5,6 +5,7 @@ import { GITHUB_ACCOUNT_CHANGED_CHANNEL } from '../../shared/github/api'
 import type * as GhCli from '../github/ghCli'
 import { bridgeFixture, desktop, logged } from './__mocks__/desktopBridgeFixture'
 import type * as AgentProbeNode from './agentProbeNode'
+import type { ProcessRunner } from './agentProbe'
 import type * as CodexLocator from './codexLocator'
 
 const gh = vi.hoisted(() => ({
@@ -27,11 +28,15 @@ vi.mock('./codexLocator', async original => ({
   locateAgent: async () => null
 }))
 
+const agentCli = vi.hoisted(() => ({
+  run: vi.fn<ProcessRunner>(async () => {
+    throw new Error('Unexpected agent process')
+  })
+}))
+
 vi.mock('./agentProbeNode', async original => ({
   ...await original<typeof AgentProbeNode>(),
-  runProcess: async () => {
-    throw new Error('Unexpected agent process')
-  }
+  runProcess: agentCli.run
 }))
 
 const accountFile = 'github-account.json'
@@ -159,4 +164,23 @@ it('leaves built-in agents disconnected after cancelling the picker or selecting
     outcome: 'refused', code: 'not_a_file', reason: 'That is not a file.'
   })
   expect(await f.invoke('agents:list')).toEqual([])
+})
+
+it('detects the agent CLIs on PATH, each with the version it reports', async () => {
+  const f = await bridgeFixture()
+  const bin = join(f.root, 'cli-bin')
+  mkdirSync(bin)
+  const suffix = process.platform === 'win32' ? '.exe' : ''
+  for (const name of ['claude', 'codex']) writeFileSync(join(bin, `${name}${suffix}`), '', { mode: 0o755 })
+  // Only the scratch folders are searched, so CLIs installed on this machine stay out.
+  vi.stubEnv('PATH', bin)
+  for (const key of ['HOME', 'USERPROFILE', 'LOCALAPPDATA']) vi.stubEnv(key, f.root)
+  agentCli.run.mockImplementation(async ({ file }) => ({
+    kind: 'exited', exitCode: 0, output: file.startsWith(join(bin, 'claude')) ? '2.1.0 (Claude Code)' : 'codex-cli 0.46.0'
+  }))
+
+  expect(await f.invoke('agents:detect')).toEqual([
+    { kind: 'claude', version: '2.1.0', source: 'path' },
+    { kind: 'codex', version: '0.46.0', source: 'path' }
+  ])
 })
