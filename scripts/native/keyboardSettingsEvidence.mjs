@@ -8,7 +8,7 @@
  * "Change keys…", shows the recorder listening, a reserved key refused and a clash offering Move, then gives
  * "Show keyboard shortcuts" a new key and removes the old one; a second launch on the same profile checks that only
  * the new key opens the help. Each step is checked in the page before its `<out>/NN-<state>.png`; `<out>/verdict.json`
- * lists the steps. Exits 1 unless all passed.
+ * lists the steps; a failed step leaves `failed-<platform>.png` and what the page showed. Exits 1 unless all passed.
  */
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -110,6 +110,27 @@ async function connect(port) {
   return { socket, call }
 }
 
+/** What the page is showing, for a step that failed. */
+const PAGE_STATE = `({
+  userAgent: navigator.userAgent,
+  readyState: document.readyState,
+  hasFocus: document.hasFocus(),
+  visibility: document.visibilityState,
+  paints: performance.getEntriesByType('paint').map(({ name, startTime }) => ({ name, startTime })),
+  activeElement: document.activeElement && { tag: document.activeElement.nodeName, id: document.activeElement.id, class: document.activeElement.className, text: document.activeElement === document.body ? '' : document.activeElement.textContent.slice(0, 80) },
+  dialogs: [...document.querySelectorAll('[role="dialog"]')].map((d) => ({ modal: d.getAttribute('aria-modal'), text: d.textContent.slice(0, 300) }))
+})`
+
+/**
+ * The window's keydown listeners, as Chromium lists them. React adds the app's one, and every command's handler before
+ * it, in the effects that run after the commit that puts the footer in the DOM; a key pressed between the two is lost.
+ */
+async function windowKeyListeners(call) {
+  const { result } = await call('Runtime.evaluate', { expression: 'window' })
+  const { listeners } = await call('DOMDebugger.getEventListeners', { objectId: result.objectId })
+  return listeners.filter(({ type }) => type === 'keydown')
+}
+
 /** The page's controls: every check reads the real DOM, every key and click is a real input event. */
 function pageDriver({ call }, out, steps) {
   const evaluate = async (expression) => {
@@ -119,10 +140,16 @@ function pageDriver({ call }, out, steps) {
   }
   const shows = (what, expression) => until(what, STEP_LIMIT_MS, () => evaluate(`Boolean(${expression})`))
   const resize = ({ width, height }) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+  const capture = async (file) => {
+    const { data } = await call('Page.captureScreenshot', { format: 'png' })
+    writeFileSync(join(out, file), Buffer.from(data, 'base64'))
+  }
   return {
     evaluate,
     shows,
     resize,
+    capture,
+    listening: () => until("the app's key listener", STEP_LIMIT_MS, async () => (await windowKeyListeners(call)).some(({ useCapture }) => useCapture)),
     async press(key) {
       await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
       await call('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
@@ -137,9 +164,8 @@ function pageDriver({ call }, out, steps) {
     async shot(state, viewport = VIEWPORT) {
       await resize(viewport)
       await evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))')
-      const { data } = await call('Page.captureScreenshot', { format: 'png' })
       const file = `${String(steps.length + 1).padStart(2, '0')}-${state}-${process.platform}.png`
-      writeFileSync(join(out, file), Buffer.from(data, 'base64'))
+      await capture(file)
       steps.push({ state, file, viewport })
       console.log(`captured ${file}`)
       await resize(VIEWPORT)
@@ -148,7 +174,8 @@ function pageDriver({ call }, out, steps) {
 }
 
 /** Starts the app on the profile, runs `work` with its page, and quits it; an app that will not quit is killed by its pid. */
-async function withApp({ root, out, steps }, work) {
+async function withApp(session, work) {
+  const { root, out, steps } = session
   const port = await freePort()
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !SCRUBBED_ENV.test(key))), DARKMECHANICUS_HOME: join(root, 'home') }
   const child = spawn(createRequire(import.meta.url)('electron'),
@@ -158,13 +185,15 @@ async function withApp({ root, out, steps }, work) {
   child.stderr.on('data', (chunk) => { stderr = `${stderr}${chunk}`.slice(-4_000) })
   const exited = once(child, 'exit')
   let connection
+  let page
   try {
     connection = await connect(port)
-    const page = pageDriver(connection, out, steps)
+    page = pageDriver(connection, out, steps)
     await page.resize(VIEWPORT)
     await page.shows('the sidebar footer', SETTINGS_LINK)
     await work(page)
   } catch (error) {
+    session.failedPage = await recordFailure(page).catch((failure) => `unreadable: ${String(failure)}`)
     throw new Error(`${error instanceof Error ? error.message : String(error)}\n${stderr}`, { cause: error })
   } finally {
     connection?.socket.close()
@@ -175,11 +204,21 @@ async function withApp({ root, out, steps }, work) {
   }
 }
 
+/** The page as the failed step left it: its state, for the verdict, and `failed-<platform>.png`. */
+async function recordFailure(page) {
+  if (page === undefined) return null
+  await page.capture(`failed-${process.platform}.png`)
+  return page.evaluate(PAGE_STATE)
+}
+
 const SETTINGS_LINK = `[...document.querySelectorAll('.footer-link')].find((b) => b.textContent.trim() === 'Settings')`
 const HELP = `document.querySelector('[role="dialog"] .shortcut-help-group')`
+/** Whether the row of "Show keyboard shortcuts" shows exactly these keys. */
+const helpKeys = (...labels) => `[...document.querySelectorAll('.keyboard-command')].some((row) => row.textContent.startsWith('Show keyboard shortcuts') && [...row.querySelectorAll('kbd')].map((key) => key.textContent).join(' ') === ${JSON.stringify(labels.join(' '))})`
 const text = (selector) => `(document.querySelector(${JSON.stringify(selector)})?.textContent ?? '')`
 
 async function firstLaunch(page) {
+  await page.listening()
   await page.press(KEYS.help)
   await page.shows('the help overlay', HELP)
   await page.shows('the installed help key', `${text('[role="dialog"]')}.includes(${JSON.stringify(LABELS.help)})`)
@@ -201,23 +240,30 @@ async function firstLaunch(page) {
   await page.shot('clash-offers-move')
   await page.click('Add key to Show keyboard shortcuts')
   await page.press(KEYS.newHelp)
+  // A removal is built from the keys the row shows, so the new key must show first, as a person would see it.
+  await page.shows('both keys', helpKeys(LABELS.help, LABELS.newHelp))
   await page.click(`Remove ${LABELS.help} from Show keyboard shortcuts`)
-  await page.shows('the rebound row', `[...document.querySelectorAll('.keyboard-command')].some((row) => row.textContent.startsWith('Show keyboard shortcuts${LABELS.newHelp}'))`)
+  await page.shows('the rebound row', helpKeys(LABELS.newHelp))
   await page.shot('rebound')
 }
 
-/** The same profile after a restart: only the new key opens the help. */
+/**
+ * The same profile after a restart: only the new key opens the help. Until main answers with the saved keymap the
+ * catalog keys are installed, so Settings (whose key did not change) must show the saved keys first.
+ */
 async function secondLaunch(page) {
-  await page.press(KEYS.help)
-  await delay(500)
-  if (await page.evaluate(`Boolean(${HELP})`)) throw new Error('The removed key still opens the help after a restart')
+  await page.listening()
+  await page.press(KEYS.settings)
+  await page.shows('the saved keys in Settings', helpKeys(LABELS.newHelp))
   await page.press(KEYS.newHelp)
   await page.shows('the help on the new key', `${HELP} && ${text('[role="dialog"]')}.includes(${JSON.stringify(LABELS.newHelp)})`)
   await page.shot('help-after-restart')
   await page.press(KEYS.escape)
   await page.shows('the help closed', `!${HELP}`)
-  await page.press(KEYS.settings)
-  await page.shows('Settings', `document.getElementById('settings-keyboard')`)
+  // After the new key has worked in this launch, so that a key press that never arrived cannot pass for a removed key.
+  await page.press(KEYS.help)
+  await delay(500)
+  if (await page.evaluate(`Boolean(${HELP})`)) throw new Error('The removed key still opens the help after a restart')
   await page.click('Reset all keys')
   await page.shows('the confirmation', `${text('[role="dialog"]')}.includes('Reset all keys?')`)
   await page.shot('reset-all-confirmation')
@@ -230,7 +276,7 @@ async function main() {
   const root = mkdtempSync(join(tmpdir(), 'dm-keyboard-evidence-'))
   mkdirSync(join(root, 'home'))
   writeFileSync(join(root, 'app.cjs'), wrapperSource())
-  const session = { root, out, steps: [] }
+  const session = { root, out, steps: [], failedPage: null }
   let problem = null
   try {
     await withApp(session, firstLaunch)
@@ -240,7 +286,7 @@ async function main() {
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
-  writeFileSync(join(out, 'verdict.json'), `${JSON.stringify({ platform: process.platform, passed: problem === null, problem, steps: session.steps }, null, 2)}\n`)
+  writeFileSync(join(out, 'verdict.json'), `${JSON.stringify({ platform: process.platform, passed: problem === null, problem, failedPage: session.failedPage, steps: session.steps }, null, 2)}\n`)
   if (problem !== null) throw new Error(problem)
   console.log(`All ${session.steps.length} states passed; images in ${out}`)
 }
