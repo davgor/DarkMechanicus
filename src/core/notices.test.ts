@@ -86,6 +86,20 @@ describe('notify_human', () => {
     expect(stored()[0]).toMatchObject({ title: 'T'.repeat(80), body: 'B'.repeat(500) })
   })
 
+  it.each([
+    ['a grant token', `dmg_${'a1'.repeat(32)}`],
+    ['a claim token', `at_${'01j8z3k5m7n9p2q4r6s8t0v1w2'}.${'Zk9_aB3dEf7-Hj2LmN5pQr8'}`]
+  ])('refuses a key holding %s without repeating it, and stores nothing', (_name, token) => {
+    const refused = refusal(() => notifyHuman(home, REPO, { title: 'v1 released', body: 'Ready', key: `release:${token}` }))
+    expect(refused).toEqual({ code: 'invalid_input', message: 'A notice key cannot hold a claim or grant token.' })
+    expect(stored()).toEqual([])
+  })
+
+  it.each(['release:v0.137.0', 'epic_complete:ep_01m3txs8c4mvznc219cqssvdvd'])('queues a notice under the key %s', (key) => {
+    expect(notifyHuman(home, REPO, { title: 'Delivered', body: 'Ready', key }).state).toBe('queued')
+    expect(stored()[0]?.key).toBe(key)
+  })
+
   it('answers a repeated key with the first notice and stores no second row', () => {
     const first = notifyHuman(home, REPO, { title: 'v1 released', body: 'Ready', key: 'release:v1' })
     const again = notifyHuman(home, REPO, { title: 'v1 released', body: 'Ready', key: 'release:v1' })

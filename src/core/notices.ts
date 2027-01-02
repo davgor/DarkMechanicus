@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Db } from './db/database'
 import { fail } from './errors'
 import { available, questionStore } from './humanQuestions'
-import { maskSecretText } from './storedSecrets'
+import { holdsSecretText, maskSecretText } from './storedSecrets'
 
 export const NOTICE_GUIDANCE = 'Send a one-way notice to the person only for a milestone they would want to hear about while away: a release published, an epic or sprint delivered, or a long requested task finished. Never send routine progress, and never a notice that needs an answer; use ask_human for that. Keep routine progress updates in the conversation. A notice with a key is sent once per 24 hours. The person cannot reply to a notice.'
 
@@ -63,6 +63,8 @@ interface NoticeInput { title: string; body: string; key?: string }
  * in one transaction. A duplicate key answers with the first notice even when the cap is reached.
  */
 export function notifyHuman(home: string, repo: string, input: NoticeInput): { noticeId: string; state: 'queued' | 'duplicate' } {
+  // A key is stored as written, and masking it would make different keys collide, so one holding a token is refused.
+  if (input.key !== undefined && holdsSecretText(input.key)) fail('invalid_input', 'A notice key cannot hold a claim or grant token.')
   const db = noticeStore(home)
   try {
     return db.tx(() => {
