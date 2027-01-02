@@ -16,6 +16,7 @@
  * of their own. A scenario is then named only in brackets (`[question]`, `[bridge]`), the last one in the text, since kickoffs
  * and handoffs hold ordinary words; `[cancel]` runs until it is cancelled; `[mcp <tool>] <arguments JSON>` at the end of a
  * prompt calls that tool of the `darkmechanicus` server and replies `<tool> ok: <result>` or `<tool> failed: <result>`;
+ * `<claim token>` in those arguments stands for the token the run's last claim returned, which the app masks everywhere;
  * and with FAKE_AGENT_NAME_CHATS=1 a chat whose instructions ask for it is named through the same server. With
  * FAKE_AGENT_LATE_MAIL=1 a prompt of peer mail is recorded in the session only once the run's input closes.
  * A `fake-antigravity` shim (FAKE_AGENT_PERSONA) also answers `--version`, `models` and `mcp`, and runs the terminal.
@@ -101,6 +102,8 @@ class FakeAcp {
     this.named = false
     /** Prompts of peer mail not recorded in the session yet (FAKE_AGENT_LATE_MAIL). */
     this.unrecorded = []
+    /** The claim token the last tool result held, as a real agent keeps it in its context. */
+    this.claimToken = null
     /** Golden lines still to send; the turn pauses at an agent request until the client answers it. */
     this.queue = []
     this.waitingOn = null
@@ -205,8 +208,9 @@ function crash() {
 }
 
 /** A turn that calls `tool` of the `darkmechanicus` server (or the session's first): a `call_mcp_tool` call, completed with its answer. */
-function mcpTurn(acp, { id, sessionId, tool, args, reply }) {
+function mcpTurn(acp, { id, sessionId, tool, args: given, reply }) {
   const server = serverFor(acp)
+  const args = acp.claimToken === null ? given : JSON.parse(JSON.stringify(given).replaceAll('<claim token>', acp.claimToken))
   const update = (body) => acp.write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: body } })
   acp.currentId = id
   update({ sessionUpdate: 'tool_call', toolCallId: 'tc-bridge', title: 'call_mcp_tool', kind: 'other', status: 'in_progress',
@@ -214,6 +218,7 @@ function mcpTurn(acp, { id, sessionId, tool, args, reply }) {
   void mcpCall(server, tool, args).then((result) => {
     if (acp.currentId !== id) return
     const text = resultText(result)
+    acp.claimToken = text.match(/"claimToken": "([^"]+)"/)?.[1] ?? acp.claimToken
     update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc-bridge', status: result?.isError ? 'failed' : 'completed', content: [{ type: 'content', content: { type: 'text', text } }] })
     update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply ?? `${tool} ${result?.isError ? 'failed' : 'ok'}: ${text}` } })
     acp.reply(id, { result: { stopReason: 'end_turn' } })

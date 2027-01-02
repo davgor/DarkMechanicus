@@ -7701,6 +7701,107 @@ async function antigravitySummonClose(session, signal) {
   return { closed: parent.id, childPid: pid, childAlive: false, agentProcesses: agents }
 }
 
+/** Runs a `dm` command through an Antigravity chat's `dm_call` and answers its data, as the chat shows it (claim tokens masked). */
+async function callDm(session, signal, chatId, [command, args]) {
+  const answer = await callTool(session, signal, chatId, ['dm_call', { command, args }])
+  return JSON.parse(answer.slice(answer.indexOf('\n') + 1))
+}
+
+/** The chat's first user message (its kickoff). */
+async function firstMessage(_h, folder, chatId) {
+  const result = await window.dm.agentChat.snapshot({ folder, chatId })
+  const text = result.ok ? result.data.items.find((item) => item.kind === 'user_message')?.text : undefined
+  return { ok: text !== undefined, text }
+}
+
+/**
+ * Antigravity Magos 1: Start run opens an Antigravity Magos whose kickoff names the worker catalog the app wrote; the
+ * Magos registers that file with `register_host` and starts the queued run on it.
+ */
+async function antigravityMagosRun(session, signal) {
+  await until(session, signal, folderDefault, session.folderPath, 'antigravity')
+  const magos = await startEpicMagos(session, signal)
+  const { text: kickoff } = await until(session, signal, firstMessage, session.folderPath, magos.id)
+  const file = join(session.userData, 'agents', 'antigravity', magos.id, 'host-catalog.json')
+  if (!kickoff.includes(JSON.stringify(file))) throw new Error(`The kickoff does not name ${file}: ${kickoff}`)
+  const catalog = JSON.parse(readFileSync(file, 'utf8'))
+  const host = await callDm(session, signal, magos.id, ['register_host', catalog])
+  const run = await callDm(session, signal, magos.id, ['start_run', { epicId: session.epicId, hostCatalogId: host.id, host: { label: 'Antigravity', type: 'antigravity' }, idempotencyKey: 'e2e-magos-start' }])
+  if (run.state !== 'running' || run.host?.catalogId !== host.id || run.id !== magos.runId) throw new Error(`The run did not start on the registered host: ${JSON.stringify({ state: run.state, host: run.host, id: run.id, chat: magos.runId })}`)
+  session.magos = { magos, catalog, runId: run.id }
+  return { magos, catalog: { file, hostId: catalog.hostId, revision: catalog.catalogRevision, models: catalog.models.map(({ id }) => id) }, hostCatalogId: host.id, run: { id: run.id, state: run.state, host: run.host }, screenshot: await capture(session, 'e2e-antigravity-magos-run.png', WINDOW) }
+}
+
+/** Expands the epic's agents rail (collapsed on a narrow window) and the closed groups of its tree; ok once all are open. */
+function openEpicTree(_h) {
+  const aside = document.querySelector('section.eap aside[aria-label="Epic agents"]')
+  aside?.querySelector('button.rr-toggle[aria-expanded="false"]')?.click()
+  const closed = [...(aside?.querySelectorAll('li[role="treeitem"][aria-expanded="false"] > .at-row > .at-chevron') ?? [])]
+  for (const chevron of closed) chevron.click()
+  return { ok: !!aside?.querySelector('li[role="treeitem"]') && closed.length === 0, aside: !!aside }
+}
+
+/** The summoned agent's own chat in the epic's centre pane, named `name`, with the bubble `reply`. */
+function epicChildOpen(h, childId, name, reply) {
+  const section = h.chatSection(childId)
+  const messages = h.messages(section)
+  const label = section?.getAttribute('aria-label') ?? null
+  return { ok: label === `${name} chat` && messages.some((message) => message.who !== 'You' && message.text === reply), label, messages: messages.length }
+}
+
+/** The epic's agent tree row named `name`, once its ticket is confirmed by a claim; with `open`, clicks it. */
+function epicAgentRow(_h, name, open) {
+  const rows = [...document.querySelectorAll('section.eap aside[aria-label="Epic agents"] li[role="treeitem"]')]
+  const row = rows.find((item) => item.getAttribute('aria-label') === name)?.querySelector(':scope > .at-row')
+  if (!row) return { ok: false, rows: rows.map((item) => item.getAttribute('aria-label')) }
+  const unverified = row.querySelector('.at-unverified') !== null
+  if (open) row.click()
+  return { ok: !unverified, name, host: row.querySelector('.at-host')?.textContent ?? null, chip: row.querySelector('.at-chip')?.textContent ?? null, unverified }
+}
+
+/** The Magos claims a ready ticket for a model of its registered catalog and summons its worker with the claim's token in the prompt. */
+async function claimAndSummon(session, signal) {
+  const { magos, catalog, runId } = session.magos
+  const { ready } = await callDm(session, signal, magos.id, ['get_ready_tickets', { runId }])
+  const model = catalog.models.find(({ id, efforts }) => id.startsWith('agy/') && efforts?.includes('high'))
+  const { attempt, packet } = await callDm(session, signal, magos.id, ['claim_ticket', { runId, ticketId: ready[0].ticketId, idempotencyKey: 'e2e-magos-claim',
+    worker: { label: 'Acolyte', modelId: model.id, hostId: catalog.hostId, catalogRevision: catalog.catalogRevision, effort: 'high' } }])
+  const { key } = packet.ticket
+  const answer = await callTool(session, signal, magos.id, ['summon_agent', { host: 'antigravity', label: `Acolyte:${key} do the ticket`, model: model.id.slice('agy/'.length), effort: 'high',
+    prompt: `Work ticket ${key}, attempt ${attempt.id}. Claim token: <claim token>` }])
+  const childId = answer.match(/^child (\S+) state running host antigravity /)?.[1]
+  if (childId === undefined) throw new Error(`summon_agent answered ${answer}`)
+  return { key, model: model.id, attempt: { id: attempt.id, state: attempt.state }, childId }
+}
+
+/** The claim token the worker's one packet carried; throws unless it is the attempt's, and when a chat's file holds it. */
+function workerToken(session, { key, attempt }) {
+  const received = acpFrames(readControls(session), 'session/prompt').map((frame) => frame.params.prompt[0].text).filter((text) => text.startsWith(`Work ticket ${key},`))
+  const token = received[0]?.match(/Claim token: (\S+)$/)?.[1] ?? ''
+  if (received.length !== 1 || !token.startsWith(`${attempt.id}.`)) throw new Error(`The worker received ${received.length} packets, the first ${token === '' ? 'without a' : 'with another'} claim token.`)
+  const shown = filesUnder(chatsRoot(session)).filter((file) => readFileSync(file, 'utf8').includes(token))
+  if (shown.length > 0) throw new Error(`The claim token is in ${shown.join(', ')}.`)
+  return { packets: received.length, tokenInChatFiles: false }
+}
+
+/**
+ * Antigravity Magos 2: it claims a ready ticket and summons the worker. The worker's tree row is that ticket's Acolyte,
+ * confirmed by the claim, and opens the worker's own chat; no chat file holds the claim token.
+ */
+async function antigravityMagosWorker(session, signal) {
+  const worker = await claimAndSummon(session, signal)
+  const name = `Acolyte:${worker.key}`
+  await until(session, signal, openEpicTree)
+  const row = await until(session, signal, epicAgentRow, name, false)
+  if (row.host !== 'Antigravity' || row.chip !== 'Acolyte') throw new Error(`The worker's row is ${JSON.stringify(row)}.`)
+  const packet = workerToken(session, worker)
+  const tree = await capture(session, 'e2e-antigravity-magos.png', WINDOW)
+  await until(session, signal, openEpicTree)
+  await until(session, signal, epicAgentRow, name, true)
+  const opened = await until(session, signal, epicChildOpen, worker.childId, name, ANTIGRAVITY_REPLY)
+  return { ...worker, row, packet, opened, screenshots: [tree, await capture(session, 'e2e-antigravity-magos-worker.png', WINDOW)] }
+}
+
 const STEPS = {
   ready: { name: 'app ready', run: appReady },
   'new-chat': { name: 'new-chat', run: newChat },
@@ -7772,6 +7873,13 @@ const STEPS = {
       { name: 'antigravity-summon skitarii closed', run: antigravitySummonClose, deadlineMs: 10_000 },
       { name: 'antigravity-summon antigravity', run: (session, signal) => antigravitySummon(session, signal, 'antigravity'), deadlineMs: 30_000 },
       { name: 'antigravity-summon antigravity closed', run: antigravitySummonClose, deadlineMs: 10_000 }
+    ]
+  },
+  'antigravity-magos': {
+    antigravity: true,
+    phases: [
+      { name: 'antigravity-magos run', run: antigravityMagosRun, deadlineMs: 30_000 },
+      { name: 'antigravity-magos worker', run: antigravityMagosWorker, deadlineMs: 30_000 }
     ]
   },
   'antigravity-terminal-tools': { name: 'antigravity-terminal-tools', run: antigravityTerminalTools, antigravity: true, deadlineMs: 20_000 },
