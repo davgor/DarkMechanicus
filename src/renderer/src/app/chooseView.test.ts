@@ -43,8 +43,6 @@ describe('chooseView', () => {
 })
 
 describe('chooseView with an agents pane', () => {
-  const claude = agentView({ kind: 'claude' })
-
   it('shows the add-agent pane over the folder view', () => {
     const view = chooseView({ loaded: true, folder: ready, epicId: null, agentPane: { kind: 'add' }, agents: [] })
     expect(view).toEqual({ kind: 'add-agent' })
@@ -54,14 +52,6 @@ describe('chooseView with an agents pane', () => {
     expect(chooseView({ loaded: true, folder: null, epicId: null, agentPane: { kind: 'add' }, agents: [] }).kind).toBe(
       'add-agent'
     )
-  })
-
-  it('shows the page of a connected agent, carrying the agent', () => {
-    const pane = { kind: 'agent', agent: 'claude' } as const
-    expect(chooseView({ loaded: true, folder: ready, epicId: 'ep_1', agentPane: pane, agents: [claude] })).toEqual({
-      kind: 'agent',
-      agent: claude
-    })
   })
 
   it('shows the cult page, carrying the member chat when one is given', () => {
@@ -75,6 +65,23 @@ describe('chooseView with an agents pane', () => {
       kind: 'cult',
       cultId: 'c_1',
       memberChatId: 'ch_1'
+    })
+  })
+
+  it('still shows loading until folders arrive', () => {
+    const view = chooseView({ loaded: false, folder: null, epicId: null, agentPane: { kind: 'add' }, agents: [] })
+    expect(view.kind).toBe('loading')
+  })
+})
+
+describe('chooseView with an agent page', () => {
+  const claude = agentView({ kind: 'claude' })
+
+  it('shows the page of a connected agent, carrying the agent', () => {
+    const pane = { kind: 'agent', agent: 'claude' } as const
+    expect(chooseView({ loaded: true, folder: ready, epicId: 'ep_1', agentPane: pane, agents: [claude] })).toEqual({
+      kind: 'agent',
+      agent: claude
     })
   })
 
@@ -100,11 +107,6 @@ describe('chooseView with an agents pane', () => {
       kind: 'agent',
       agent: second
     })
-  })
-
-  it('still shows loading until folders arrive', () => {
-    const view = chooseView({ loaded: false, folder: null, epicId: null, agentPane: { kind: 'add' }, agents: [] })
-    expect(view.kind).toBe('loading')
   })
 })
 

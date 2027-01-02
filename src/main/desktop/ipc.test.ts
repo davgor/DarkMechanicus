@@ -39,9 +39,28 @@ const MCP_VIEW = { command: 'node', args: [], env: {}, json: '{}', note: 'n' }
 const REMOVAL_PLAN = { remove: ['board/x.md'], kept: [], editByHand: [] }
 const REMOVAL_RESULT = { removed: ['board/x.md'], removedFolders: ['board'], kept: [], editByHand: [] }
 
+/** The folder's default agent and the omp terminal theme, logging like the others. */
+function createRecordingPreferenceHandlers(calls: unknown[][]): FolderDefaultHandlers & OmpThemeHandlers {
+  return {
+    ompTerminalTheme: async () => {
+      calls.push(['ompTerminalTheme'])
+      return null
+    },
+    folderDefaultAgent: async (folder) => {
+      calls.push(['folderDefaultAgent', folder])
+      return 'claude'
+    },
+    setFolderDefaultAgent: async (request) => {
+      calls.push(['setFolderDefaultAgent', request])
+      return null
+    }
+  }
+}
+
 /** The agent handlers, logging like the others. */
 function createRecordingAgentHandlers(calls: unknown[][]): AgentHandlers & AgentAuthHandlers & FolderDefaultHandlers & OmpThemeHandlers {
   return {
+    ...createRecordingPreferenceHandlers(calls),
     listAgents: async () => {
       calls.push(['listAgents'])
       return []
@@ -77,18 +96,6 @@ function createRecordingAgentHandlers(calls: unknown[][]): AgentHandlers & Agent
     agentStatus: async (kind) => {
       calls.push(['agentStatus', kind])
       return { state: 'unknown', reason: 'Not connected yet.' }
-    },
-    ompTerminalTheme: async () => {
-      calls.push(['ompTerminalTheme'])
-      return null
-    },
-    folderDefaultAgent: async (folder) => {
-      calls.push(['folderDefaultAgent', folder])
-      return 'claude'
-    },
-    setFolderDefaultAgent: async (request) => {
-      calls.push(['setFolderDefaultAgent', request])
-      return null
     }
   }
 }

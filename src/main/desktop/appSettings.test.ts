@@ -422,18 +422,18 @@ describe('app settings: saving the appearance', () => {
   })
 })
 
+function keymapRig(stored?: string, dir = tempDir()) {
+  const db = open(dir)
+  if (stored !== undefined) db.run('INSERT INTO app_meta (key, value) VALUES (?, ?)', 'keymap', stored)
+  const logger = { warn: vi.fn() }
+  const settings = createAppSettings({ db, confirm: vi.fn(async () => true), logger })
+  const saved = () => db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', 'keymap')?.value
+  return { dir, db, settings, logger, saved }
+}
+
 describe('app settings: the keyboard keymap', () => {
   const system = systemOf(process.platform)
   const copy = system === 'mac' ? keyChord('C', { meta: true }) : keyChord('C', { ctrl: true })
-
-  function keymapRig(stored?: string, dir = tempDir()) {
-    const db = open(dir)
-    if (stored !== undefined) db.run('INSERT INTO app_meta (key, value) VALUES (?, ?)', 'keymap', stored)
-    const logger = { warn: vi.fn() }
-    const settings = createAppSettings({ db, confirm: vi.fn(async () => true), logger })
-    const saved = () => db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', 'keymap')?.value
-    return { dir, db, settings, logger, saved }
-  }
 
   it('reads no overrides on a fresh database, so every command keeps its catalog keys', () => {
     expect(keymapRig().settings.keymap()).toEqual({ version: 1, commands: {} })
@@ -478,7 +478,9 @@ describe('app settings: the keyboard keymap', () => {
     expect(reopened.settings.keymap()).toEqual(expected)
     expect(reopened.logger.warn).not.toHaveBeenCalled()
   })
+})
 
+describe('app settings: reading a stored keymap', () => {
   it('reads a stored keymap leniently: keeps the valid entry, drops the unknown id and the malformed chords, logs once', () => {
     const palette = keyChord('J', { meta: true, shift: true })
     const stored = JSON.stringify({
