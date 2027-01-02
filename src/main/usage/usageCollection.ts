@@ -10,7 +10,7 @@ const TURN_SETTLE_MS = 2_000
 const TERMINAL_INTERVAL_MS = 5 * 60_000
 const STARTUP_WINDOW_MS = 7 * 86_400_000
 
-export interface UsageCollectionDeps {
+interface UsageCollectionDeps {
   collect: (chat: ChatRecord) => Promise<unknown>
   onTurnEnd: (listener: (chat: ChatRecord) => void) => () => void
   /** Tells `listener` each chat whose process exits: a GUI chat's and a terminal's. */
@@ -25,7 +25,7 @@ export interface UsageCollectionDeps {
   log: { warn: (line: string) => void }
 }
 
-export interface UsageCollection {
+interface UsageCollection {
   /** Stops every trigger, waits for the collects already running, and starts none after. */
   close: () => Promise<void>
 }
