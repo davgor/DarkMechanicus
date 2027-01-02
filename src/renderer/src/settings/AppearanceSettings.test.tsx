@@ -51,7 +51,7 @@ async function mount(): Promise<HTMLElement> {
   render(
     <ToastProvider scheduler={new ManualScheduler()}>
       <AppearanceProvider>
-        <SettingsView />
+        <SettingsView onOpenEpic={() => undefined} />
         <AgentChat folder="/work/dm" chatId="chat_1" agentLabel="Magos" api={dm.agentChat} scheduler={new ManualScheduler()} />
       </AppearanceProvider>
     </ToastProvider>
@@ -66,7 +66,7 @@ describe('Settings → Appearance: the backdrop choice', () => {
   it('shows the Appearance section first, with Antics chosen by default on a fresh profile', async () => {
     const chat = await mount()
     const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)
-    expect(headings.slice(0, 2)).toEqual(['Appearance', 'Notifications & approvals'])
+    expect(headings.slice(0, 3)).toEqual(['Appearance', 'Notifications & approvals', 'Usage'])
     expect(screen.getByRole('radiogroup', { name: 'Backdrop behind agent chats' })).toBeTruthy()
     expect(radio(/^Antics/).checked).toBe(true)
     expect(radio(/^Gradient/).checked).toBe(false)
@@ -83,8 +83,8 @@ describe('Settings → Appearance: the backdrop choice', () => {
       fireEvent.click(radio(/^Gradient/))
     })
     await settle()
-    expect(dm.settings.savedAppearance).toEqual([{ version: 1, backdrop: 'gradient' }])
-    expect(dm.settings.appearance).toEqual({ version: 1, backdrop: 'gradient' })
+    expect(dm.settings.savedAppearance).toEqual([{ version: 1, backdrop: 'gradient', usageUnit: 'usd' }])
+    expect(dm.settings.appearance).toEqual({ version: 1, backdrop: 'gradient', usageUnit: 'usd' })
     expect(radio(/^Gradient/).checked).toBe(true)
     expect(chat.dataset.backdrop).toBe('gradient')
     expect(chat.querySelector('.antics-stage')).toBeNull()
@@ -97,7 +97,7 @@ describe('Settings → Appearance: the backdrop choice', () => {
       fireEvent.click(radio(/^Antics/))
     })
     await settle()
-    expect(dm.settings.savedAppearance.at(-1)).toEqual({ version: 1, backdrop: 'antics' })
+    expect(dm.settings.savedAppearance.at(-1)).toEqual({ version: 1, backdrop: 'antics', usageUnit: 'usd' })
     expect(chat.querySelectorAll('.antics-stage')).toHaveLength(1)
     expect(requested).toBeGreaterThan(before)
   })
@@ -105,7 +105,7 @@ describe('Settings → Appearance: the backdrop choice', () => {
 
 describe('Settings → Appearance: a stored choice, reduced motion and failures', () => {
   it('mounts no stage, and loads no scene art, for a stored Gradient choice from the first frame', async () => {
-    dm.settings.appearance = { version: 1, backdrop: 'gradient' }
+    dm.settings.appearance = { version: 1, backdrop: 'gradient', usageUnit: 'usd' }
     const chat = await mount()
     expect(radio(/^Gradient/).checked).toBe(true)
     expect(chat.dataset.backdrop).toBe('gradient')

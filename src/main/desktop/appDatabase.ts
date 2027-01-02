@@ -457,13 +457,56 @@ CREATE TABLE cult_job_exports (
 CREATE INDEX cult_job_exports_run ON cult_job_exports(run_id, created_at);
 `
 
-/**
- * v12 lets `kind` be `antigravity`. The `agents` rebuild is V4's, with the same columns and checks and the new kind in
- * the CHECK; `folder_agent_defaults` rows are held in a temp table and put back, since dropping `agents` cascades to them.
- */
+/** The V10 `cults` rebuild, refused with foreign keys on unless no cult exists (an empty table has nothing to cascade). */
+function rebuildCults(db: Db): void {
+  const enforced = db.get<{ foreign_keys: number }>('PRAGMA foreign_keys')?.foreign_keys === 1
+  if (enforced && db.get('SELECT 1 FROM cults LIMIT 1') !== undefined) {
+    fail('internal', 'Rebuilding cults with foreign keys on would delete every cult row that references it.')
+  }
+  db.exec(V10_CULTS)
+  if (db.all('PRAGMA foreign_key_check').length > 0) fail('internal', 'The cults rebuild left a dangling reference.')
+}
+
 const V12 = `
+CREATE TABLE usage_events (
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  folder TEXT,
+  chat_id TEXT,
+  epic_id TEXT,
+  run_id TEXT,
+  attempt_id TEXT,
+  ticket_key TEXT,
+  card_id TEXT,
+  host TEXT NOT NULL CHECK (host IN ('claude', 'codex', 'omp', 'cursor', 'autonomous', 'custom')),
+  source TEXT NOT NULL,
+  model TEXT,
+  input_tokens INTEGER CHECK (input_tokens IS NULL OR input_tokens >= 0),
+  cached_input_tokens INTEGER CHECK (cached_input_tokens IS NULL OR cached_input_tokens >= 0),
+  cache_write_tokens INTEGER CHECK (cache_write_tokens IS NULL OR cache_write_tokens >= 0),
+  output_tokens INTEGER CHECK (output_tokens IS NULL OR output_tokens >= 0),
+  reasoning_tokens INTEGER CHECK (reasoning_tokens IS NULL OR reasoning_tokens >= 0),
+  total_tokens INTEGER CHECK (total_tokens IS NULL OR total_tokens >= 0),
+  cost_usd REAL CHECK (cost_usd IS NULL OR cost_usd >= 0),
+  cost_source TEXT CHECK (cost_source IS NULL OR cost_source IN ('host', 'price_table')),
+  price_version TEXT,
+  billing TEXT NOT NULL CHECK (billing IN ('api_key', 'subscription', 'unknown')),
+  dedupe_key TEXT NOT NULL CHECK (length(dedupe_key) BETWEEN 1 AND 200),
+  UNIQUE (host, dedupe_key)
+);
+CREATE INDEX usage_events_at ON usage_events (at);
+CREATE INDEX usage_events_folder_at ON usage_events (folder, at);
+`
+
+/**
+ * v13 lets `kind` be `antigravity`. The `agents` rebuild is V4's, with the same columns and checks and the new kind in
+ * the CHECK. Dropping `agents` empties `folder_agent_defaults` only while foreign keys are on, and a file from v5 on
+ * migrates with them off (`openAppDatabase`), so its rows are held in a temp table, cleared and put back.
+ */
+const V13 = `
 CREATE TEMP TABLE folder_agent_defaults_keep AS SELECT folder, agent_id, updated_at FROM folder_agent_defaults;
-CREATE TABLE agents_v12 (
+CREATE TABLE agents_v13 (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL CHECK (kind IN ('claude','codex','cursor','autonomous','omp','antigravity','custom')),
   display_name TEXT NOT NULL,
@@ -477,28 +520,19 @@ CREATE TABLE agents_v12 (
   CHECK (kind = 'custom' OR id = kind),
   CHECK (kind <> 'custom' OR substr(id, 1, 3) = 'cu_')
 );
-INSERT INTO agents_v12 (id, kind, display_name, executable_path, args_json, version, connected_via, connected_at, last_probed, needs_review)
+INSERT INTO agents_v13 (id, kind, display_name, executable_path, args_json, version, connected_via, connected_at, last_probed, needs_review)
   SELECT id, kind, display_name, executable_path, args_json, version, connected_via, connected_at, last_probed, needs_review FROM agents;
 DROP TABLE agents;
-ALTER TABLE agents_v12 RENAME TO agents;
+ALTER TABLE agents_v13 RENAME TO agents;
+DELETE FROM folder_agent_defaults;
 INSERT INTO folder_agent_defaults (folder, agent_id, updated_at) SELECT folder, agent_id, updated_at FROM folder_agent_defaults_keep;
 DROP TABLE folder_agent_defaults_keep;
 `
 
 /** A cult's host (DM-1242): every cult that exists runs on Skitarii (`omp`); a new one may run on Antigravity. */
-const V13 = `
+const V14 = `
 ALTER TABLE cults ADD COLUMN agent TEXT NOT NULL DEFAULT 'omp' CHECK (agent IN ('omp','antigravity'));
 `
-
-/** The V10 `cults` rebuild, refused with foreign keys on unless no cult exists (an empty table has nothing to cascade). */
-function rebuildCults(db: Db): void {
-  const enforced = db.get<{ foreign_keys: number }>('PRAGMA foreign_keys')?.foreign_keys === 1
-  if (enforced && db.get('SELECT 1 FROM cults LIMIT 1') !== undefined) {
-    fail('internal', 'Rebuilding cults with foreign keys on would delete every cult row that references it.')
-  }
-  db.exec(V10_CULTS)
-  if (db.all('PRAGMA foreign_key_check').length > 0) fail('internal', 'The cults rebuild left a dangling reference.')
-}
 
 /** Schema of the app-wide database in user data. Separate from the per-folder `MIGRATIONS`. */
 export const APP_MIGRATIONS: Migration[] = [
@@ -514,7 +548,8 @@ export const APP_MIGRATIONS: Migration[] = [
   { version: 10, sql: V10_JOBS, data: rebuildCults },
   { version: 11, sql: V11 },
   { version: 12, sql: V12 },
-  { version: 13, sql: V13 }
+  { version: 13, sql: V13 },
+  { version: 14, sql: V14 }
 ]
 
 /**

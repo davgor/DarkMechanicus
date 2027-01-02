@@ -3951,7 +3951,7 @@ function newChatDialog(mount: 'newChat' | 'newChatModel', context: Seeded): JSX.
 function folderChat(context: Seeded, modelCatalog: ChatModelCatalog | null, { chatId = 'fixture-chat', chat = { role: 'orchestrator', runId: 'rn_fixture' }, watchOnly }: Pick<StateDef, 'chatId' | 'chat' | 'watchOnly'>): JSX.Element {
   const dm = new FakeDm()
   dm.agentChat = context.chatApi
-  dm.settings.appearance = { version: 1, backdrop: context.backdrop }
+  dm.settings.appearance = { ...dm.settings.appearance, backdrop: context.backdrop }
   window.dm = dm
   return <ClockContext.Provider value={context.clock}><AppearanceProvider><div className="preview-chat">
     <AgentChat folder={null} chatId={chatId} agentLabel="Magos" agentChip={modelCatalog === 'codex' ? 'Magos · Codex' : 'Magos · Skitarii'}
@@ -3962,7 +3962,7 @@ function folderChat(context: Seeded, modelCatalog: ChatModelCatalog | null, { ch
 /** The Settings mounts: Notifications & approvals (`settings`), or Appearance (`appearance`) with the state's backdrop. */
 function settingsPage(mount: 'settings' | 'appearance', context: Seeded): JSX.Element {
   const dm = new FakeDm()
-  dm.settings.appearance = { version: 1, backdrop: context.backdrop }
+  dm.settings.appearance = { ...dm.settings.appearance, backdrop: context.backdrop }
   window.dm = dm
   return <ToastProvider scheduler={browserScheduler}><AppearanceProvider><div className="preview-settings">
     {mount === 'settings' ? <NotificationSettings /> : <AppearanceSettings />}

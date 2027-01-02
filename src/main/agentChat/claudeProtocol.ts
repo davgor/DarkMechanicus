@@ -6,6 +6,8 @@ import { taskCreateResult, taskCreateStarted, taskPhases, taskUpdate, todoWriteP
 import { approvalRequest, fieldLines, type ApprovalRequest } from './approvalRequest'
 import { liftToolImages, type ToolResultBlob, type TurnImage } from './toolResultImages'
 import { threadClaim, type ThreadClaimEvent } from './translatorEvents'
+import { claudeAllowance } from '../usage/allowanceSources'
+import type { AllowanceReading } from '../../shared/usage/allowance'
 
 type Payload<T> = T extends unknown ? Omit<T, 'folder' | 'chatId'> : never
 export type ClaudeProtocolEvent = Payload<ChatEvent>
@@ -119,7 +121,7 @@ function commitBlock(events: ClaudeProtocolEvent[], message: Message, index: num
   else events.push({ type: 'stream_end', itemId: `${message.id}:${index}` })
 }
 /** `blobs` collects tool-result image bytes during a translation; encoders never set it. */
-type Reduction = { state: ClaudeProtocolState; events: ClaudeProtocolEvent[]; at: string; internalEvents?: ThreadClaimEvent[]; blobs?: ToolResultBlob[] }
+type Reduction = { state: ClaudeProtocolState; events: ClaudeProtocolEvent[]; at: string; internalEvents?: ThreadClaimEvent[]; blobs?: ToolResultBlob[]; allowances?: AllowanceReading[] }
 type HeldTool = { item: Tool; input: JsonObject }
 
 function startThread({ state, events, at, internalEvents }: Reduction, held: HeldTool): void {
@@ -523,6 +525,11 @@ function forwardedThread({ state, events, at }: Reduction, frame: JsonObject): v
   state.threads.set(parent, thread)
   item(events, thread)
 }
+/** The Claude reading of a `rate_limit_event`: one window per event, its reset in seconds. */
+function allowance(context: Reduction, frame: JsonObject): void {
+  const reading = claudeAllowance(frame.rate_limit_info, Date.parse(context.at))
+  if (reading) context.allowances?.push(reading)
+}
 function dispatch(context: Reduction, frame: JsonObject): void {
   switch (frame.type) {
     case 'stream_event': stream(context, frame); break
@@ -532,6 +539,7 @@ function dispatch(context: Reduction, frame: JsonObject): void {
     case 'control_response': controlResponse(context, frame); break
     case 'system': system(context, frame); break
     case 'result': result(context, frame); break
+    case 'rate_limit_event': allowance(context, frame); break
     default: context.state.skipped++
   }
 }
@@ -539,23 +547,23 @@ function dispatch(context: Reduction, frame: JsonObject): void {
  * Translate one JSONL line; only `events` are safe for storage/IPC. Internal claims are transient. `blobs` are
  * tool-result image bytes for the named items: never in an event, and the caller stores them as bytes.
  */
-export function translateClaudeLine(line: string, previous: ClaudeProtocolState, at: string): Translation & { internalEvents: ThreadClaimEvent[]; blobs: ToolResultBlob[] } {
+export function translateClaudeLine(line: string, previous: ClaudeProtocolState, at: string): Translation & { internalEvents: ThreadClaimEvent[]; blobs: ToolResultBlob[]; allowances: AllowanceReading[] } {
   const state = structuredClone(previous), events: ClaudeProtocolEvent[] = [], internalEvents: ThreadClaimEvent[] = []
-  const blobs: ToolResultBlob[] = []
+  const blobs: ToolResultBlob[] = [], allowances: AllowanceReading[] = []
   let frame: JsonObject | null
   try { frame = object(JSON.parse(line)) } catch { frame = null }
-  if (!frame) { state.skipped++; return { state, events, internalEvents, blobs } }
+  if (!frame) { state.skipped++; return { state, events, internalEvents, blobs, allowances } }
   const uuid = string(frame.uuid)
-  if (uuid && state.seen.has(uuid)) return { state, events, internalEvents, blobs }
+  if (uuid && state.seen.has(uuid)) return { state, events, internalEvents, blobs, allowances }
   if (uuid) state.seen.add(uuid)
-  const context = { state, events, at, internalEvents, blobs }
+  const context = { state, events, at, internalEvents, blobs, allowances }
   if (string(frame.parent_tool_use_id) && !state.threads.has(string(frame.parent_tool_use_id)) && !supportedForwarded(frame)) {
     state.skipped++
-    return { state, events, internalEvents, blobs }
+    return { state, events, internalEvents, blobs, allowances }
   }
   forwardedThread(context, frame)
   dispatch(context, frame)
-  return { state, events: mask(events), internalEvents, blobs }
+  return { state, events: mask(events), internalEvents, blobs, allowances }
 }
 
 /** Call once with a fresh host request id; system/init alone does not admit turns. */

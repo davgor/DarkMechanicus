@@ -117,7 +117,12 @@ describe('DM-193 c4: measurement capabilities the app cannot read are labelled, 
   it('lists every built-in agent with whether its host usage is read, then custom agents as not readable', () => {
     expect(capabilityRows()).toEqual([
       { agent: 'Claude Code', tokens: 'Read from the host', activeTime: 'Read from the host', detail: HOST_USAGE_SUPPORT.claude.detail },
-      { agent: 'Codex', tokens: 'Not readable', activeTime: 'Not readable', detail: HOST_USAGE_SUPPORT.codex.detail },
+      {
+        agent: 'Codex',
+        tokens: 'Not readable',
+        activeTime: 'Not readable',
+        detail: 'GUI chats are recorded in Settings → Usage. dm usage cannot read them (the chat does not know its rollout file): relay its token_count totals over MCP.'
+      },
       { agent: 'Cursor', tokens: 'Not readable', activeTime: 'Not readable', detail: HOST_USAGE_SUPPORT.cursor.detail },
       { agent: 'Autonomous', tokens: 'Not readable', activeTime: 'Not readable', detail: HOST_USAGE_SUPPORT.autonomous.detail },
       { agent: 'Skitarii', tokens: 'Read from the host', activeTime: 'Read from the host', detail: HOST_USAGE_SUPPORT.omp.detail },

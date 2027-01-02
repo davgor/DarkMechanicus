@@ -84,11 +84,11 @@ afterEach(() => {
 })
 
 describe('openAppDatabase', () => {
-  it('creates app.sqlite at user_version 13 with the agent and cult tables', () => {
+  it('creates app.sqlite at user_version 14 with the agent and cult tables', () => {
     const dir = tempDir()
     const db = open(dir)
     expect(existsSync(join(dir, 'app.sqlite'))).toBe(true)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(13)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(14)
     const tables = db
       .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'sqlite_sequence' ORDER BY name")
       .map((row) => row.name)
@@ -113,7 +113,8 @@ describe('openAppDatabase', () => {
       'cult_specialist_reports',
       'cult_syntheses',
       'cults',
-      'folder_agent_defaults'
+      'folder_agent_defaults',
+      'usage_events'
     ])
   })
 
@@ -141,13 +142,13 @@ describe('openAppDatabase on a file already there', () => {
     open(dir).close()
     openDbs.length = 0
     const db = open(dir)
-    expect(migrate(db, APP_MIGRATIONS)).toEqual({ from: 13, to: 13 })
+    expect(migrate(db, APP_MIGRATIONS)).toEqual({ from: 14, to: 14 })
   })
 
   it('refuses a database at a newer user_version with incompatible_schema', () => {
     const dir = tempDir()
     const raw = openDatabase(join(dir, 'app.sqlite'))
-    raw.exec('PRAGMA user_version = 14')
+    raw.exec('PRAGMA user_version = 15')
     raw.close()
     const error = thrownBy(() => open(dir))
     expect(error).toBeInstanceOf(DomainError)
@@ -164,7 +165,7 @@ describe('openAppDatabase on a file already there', () => {
     )
     raw.close()
     const db = open(dir)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(13)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(14)
     expect(db.get('SELECT id, args_json, needs_review FROM agents')).toEqual({ id: 'cu_1', args_json: '["{folder}"]', needs_review: 1 })
   })
 })
@@ -172,7 +173,7 @@ describe('openAppDatabase on a file already there', () => {
 describe('upgrading an app.sqlite at today’s schema (v2): the protocol goes, ACP and Codex custom rows need review', () => {
   it('drops the protocol column, and the agent name the handshake reported', () => {
     const db = upgraded()
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(13)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(14)
     expect(columnsOf(db, 'agents')).not.toContain('protocol')
     expect(columnsOf(db, 'agents')).not.toContain('reported_name')
     expect(db.get<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = 'agents'")?.sql).not.toMatch(/protocol|reported_name/)
@@ -241,7 +242,7 @@ describe('upgrading an app.sqlite at v3: omp becomes a kind', () => {
     const dir = tempDir()
     writeV3(dir)
     const db = open(dir)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(13)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(14)
     expect(columnsOf(db, 'agents')).toEqual(['id', 'kind', 'display_name', 'executable_path', 'args_json', 'version', 'connected_via', 'connected_at', 'last_probed', 'needs_review'])
     expect(db.all('SELECT * FROM agents ORDER BY rowid')).toEqual([
       { id: 'autonomous', kind: 'autonomous', display_name: 'Autonomous', executable_path: '/bin/a8s', args_json: '[]', version: '0.79.0', connected_via: 'found', connected_at: 't1', last_probed: 't2', needs_review: 0 },
@@ -324,7 +325,7 @@ describe('upgrading an app.sqlite at v4: the cult tables arrive', () => {
     raw.run("INSERT INTO app_meta (key, value) VALUES ('k', 'v')")
     raw.close()
     const db = open(dir)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(13)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(14)
     expect(db.all('SELECT id, kind FROM agents')).toEqual([{ id: 'omp', kind: 'omp' }])
     expect(db.all('SELECT folder, agent_id FROM folder_agent_defaults')).toEqual([{ folder: '/repos/a', agent_id: 'omp' }])
     expect(db.all('SELECT key, value FROM app_meta')).toEqual([{ key: 'k', value: 'v' }])
@@ -342,7 +343,7 @@ describe('upgrading an app.sqlite at v5: cult events gain structured data', () =
     expect(columnsOf(raw, 'cult_events')).not.toContain('data')
     raw.close()
     const db = open(dir)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(13)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(14)
     expect(columnsOf(db, 'cult_events')).toEqual(['run_id', 'seq', 'at', 'member_name', 'kind', 'summary', 'data'])
   })
 })
@@ -358,7 +359,7 @@ describe('upgrading an app.sqlite at v6: Plan Forge bindings, syntheses and run-
     raw.run("INSERT INTO cult_specialist_reports (run_id, member_chat_id, slot_id, text, target_revision, submitted_at) VALUES ('cr_1', 'ch_1', 'security', 'Ok.', 'saved 0, draft 1', 't')")
     raw.close()
     const db = open(dir)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(13)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(14)
     expect(db.all('SELECT id, slot_id, run_worker_type_id, text, target_revision FROM cult_specialist_reports')).toEqual([
       { id: 1, slot_id: 'security', run_worker_type_id: null, text: 'Ok.', target_revision: 'saved 0, draft 1' }
     ])
@@ -380,7 +381,7 @@ describe('upgrading an app.sqlite at v7: the cult pipeline (DM-634)', () => {
     raw.run("INSERT INTO cult_events (run_id, seq, at, member_name, kind, summary) VALUES ('cr_1', 1, 't', 'M', 'summoned', 'M was summoned.')")
     raw.close()
     const db = open(dir)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(13)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(14)
     expect(db.all('SELECT run_id, seq, kind FROM cult_events')).toEqual([{ run_id: 'cr_1', seq: 1, kind: 'summoned' }])
     expect(columnsOf(db, 'cult_pipeline')).toEqual(['run_id', 'seq', 'at', 'event_seq', 'message_id', 'sender_chat_id', 'recipient_chat_id', 'in_reply_to', 'body'])
     expect(columnsOf(db, 'cult_pipeline_cursors')).toEqual(['run_id', 'chat_id', 'endpoint_id', 'through_seq'])
@@ -404,7 +405,7 @@ describe('upgrading an app.sqlite at v8: founding documents and portfolio folder
     raw.run("INSERT INTO cult_runs (id, cult_id, state, grace_ms, magos_window_ms, cap, work_dir, started_at, running_since) VALUES ('cr_1', 'ct_1', 'running', 60000, 60000, 6, '/f', 't', 't')")
     raw.close()
     const db = open(dir)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(13)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(14)
     expect(db.all('SELECT id, name, folder_path FROM cults')).toEqual([{ id: 'ct_1', name: 'C', folder_path: '/f' }])
     expect(db.all('SELECT slot_id, ordinal FROM cult_role_slots ORDER BY ordinal')).toEqual([{ slot_id: 'security', ordinal: 0 }, { slot_id: 'qa', ordinal: 1 }])
     expect(db.all('SELECT id, state, documents_json FROM cult_runs')).toEqual([{ id: 'cr_1', state: 'running', documents_json: null }])
@@ -457,7 +458,7 @@ describe('upgrading an app.sqlite at v9: the Job hunt archetype and job board (D
     before.close()
     expect(rows.cult_role_slots).toHaveLength(6)
     const db = open(dir)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(13)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(14)
     expect(v9Rows(db)).toEqual({ ...rows, cults: rows.cults.map((row) => ({ ...(row as object), agent: 'omp' })) })
     expect(db.get<{ foreign_keys: number }>('PRAGMA foreign_keys')?.foreign_keys).toBe(1)
     expect(db.all('PRAGMA foreign_key_check')).toEqual([])
@@ -551,13 +552,34 @@ describe('the job board tables (DM-1129)', () => {
   })
 })
 
-describe('upgrading an app.sqlite at v12: the cult host (DM-1242)', () => {
+describe.each([11, 12])('upgrading an app.sqlite at v%i: antigravity becomes a kind', (version) => {
+  it('keeps every agent and folder default, accepts an antigravity row, and still cascades deletes to the defaults', () => {
+    const dir = tempDir()
+    const raw = openDatabase(join(dir, 'app.sqlite'))
+    migrate(raw, APP_MIGRATIONS.filter((migration) => migration.version <= version))
+    insertAgent(raw, 'omp', 'omp')
+    insertAgent(raw, 'claude', 'claude')
+    raw.run("INSERT INTO folder_agent_defaults (folder, agent_id, updated_at) VALUES ('/repos/a', 'omp', 't1'), ('/repos/b', 'claude', 't2')")
+    raw.close()
+    const db = open(dir)
+    expect(db.all('SELECT id FROM agents ORDER BY id')).toEqual([{ id: 'claude' }, { id: 'omp' }])
+    expect(db.all('SELECT folder, agent_id, updated_at FROM folder_agent_defaults ORDER BY folder')).toEqual([
+      { folder: '/repos/a', agent_id: 'omp', updated_at: 't1' }, { folder: '/repos/b', agent_id: 'claude', updated_at: 't2' }
+    ])
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([])
+    insertAgent(db, 'antigravity', 'antigravity')
+    db.run("DELETE FROM agents WHERE id = 'omp'")
+    expect(db.all('SELECT folder FROM folder_agent_defaults')).toEqual([{ folder: '/repos/b' }])
+  })
+})
+
+describe('upgrading an app.sqlite at v13: the cult host (DM-1242)', () => {
   const INSERT = "INSERT INTO cults (id, name, charter, scope, folder_path, archetype, magos_name, default_cap, acolyte_grace_ms, magos_window_ms, created_at, updated_at) VALUES (?, 'C', 'c', 'folder', '/f', 'general', 'M', 6, 60000, 60000, 't', 't')"
 
   it('reads every cult that exists before the migration as agent omp, and refuses a host that is not one', () => {
     const dir = tempDir()
     const raw = openDatabase(join(dir, 'app.sqlite'))
-    migrate(raw, APP_MIGRATIONS.filter((migration) => migration.version <= 12))
+    migrate(raw, APP_MIGRATIONS.filter((migration) => migration.version <= 13))
     raw.run(INSERT, 'ct_1')
     raw.run(INSERT, 'ct_2')
     raw.close()
@@ -566,5 +588,61 @@ describe('upgrading an app.sqlite at v12: the cult host (DM-1242)', () => {
     db.run("UPDATE cults SET agent = 'antigravity' WHERE id = 'ct_2'")
     expect(db.get("SELECT agent FROM cults WHERE id = 'ct_2'")).toEqual({ agent: 'antigravity' })
     expect(thrownBy(() => db.run("UPDATE cults SET agent = 'claude' WHERE id = 'ct_1'"))).toBeInstanceOf(Error)
+  })
+})
+
+/** Writes `<dir>/app.sqlite` at v11, as the release before the usage ledger left it, with one agent in it. */
+function writeV11(dir: string): void {
+  const raw = openDatabase(join(dir, 'app.sqlite'))
+  migrate(raw, APP_MIGRATIONS.filter((migration) => migration.version <= 11))
+  insertAgent(raw, 'omp', 'omp')
+  expect(raw.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(11)
+  expect(columnsOf(raw, 'usage_events')).toEqual([])
+  raw.close()
+}
+
+const USAGE_EVENT = "INSERT INTO usage_events (at, recorded_at, host, source, billing, dedupe_key) VALUES ('t', 't', ?, 'chat_stream', 'unknown', ?)"
+
+describe.each([
+  { from: 'an empty folder', prepare: () => undefined, agents: [] },
+  { from: 'a v11 file', prepare: writeV11, agents: [{ id: 'omp' }] }
+])('the usage ledger table, opened from $from (DM-1380)', ({ prepare, agents }) => {
+  function opened(): { dir: string; db: Db } {
+    const dir = tempDir()
+    prepare(dir)
+    return { dir, db: open(dir) }
+  }
+
+  it('arrives by user_version 14 and keeps the rows already there', () => {
+    const { db } = opened()
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(14)
+    expect(columnsOf(db, 'usage_events')).toEqual(['id', 'at', 'recorded_at', 'folder', 'chat_id', 'epic_id', 'run_id', 'attempt_id', 'ticket_key', 'card_id', 'host', 'source', 'model', 'input_tokens', 'cached_input_tokens', 'cache_write_tokens', 'output_tokens', 'reasoning_tokens', 'total_tokens', 'cost_usd', 'cost_source', 'price_version', 'billing', 'dedupe_key'])
+    expect(db.all('SELECT id FROM agents')).toEqual(agents)
+  })
+
+  it('refuses a second row of one host and dedupe key, and takes the same key from another host', () => {
+    const { db } = opened()
+    db.run(USAGE_EVENT, 'claude', 'k1')
+    expect(String(thrownBy(() => db.run(USAGE_EVENT, 'claude', 'k1')))).toContain('UNIQUE constraint failed: usage_events.host, usage_events.dedupe_key')
+    db.run(USAGE_EVENT, 'codex', 'k1')
+    expect(db.all('SELECT host, dedupe_key FROM usage_events ORDER BY id')).toEqual([{ host: 'claude', dedupe_key: 'k1' }, { host: 'codex', dedupe_key: 'k1' }])
+  })
+
+  it('is indexed on at and on folder with at', () => {
+    const { db } = opened()
+    const columns = (index: string) => db.all<{ name: string }>(`SELECT name FROM pragma_index_info('${index}') ORDER BY seqno`).map((column) => column.name)
+    expect(db.all("SELECT name FROM pragma_index_list('usage_events') WHERE origin = 'c' ORDER BY name")).toEqual([{ name: 'usage_events_at' }, { name: 'usage_events_folder_at' }])
+    expect(columns('usage_events_at')).toEqual(['at'])
+    expect(columns('usage_events_folder_at')).toEqual(['folder', 'at'])
+  })
+
+  it('applies nothing on reopening and keeps the recorded usage', () => {
+    const { dir, db } = opened()
+    db.run(USAGE_EVENT, 'claude', 'k1')
+    db.close()
+    openDbs.length = 0
+    const again = open(dir)
+    expect(migrate(again, APP_MIGRATIONS)).toEqual({ from: 14, to: 14 })
+    expect(again.all('SELECT dedupe_key FROM usage_events')).toEqual([{ dedupe_key: 'k1' }])
   })
 })

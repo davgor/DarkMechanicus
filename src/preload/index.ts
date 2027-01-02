@@ -17,6 +17,7 @@ import type { CrossRepoCorrectionsApi } from '../shared/desktop/crossRepoCorrect
 import { SETTINGS_CHANNELS, type SettingsApi } from '../shared/desktop/notificationSettings'
 import { NOTIFICATION_CHANNELS, navigateTargetSchema, type NotificationsApi } from '../shared/desktop/notifications'
 import type { SourceCheckoutApi } from '../shared/desktop/sourceCheckout'
+import { USAGE_CHANGED_CHANNEL, USAGE_CHANNELS, type UsageApi } from '../shared/desktop/usage'
 import { GIT_PROGRESS_CHANNEL, type GitApi, type GitProgressEvent } from '../shared/git/api'
 import { GITHUB_ACCOUNT_CHANGED_CHANNEL, type GithubAccountView, type GithubApi } from '../shared/github/api'
 import { createTerminalsApi } from './terminals'
@@ -232,6 +233,18 @@ const settings: SettingsApi = {
   setAppearance: (next) => ipcRenderer.invoke(SETTINGS_CHANNELS.setAppearance, next)
 }
 
+/** Usage summaries and plan allowances; the change push carries no payload, so none reaches the listener. */
+const usage: UsageApi = {
+  summary: (request) => ipcRenderer.invoke(USAGE_CHANNELS.summary, request),
+  allowances: () => ipcRenderer.invoke(USAGE_CHANNELS.allowances),
+  refreshAllowances: () => ipcRenderer.invoke(USAGE_CHANNELS.refreshAllowances),
+  onChanged: (listener) => {
+    const handler = (): void => listener()
+    ipcRenderer.on(USAGE_CHANGED_CHANNEL, handler)
+    return () => ipcRenderer.removeListener(USAGE_CHANGED_CHANNEL, handler)
+  }
+}
+
 /** OS notifications: `raise` sends ids only (main reads every title); a navigate push that is not a valid target is dropped. */
 const notifications: NotificationsApi = {
   raise: (request) => ipcRenderer.invoke(NOTIFICATION_CHANNELS.raise, request),
@@ -294,6 +307,7 @@ const dm: DmApi = {
   sourceCheckout,
   crossRepoCorrections,
   settings,
+  usage,
   listFolders: () => ipcRenderer.invoke('dm:listFolders'),
   onFoldersChanged: (receive) => {
     const handler = (): void => receive()

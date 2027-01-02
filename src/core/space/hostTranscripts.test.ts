@@ -97,6 +97,62 @@ describe('DM-173 c1: Claude Code recorded fixture', () => {
   })
 })
 
+describe('DM-1382: finalOnly leaves out a Claude Code message that may still grow', () => {
+  const USAGE = { input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 9 }
+  const line = (s: number, extra: Record<string, unknown>) => ({ sessionId: 's', uuid: `u${s}`, timestamp: new Date(T0 + s * 1000).toISOString(), ...extra })
+  const prompt = (s: number, extra: Record<string, unknown> = {}) => line(s, { type: 'user', message: { role: 'user', content: 'go' }, ...extra })
+  const answer = (s: number, id: string, stop: string | null, extra: Record<string, unknown> = {}) =>
+    line(s, { type: 'assistant', message: { id, role: 'assistant', model: 'claude-opus', usage: USAGE, content: [{ type: 'tool_use', id: `t-${id}`, name: 'Bash', input: {} }], stop_reason: stop }, ...extra })
+  const result = (s: number, id: string, extra: Record<string, unknown> = {}) =>
+    line(s, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t-${id}`, content: 'ok' }] }, ...extra })
+  const SIDE = { isSidechain: true, agentId: 'a1' }
+
+  /** Each thread's counted message keys and whether one waits, read `after` milliseconds past T0. */
+  function read(lines: unknown[], after: number, finalOnly?: true) {
+    const { threads } = readClaudeTranscript({ name: 's.jsonl', text: jsonl(lines) }, [], { asOf: T0 + after, settleMs: SETTLE, finalOnly })
+    return Object.fromEntries(threads.map((thread) => [thread.name, { keys: thread.usage.map((item) => item.key), pending: thread.pendingUsage }]))
+  }
+
+  it('a last message that names its stop reason counts at once', () => {
+    expect(read([prompt(0), answer(2, 'm1', 'end_turn')], 3000, true)).toEqual({ main: { keys: ['m1'], pending: false } })
+  })
+
+  it('a last message without a stop reason waits, and counts once the thread has been quiet for settleMs', () => {
+    const lines = [prompt(0), answer(2, 'm1', 'tool_use'), result(3, 'm1'), answer(5, 'm2', null)]
+    expect(read(lines, 5000 + SETTLE - 1, true)).toEqual({ main: { keys: ['m1'], pending: true } })
+    expect(read(lines, 5000 + SETTLE, true)).toEqual({ main: { keys: ['m1', 'm2'], pending: false } })
+  })
+
+  it('a message streamed in several lines is judged by its latest line', () => {
+    expect(read([prompt(0), answer(2, 'm1', null), answer(3, 'm1', 'tool_use')], 4000, true)).toEqual({ main: { keys: ['m1'], pending: false } })
+  })
+
+  it('a last message without a stop reason still waits when a tool result follows it', () => {
+    expect(read([prompt(0), answer(2, 'm1', null), result(3, 'm1')], 4000, true)).toEqual({ main: { keys: [], pending: true } })
+  })
+
+  it('in a subagent, only the last message waits for a stop reason', () => {
+    const lines = [prompt(0, SIDE), answer(2, 'a', null, SIDE), result(3, 'a', SIDE), answer(4, 'b', null, SIDE)]
+    expect(read(lines, 5000, true)).toEqual({ 'agent-a1': { keys: ['a'], pending: true } })
+  })
+
+  it('a quiet main thread does not settle a subagent still running', () => {
+    const minutes20 = 20 * 60
+    const lines = [prompt(0), answer(1, 'm1', null), prompt(2, SIDE), answer(minutes20, 'a', null, SIDE)]
+    expect(read(lines, minutes20 * 1000 + 1000, true)).toEqual({ main: { keys: ['m1'], pending: false }, 'agent-a1': { keys: [], pending: true } })
+  })
+
+  it('a thread without any assistant message has nothing waiting', () => {
+    expect(read([prompt(0)], 1000, true)).toEqual({ main: { keys: [], pending: false } })
+  })
+
+  it('without the option the same inputs read as before: a last assistant line waits, a tool result releases it', () => {
+    expect(read([prompt(0), answer(2, 'm1', 'end_turn')], 3000)).toEqual({ main: { keys: [], pending: true } })
+    expect(read([prompt(0), answer(2, 'm1', null), result(3, 'm1')], 4000)).toEqual({ main: { keys: ['m1'], pending: false } })
+    expect(read([prompt(0), answer(2, 'm1', null)], 2000 + SETTLE)).toEqual({ main: { keys: ['m1'], pending: false } })
+  })
+})
+
 it('exports the unchanged historical attempt-id attribution helper', () => {
   expect(claimedAttemptId('no claim')).toBeNull()
   for (const malformed of ['at_short.secretA', `${ATTEMPT_A}.short`, `prefix${ATTEMPT_A}.secretA`, `${ATTEMPT_A}x.secretA`]) {
