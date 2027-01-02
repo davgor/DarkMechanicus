@@ -641,3 +641,213 @@ describe('codex output bounds', () => {
     expect(JSON.stringify(h.events)).not.toContain('fixtureSecret')
   })
 })
+
+describe('codex MCP calls', () => {
+  const call = (method: string, extra: Json): Json => ({ method, params: { item: { type: 'mcpToolCall', id: 'mcp-1', server: 'docs', tool: 'search', arguments: { q: 'x', limit: 3, deep: null, flags: { a: 1 } }, ...extra } } })
+
+  it('shows the server, tool and arguments, then its progress, then its text result', () => {
+    const h = running()
+    h.feed(call('item/started', { status: 'inProgress' }))
+    expect(h.items()).toEqual([{ kind: 'tool_call', id: 'mcp-1', at, name: 'mcp__docs__search', status: 'running', input: { q: 'x', limit: 3, deep: null, flags: '{"a":1}' }, resultSummary: null }])
+    h.feed({ method: 'item/mcpToolCall/progress', params: { itemId: 'mcp-1', message: 'Half way' } })
+    expect(h.items()).toEqual([expect.objectContaining({ status: 'running', resultSummary: 'Half way' })])
+    h.feed(call('item/completed', { status: 'completed', result: { content: [{ type: 'text', text: 'One' }, { type: 'image' }, { type: 'text', text: 'Two' }] } }))
+    h.feed({ method: 'item/mcpToolCall/progress', params: { itemId: 'mcp-1', message: 'Too late' } })
+    expect(h.items()).toEqual([expect.objectContaining({ status: 'completed', resultSummary: 'One\nTwo' })])
+    expectValidEvents(h.events)
+  })
+
+  it.each([
+    [{ status: 'completed', result: 'plain' }, 'completed', 'plain'],
+    [{ status: 'completed', result: { content: [], structuredContent: { n: 1 } } }, 'completed', '{"content":[],"structuredContent":{"n":1}}'],
+    [{ status: 'completed', result: null }, 'completed', null],
+    [{ status: 'failed', error: { message: 'no such server' }, arguments: null }, 'failed', 'no such server'],
+    [{ status: 'future' }, 'completed', null]
+  ])('a call ended by %j is %s with %j', (extra, status, resultSummary) => {
+    const h = running()
+    h.feed(call('item/completed', extra))
+    expect(h.items()).toEqual([expect.objectContaining({ status, resultSummary })])
+  })
+})
+
+describe('codex streams and files', () => {
+  it('a reply whose first delta comes before its item/started is one reply', () => {
+    const h = running()
+    h.feed({ method: 'item/agentMessage/delta', params: { itemId: 'a1', delta: 'Hel' } })
+    h.feed({ method: 'item/started', params: { item: { type: 'agentMessage', id: 'a1', text: '' } } })
+    h.feed({ method: 'item/agentMessage/delta', params: { itemId: 'a1', delta: 'lo' } })
+    h.feed({ method: 'item/completed', params: { item: { type: 'agentMessage', id: 'a1', text: 'Hello' } } })
+    expect(h.deltas('a1')).toBe('Hello')
+    expect(h.items()).toEqual([{ kind: 'assistant_text', id: 'a1', at, text: 'Hello' }])
+  })
+
+  it('raw reasoning text streams as thinking and ends with its item', () => {
+    const h = running()
+    h.feed({ method: 'item/reasoning/textDelta', params: { itemId: 'r1', delta: 'Hmm' } })
+    h.feed({ method: 'item/completed', params: { item: { type: 'reasoning', id: 'r1' } } })
+    expect(h.events).toEqual([{ type: 'delta', itemId: 'r1:reasoning', kind: 'thinking', text: 'Hmm' }, { type: 'stream_end', itemId: 'r1:reasoning' }])
+  })
+
+  it('a moved file names both paths', () => {
+    const h = running()
+    h.feed({ method: 'item/completed', params: { item: { type: 'fileChange', id: 'p1', status: 'completed', changes: [{ path: 'a.ts', kind: { type: 'update', move_path: 'b.ts' }, diff: '' }] } } })
+    expect(h.items()).toEqual([expect.objectContaining({ name: 'edit', input: { path: 'a.ts', kind: 'update', movePath: 'b.ts', diff: '' } })])
+  })
+
+  it.each([
+    { method: 'item/agentMessage/delta', params: { itemId: 'a1', delta: '' } },
+    { method: 'item/commandExecution/outputDelta', params: { itemId: 'unknown', delta: 'x' } },
+    { method: 'item/mcpToolCall/progress', params: { itemId: 'unknown', message: 'x' } },
+    { method: 'item/started', params: {} },
+    { params: {} }
+  ])('skips %j', frame => {
+    const h = running(), before = h.state.skipped
+    expect(h.feed(frame)).toEqual([])
+    expect(h.events).toEqual([])
+    expect(h.state.skipped).toBe(before + 1)
+  })
+})
+
+describe('codex turn endings', () => {
+  it('ending a turn cancels its running tool and takes its prompt away', () => {
+    const h = running()
+    h.feed({ method: 'item/started', params: { item: { type: 'commandExecution', id: 'exec-1', command: 'dir', cwd: 'C:/fixture', status: 'inProgress' } } })
+    h.feed(commandRequest(5))
+    h.feed({ method: 'turn/completed', params: { turn: { status: 'interrupted' } } })
+    expect(h.items().find(entry => entry.kind === 'tool_call')).toMatchObject({ status: 'cancelled' })
+    expect(h.items().at(-1)).toMatchObject({ kind: 'turn_stopped' })
+    expect(h.prompt()).toBeNull()
+    expect(h.send({ type: 'answer', promptId: 'request:5', optionId: 'allow_once' })).toEqual([])
+  })
+
+  it.each([
+    [[], { status: 'failed', error: { message: 'Out of credit' } }, 'Out of credit'],
+    [[], { status: 'failed' }, 'The Codex turn failed.'],
+    [[{ method: 'error', params: {} }], { status: 'failed', error: { message: 'again' } }, 'Codex reported an error.']
+  ])('after %j a turn ending as %j shows one error: %s', (before, turn, message) => {
+    const h = running()
+    for (const frame of before) h.feed(frame)
+    h.feed({ method: 'turn/completed', params: { turn } })
+    expect(h.items()).toEqual([expect.objectContaining({ kind: 'error', message })])
+    expect(h.events.at(-1)).toEqual({ type: 'status', status: 'idle' })
+  })
+
+  it('an error Codex will retry is not shown', () => {
+    const h = running()
+    h.feed({ method: 'error', params: { willRetry: true, error: { message: 'Reconnecting' } } })
+    expect(h.events).toEqual([])
+  })
+
+  it('a refused Stop shows its error and leaves the turn running', () => {
+    const h = running(), [stop] = h.send({ type: 'interrupt' })
+    expect(h.feed({ id: stop.id, error: { code: -32600, message: 'cannot stop' } })).toEqual([])
+    expect(h.items()).toEqual([expect.objectContaining({ kind: 'error', message: 'cannot stop' })])
+    expect(h.state.turnActive).toBe(true)
+  })
+
+  it('a steer refused after its turn ended starts a turn of its own', () => {
+    const h = running(), [steer] = h.send({ type: 'send', id: 'm2', text: 'two' })
+    h.feed({ method: 'turn/completed', params: { turn: { id: 'U1', status: 'completed' } } })
+    expect(h.feed({ id: steer.id, error: { code: -32600, message: 'no active turn' } }))
+      .toEqual([expect.objectContaining({ method: 'turn/start', params: expect.objectContaining({ input: [{ type: 'text', text: 'two' }] }) })])
+  })
+
+  it('a to-do status Codex adds later counts as pending', () => {
+    const h = running()
+    h.feed({ method: 'turn/plan/updated', params: { explanation: 'Plan', plan: [{ step: 'Look', status: 'future' }, { step: ' ', status: 'pending' }] } })
+    expect(h.events).toEqual([{ type: 'todos', threadId: null, phases: [{ name: 'Plan', tasks: [{ id: null, content: 'Look', status: 'pending' }] }] }])
+  })
+})
+
+describe('codex starts and models', () => {
+  it.each([
+    [[{ id: 1, error: { code: -32600 } }], 'Codex refused initialize.'],
+    [[{ id: 1, result: {} }, { id: 2 }], 'Codex did not return a thread id.']
+  ])('a start answered %j fails with its reason', (frames, detail) => {
+    const h = harness()
+    h.init()
+    for (const frame of frames) h.feed(frame)
+    expect(h.events.at(-1)).toEqual({ type: 'status', status: 'failed', detail })
+    expect(h.state.ready).toBe(false)
+  })
+
+  it('lists models page by page, one listing at a time, and keeps why a listing failed', () => {
+    const h = ready(), [first] = h.send({ type: 'list_models' })
+    expect(h.send({ type: 'list_models' })).toEqual([])
+    const [second] = h.feed({ id: first.id, result: { data: [{ id: 'a' }], nextCursor: 'c1' } })
+    expect(second).toMatchObject({ method: 'model/list', params: { cursor: 'c1' } })
+    h.feed({ id: second.id, result: { data: [{ id: 'b' }], nextCursor: null } })
+    expect(h.state.models).toEqual({ done: 1, data: [{ id: 'a' }, { id: 'b' }], error: null, pages: null })
+    const [again] = h.send({ type: 'list_models' })
+    h.feed({ id: again.id, error: { code: -32600, message: 'offline' } })
+    expect(h.state.models).toEqual({ done: 2, data: [], error: 'offline', pages: null })
+  })
+
+  it('a message of images alone sends no empty text, with a model chosen without an effort', () => {
+    const h = ready()
+    h.send({ type: 'set_model', model: 'gpt-6.2-astra' })
+    const [turn] = h.send({ type: 'send', id: 'm1', text: '', images: [{ path: 'C:/store/a.png' }] })
+    expect(turn.params).toEqual({ threadId: 'T1', input: [{ type: 'localImage', path: 'C:/store/a.png' }], disabledPluginIds: DISABLED, approvalsReviewer: 'user', model: 'gpt-6.2-astra' })
+  })
+})
+
+describe('codex prompts beside the usual ones', () => {
+  it('a request sent twice is held once, and one settled elsewhere gives way to the one before it', () => {
+    const h = running()
+    for (const id of [5, 5, 6]) h.feed(commandRequest(id))
+    expect(h.events.filter(event => event.type === 'pending')).toHaveLength(2)
+    h.feed({ method: 'serverRequest/resolved', params: { threadId: 'T1', requestId: 6 } })
+    expect(h.prompt()?.id).toBe('request:5')
+    h.feed({ method: 'serverRequest/resolved', params: { threadId: 'T1', requestId: 5 } })
+    expect(h.prompt()).toBeNull()
+  })
+
+  it('a network approval without a command shows what it asks for', () => {
+    const h = running()
+    h.feed(commandRequest(5, { command: null, networkApprovalContext: { host: 'evil.example' } }))
+    expect(h.prompt()).toMatchObject({ request: { text: 'cwd: "C:/fixture"\nnetworkApprovalContext: {"host":"evil.example"}' } })
+  })
+
+  it('a permissions request that names none grants none', () => {
+    const h = running()
+    h.feed({ id: 7, method: 'item/permissions/requestApproval' })
+    expect(h.send({ type: 'answer', promptId: 'request:7', optionId: 'allow_once' })).toEqual([{ id: 7, result: { permissions: {}, scope: 'turn' } }])
+  })
+})
+
+describe('codex questions beside the usual ones', () => {
+  const ask = (id: number, questions: Json[]): Json => ({ id, method: 'item/tool/requestUserInput', params: { threadId: 'T1', turnId: 'U1', itemId: 'call-q', questions } })
+
+  it.each([
+    [{ id: 'q', question: 'Which?', header: 'Pick', isOther: false, options: [{ label: 'A' }, { description: 'no label' }] }, 'Which?', [{ id: 'option_0', label: 'A' }]],
+    [{ id: 'q', header: 'Pick', options: [] }, 'Pick', [{ id: 'text', label: 'Answer' }]],
+    [{ id: 'q' }, 'Codex asks', [{ id: 'text', label: 'Answer' }]]
+  ])('the question %j is shown as "%s"', (question, title, options) => {
+    const h = running()
+    h.feed(ask(10, [question]))
+    expect(h.prompt()).toMatchObject({ kind: 'question', title, options })
+  })
+
+  it('refuses an answer of the wrong shape or to no question, and keeps the prompt', () => {
+    const h = running()
+    h.feed(ask(10, [{ id: 'one', question: 'One?', options: [{ label: 'A' }] }]))
+    expect(h.send({ type: 'answer', promptId: 'request:10', fields: [{ fieldId: 'field_0', optionIds: ['option_0'] }] })).toEqual([])
+    h.feed(ask(11, [{ id: 'one', question: 'One?', options: [{ label: 'A' }] }, { id: 'two', question: 'Two?' }]))
+    expect(h.prompt()).toMatchObject({ form: { fields: [{ text: 'none' }, { text: 'only' }] } })
+    const two = { fieldId: 'field_1', optionIds: [], text: 'mine' }
+    expect(h.send({ type: 'answer', promptId: 'request:11', optionId: 'option_0' })).toEqual([])
+    expect(h.send({ type: 'answer', promptId: 'request:11', fields: [{ fieldId: 'field_9', optionIds: ['option_0'] }, two] })).toEqual([])
+    expect(h.send({ type: 'answer', promptId: 'request:11', fields: [{ fieldId: 'field_0', optionIds: ['text'] }, two] })).toEqual([])
+    expect(h.send({ type: 'answer', promptId: 'request:99', optionId: 'option_0' })).toEqual([])
+    expect([...h.state.pending.keys()]).toEqual(['request:10', 'request:11'])
+    expect(h.send({ type: 'answer', promptId: 'request:11', fields: [{ fieldId: 'field_0', optionIds: ['option_0'] }, two] }))
+      .toEqual([{ id: 11, result: { answers: { one: { answers: ['A'] }, two: { answers: ['mine'] } } } }])
+  })
+
+  it('more than the 20 questions a form holds are answered empty, with an error saying so', () => {
+    const h = running(), questions = Array.from({ length: 21 }, (_, index) => ({ id: `q${index}`, question: 'Why?' }))
+    expect(h.feed(ask(10, questions))).toEqual([{ id: 10, result: { answers: Object.fromEntries(questions.map(({ id }) => [id, { answers: [] }])) } }])
+    expect(h.items()).toEqual([expect.objectContaining({ kind: 'error', message: 'Codex asked more questions than a GUI chat can show; they were left unanswered.' })])
+    expect(h.state.pending.size).toBe(0)
+  })
+})

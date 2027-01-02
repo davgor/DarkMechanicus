@@ -514,3 +514,150 @@ it('notes unsupported, mismatched and URL images as not shown, and lifts WebP to
     '1 image (image/jpeg, not shown)', '1 image (unknown type, not shown)', '1 image (image/png, not shown)'].join('\n') })
   for (const prefix of [webp, gif, swatchBase64]) expect(JSON.stringify(result.events)).not.toContain(prefix.slice(0, 32))
 })
+
+const opened = [streamed({ type: 'message_start', message: { id: 'm' } }), streamed({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'Hi' } })]
+const assistantLine = (content: unknown[], extra = {}): string => json({ type: 'assistant', message: { id: 'm', content }, ...extra })
+const skips = (line: string, state: ClaudeProtocolState): void => {
+  const result = feed([line], state)
+  expect([result.events, result.state.skipped - state.skipped]).toEqual([[], 1])
+}
+
+it.each([
+  { type: 'message_start', message: {} },
+  { type: 'content_block_start', index: 2 },
+  { type: 'content_block_start', index: 2, content_block: { type: 'image' } },
+  { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'x', name: 'Read' } },
+  { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'x' } },
+  { type: 'content_block_delta', index: 9, delta: { type: 'text_delta', text: 'x' } },
+  { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'x' } },
+  { type: 'content_block_stop', index: -1 },
+  { type: 'content_block_future', index: 0 }
+])('skips the malformed stream event %j', event => {
+  const state = feed([...opened, streamed({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_T1_read', name: 'Read', input: {} } })]).state
+  skips(streamed(event), state)
+})
+
+it('skips frames that belong to nothing known', () => {
+  const state = feed(fixture('tool')).state
+  for (const frame of [
+    { type: 'stream_event', event: { type: 'content_block_stop', index: 0 } },
+    { type: 'user', message: {} }, { type: 'result' }, { type: 'control_request' }, { type: 'control_response' },
+    { type: 'system', subtype: 'future' }, { type: 'system', subtype: 'task_started', tool_use_id: 'unknown', task_id: 'a' }
+  ]) skips(json(frame), frame.type === 'stream_event' ? initialized() : state)
+  for (const id of ['toolu_T1_read', 'unknown']) skips(json({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'again' }] } }), state)
+})
+
+it('shows a repeated block and a delta after its final text only once', () => {
+  const late = streamed({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: ' you' } })
+  const result = feed([...opened, ...opened, late, assistantLine([{ type: 'text', text: 'Hi you' }]), late])
+  expect(result.items).toEqual([text('m', 'Hi you')])
+  expect(result.events.flatMap(event => event.type === 'delta' ? [event.text] : []).join('')).toBe('Hi you')
+})
+
+it('fills in a tool input once its streamed JSON is whole', () => {
+  const delta = (partial_json: string): string => streamed({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json } })
+  const start = streamed({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_T1_read', name: 'Read', input: {} } })
+  expect(feed([...opened, start, delta('{"file_path":')]).items).toEqual([tool('read', 'Read', {}, null, undefined, 'running')])
+  expect(feed([...opened, start, delta('{"file_path":'), delta('"a.txt"}')]).items).toEqual([tool('read', 'Read', { file_path: 'a.txt' }, null, undefined, 'running')])
+  expect(feed([...opened, start, delta('"text"')]).items).toEqual([tool('read', 'Read', {}, null, undefined, 'running')])
+})
+
+it('keeps streamed text in its own block when a tool comes final first, and skips only the unusable blocks', () => {
+  const read = { type: 'tool_use', id: 'toolu_T1_read', name: 'Read', input: {} }
+  expect(feed([...opened, assistantLine([read]), assistantLine([{ type: 'text', text: 'Hi' }])]).items)
+    .toEqual([tool('read', 'Read', {}, null, undefined, 'running'), text('m', 'Hi')])
+  const state = initialized(), mixed = feed([assistantLine([null, { type: 'image' }, { type: 'tool_use', id: 'x', name: 'Read' }, { type: 'text', text: 'ok' }])], state)
+  expect(mixed.items).toEqual([{ kind: 'assistant_text', id: 'm:3', at, text: 'ok' }])
+  expect(mixed.state.skipped - state.skipped).toBe(3)
+})
+
+it('claims once when the final frame completes the input an Agent call streamed', () => {
+  const input = { prompt: 'at_01j0000000000000000000000a.fixtureSecretAAAAAAAAAAAAAAAAAAA', description: 'Worker' }
+  const result = feed([opened[0], streamed({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'spawn', name: 'Agent', input: {} } }),
+    streamed({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: json(input) } }),
+    assistantLine([{ type: 'tool_use', id: 'spawn', name: 'Agent', input: { ...input, subagent_type: 'general' } }])])
+  expect(result.internalEvents).toHaveLength(1)
+  expect(result.items.filter(entry => entry.kind === 'thread')).toEqual([expect.objectContaining({ label: 'Worker', state: 'running' })])
+})
+
+it('a failed turn ends the Agent call it was still writing and takes the open prompt away', () => {
+  const result = feed([opened[0], streamed({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'spawn', name: 'Agent', input: {} } }),
+    approvalRequest('main'), json({ type: 'result', is_error: true, result: 'API error' })])
+  expect(result.items).toContainEqual(expect.objectContaining({ kind: 'thread', label: 'Subagent', state: 'failed' }))
+  expect(result.items).toContainEqual(expect.objectContaining({ kind: 'tool_call', id: 'spawn', status: 'cancelled' }))
+  expect(result.events.filter(event => event.type === 'pending').at(-1)).toEqual({ type: 'pending', prompt: null })
+  expect(result.state.pending.size).toBe(0)
+})
+
+it.each([[{ errors: ['First', 'Second'] }, 'First\nSecond'], [{ result: 'No credit' }, 'No credit'], [{}, 'Claude turn failed']])('a turn failing with %j says "%s"', (extra, message) => {
+  expect(feed([json({ type: 'result', is_error: true, ...extra })]).items).toEqual([expect.objectContaining({ kind: 'error', message })])
+})
+
+it('a stopped turn without an id of its own is still recorded as stopped', () => {
+  const state = encodeClaudeCommand({ type: 'interrupt', requestId: 'stop' }, initialized(), at).state
+  expect(feed([json({ type: 'result', is_error: false, terminal_reason: 'aborted_tools' })], state).items).toEqual([expect.objectContaining({ kind: 'turn_stopped' })])
+})
+
+it('an initialize refused without a reason fails; an answer of an unknown kind leaves it waiting', () => {
+  const waiting = claudeInitLines(createClaudeProtocolState(), 'req').state
+  const answer = (subtype: string): string => json({ type: 'control_response', response: { request_id: 'req', subtype } })
+  skips(answer('future'), waiting)
+  const refused = feed([answer('error')], waiting)
+  expect(refused.items).toEqual([expect.objectContaining({ kind: 'error', message: 'Control request failed' })])
+  expect(refused.events.at(-1)).toEqual({ type: 'status', status: 'failed' })
+})
+
+it('takes only the tool result from a mixed user frame, and nothing from an echo or an empty child message', () => {
+  const state = feed([assistantLine([{ type: 'tool_use', id: 'toolu_T1_read', name: 'Read', input: {} }])]).state
+  expect(feed([json({ type: 'user', message: { content: [{ type: 'text', text: 'note' }, { type: 'tool_result', tool_use_id: 'toolu_T1_read', content: 'done' }] } })], state).items)
+    .toEqual([tool('read', 'Read', {}, 'done')])
+  const child = feed(fixture('subagent').slice(0, 1)).state
+  for (const frame of [{ message: { content: 'typed' } }, { uuid: 'empty', parent_tool_use_id: 'toolu_T1_worker', message: { content: '' } }]) {
+    const result = feed([json({ type: 'user', ...frame })], child)
+    expect([result.events, result.state.skipped]).toEqual([[], child.skipped])
+  }
+})
+
+it.each([
+  { type: 'assistant', uuid: 'u', message: { content: [{ type: 'thinking', thinking: 'hm' }, { type: 'tool_use', id: 't', name: 'Read', input: {} }] } },
+  { type: 'user', uuid: 'u', message: { content: [{ type: 'text', text: 'go' }] } },
+  { type: 'stream_event', event: { type: 'message_start', message: { id: 'c' } } }
+])('gives an unknown child a thread from %j', frame => {
+  expect([...feed([json({ ...frame, parent_tool_use_id: 'new-spawn' })]).state.threads.keys()]).toEqual(['new-spawn'])
+})
+
+it.each([
+  { type: 'assistant', message: { id: 'c', content: [] } },
+  { type: 'assistant', message: { id: 'c', content: [{ type: 'text', text: 1 }] } },
+  { type: 'assistant', message: { content: [{ type: 'text', text: 'x' }] } },
+  { type: 'user', message: { content: 'x' } },
+  { type: 'user', uuid: 'u', message: { content: [{ type: 'image' }] } },
+  { type: 'stream_event', event: { type: 'content_block_stop', index: 0 } },
+  { type: 'stream_event' }
+])('gives an unknown child no thread from %j', frame => {
+  const state = initialized()
+  skips(json({ ...frame, parent_tool_use_id: 'new-spawn' }), state)
+  expect(feed([json({ ...frame, parent_tool_use_id: 'new-spawn' })], state).state.threads.size).toBe(0)
+})
+
+it('holds a repeated request once and reports a question without text', () => {
+  expect(feed([approvalRequest('a'), approvalRequest('a')]).events.filter(event => event.type === 'pending')).toHaveLength(1)
+  const malformed = feed([approvalRequest('q', 'unknown', { tool_name: 'AskUserQuestion', input: { questions: [{ question: ' ' }] } })])
+  expect(malformed.items).toEqual([expect.objectContaining({ kind: 'error', message: expect.stringContaining('Malformed AskUserQuestion') })])
+  expect(malformed.state.pending.size).toBe(0)
+})
+
+it('answers one multiSelect question with several options and its own text, and refuses answers that do not fit', () => {
+  const ask = (asked: unknown[]): ClaudeProtocolState => feed([approvalRequest('q', 'unknown', { tool_name: 'AskUserQuestion', input: { questions: asked } })]).state
+  const answer = (state: ClaudeProtocolState, value: Omit<AgentChatAnswer, 'promptId'>): string[] =>
+    encodeClaudeCommand({ type: 'answer', promptId: 'q', ...value } as Parameters<typeof encodeClaudeCommand>[0], state, at).lines
+  const multi = ask([multiQuestions[0]]), single = ask([{ question: 'Which?', options: [{ label: 'A' }, { description: 'no label' }] }]), form = ask([questions[0], multiQuestions[0]])
+  const [line] = answer(multi, { optionIds: ['text', 'option_2', 'option_0'], text: 'mine' } as never)
+  expect(JSON.parse(line).response.response.updatedInput.answers).toEqual({ 'Which letters?': 'A, C, mine' })
+  expect(single.pending.get('q')?.prompt.options).toEqual([{ id: 'option_0', label: 'A' }, { id: 'text', label: 'Other' }])
+  expect(answer(single, { optionIds: ['option_0'] } as never)).toEqual([])
+  const letters = { fieldId: 'field_1', optionIds: ['option_0'] }
+  expect(answer(form, { fields: [{ fieldId: 'field_9', optionIds: ['option_0'] }, letters] } as never)).toEqual([])
+  expect(answer(form, { fields: [{ fieldId: 'field_0', optionIds: ['text'] }, letters] } as never)).toEqual([])
+  expect(answer(form, { fields: [{ fieldId: 'field_0', optionIds: ['option_0'] }, letters] } as never)).toHaveLength(1)
+})
