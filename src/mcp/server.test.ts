@@ -472,6 +472,7 @@ describe('server metadata', () => {
         'cannot approve',
         'task data',
         'add_comment',
+        'notify_human',
         'list_comments',
         'isError',
         'darkmechanicus-planner',

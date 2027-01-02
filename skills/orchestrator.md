@@ -41,6 +41,8 @@ At alarms inspect evidence, `worktree.stalled`, operation, next result and block
 3. Run the acceptance node; land the sprint on the epic branch as one squashed commit.
 4. Apply pinned standards: deploy, `submit_sprint_report` with retro, `get_checkpoint`; after human verification, `advance_sprint` or redraft, then claim its queued learning card before polling (not a gate), then verify declared delivery per topic `sprint-delivery`.
 
+Notices (`notify_human`, rules in `skills/collaboration.md`): after confirming a release in sprint delivery, send one with key `release:<version>`; at epic closeout send key `epic_complete:<epicId>`.
+
 For work or acceptance packets with `gamedev`, include `gamedev.instructions` verbatim in the worker's and reviewer's task text.
 
 ## Knowledge: pushed `context` and `get_context`
