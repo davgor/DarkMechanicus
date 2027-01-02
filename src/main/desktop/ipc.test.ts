@@ -307,6 +307,17 @@ describe('agent channels never carry an executable path', () => {
     ])
   })
 
+  it('detect takes nothing and connectDetected forwards only the kind, dropping any path the renderer adds', async () => {
+    const ipc = createFakeIpcMain()
+    const { handlers, calls } = createRecordingHandlers()
+    registerDesktopIpc(ipc, handlers)
+
+    expect(await ipc.invoke('agents:detect', 'C:\\evil.exe')).toEqual([])
+    await expect(ipc.invoke('agents:connectDetected', 'claude', 'C:\\evil.exe', { executablePath: '/bin/sh' })).rejects.toThrow('not connected in this test')
+
+    expect(calls).toEqual([['detectAgents'], ['connectDetectedAgent', 'claude']])
+  })
+
   it('status forwards only the kind, dropping any path, key or other option the renderer adds', async () => {
     const ipc = createFakeIpcMain()
     const { handlers, calls } = createRecordingHandlers()
