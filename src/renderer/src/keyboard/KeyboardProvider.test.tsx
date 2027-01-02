@@ -1,14 +1,23 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, type RenderResult } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { KeyboardCommandId } from '../../../shared/keyboard/catalog'
-import { keyChord } from '../../../shared/keyboard/chords'
-import { toSavedKeymap } from '../../../shared/keyboard/keymap'
+import { chordLabel, keyChord } from '../../../shared/keyboard/chords'
+import { toSavedKeymap, type SavedKeymap } from '../../../shared/keyboard/keymap'
+import { AppHarness } from '../__mocks__/appHarness'
+import { FakeDm } from '../__mocks__/fakeDm'
+import { FakeTerminalKit } from '../__mocks__/fakeTerminalKit'
+import { FakeTerminals } from '../__mocks__/fakeTerminals'
+import { chatRecord } from '../__mocks__/fixtures'
+import { ManualScheduler } from '../__mocks__/manualScheduler'
+import { settle } from '../__mocks__/settle'
+import { SignInTerminal } from '../agents/SignInTerminal'
+import { TerminalPane } from '../agents/TerminalPane'
 import { FakeBackend } from '../epic/__mocks__/fakeBackend'
-import { KeyboardProvider, useCommand } from './KeyboardProvider'
+import { KeyboardProvider, useCommand, useCommandKeys, useSaveKeymap } from './KeyboardProvider'
 
 function Command({ id, run, enabled = true }: { id: KeyboardCommandId; run: () => void; enabled?: boolean }): JSX.Element {
-  useCommand(id, run, enabled)
+  useCommand(id, run, { enabled })
   return <input aria-label="Field" />
 }
 
@@ -22,6 +31,24 @@ function mount(commands: Array<{ id: KeyboardCommandId; run: () => void; enabled
     </KeyboardProvider>
   )
   return backend
+}
+
+const CTRL_ALT_S = { key: 's', code: 'KeyS', ctrlKey: true, altKey: true }
+const CTRL_COMMA = { key: ',', code: 'Comma', ctrlKey: true }
+const CTRL_TAB = { key: 'Tab', code: 'Tab', ctrlKey: true }
+
+/** Shows a command's installed keys, as a key hint does. */
+function Keys({ id }: { id: KeyboardCommandId }): JSX.Element {
+  return <output aria-label={id}>{useCommandKeys(id).map((chord) => chordLabel(chord, 'other')).join(' or ')}</output>
+}
+
+const hint = (id: KeyboardCommandId): string | null => screen.getByLabelText(id).textContent
+
+let save: ReturnType<typeof useSaveKeymap>
+
+function Saver(): null {
+  save = useSaveKeymap()
+  return null
 }
 
 function terminal(): HTMLElement {
@@ -161,5 +188,121 @@ describe('KeyboardProvider: keymap and registration', () => {
   it('refuses to register a command outside a KeyboardProvider', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     expect(() => render(<Command id="settings.open" run={vi.fn()} />)).toThrow("useCommand('settings.open') needs a KeyboardProvider above it.")
+  })
+})
+
+describe('KeyboardProvider: saving a keymap', () => {
+  const rebound: SavedKeymap = toSavedKeymap({ 'settings.open': [keyChord('S', { ctrl: true, alt: true })] })
+
+  async function mountSaver(run: () => void): Promise<FakeBackend> {
+    const backend = new FakeBackend()
+    window.dm = backend
+    render(<KeyboardProvider><Saver /><Command id="settings.open" run={run} /><Keys id="settings.open" /></KeyboardProvider>)
+    await settle()
+    return backend
+  }
+
+  it('installs the saved keymap without a reload: the new chord works and the old one does not', async () => {
+    const run = vi.fn()
+    const backend = await mountSaver(run)
+    await act(async () => expect(await save(rebound)).toEqual({ ok: true, data: rebound }))
+    expect(backend.settings.savedKeymap).toEqual([rebound])
+    expect(fireEvent.keyDown(window, CTRL_COMMA)).toBe(true)
+    expect(run).not.toHaveBeenCalled()
+    expect(fireEvent.keyDown(window, CTRL_ALT_S)).toBe(false)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(hint('settings.open')).toBe('Ctrl+Alt+S')
+  })
+
+  it('changes nothing when main refuses the save, and answers why', async () => {
+    const run = vi.fn()
+    const backend = await mountSaver(run)
+    const error = { code: 'invalid_input' as const, message: 'Ctrl+Alt+S is already used.' }
+    backend.settings.failures.push(error)
+    await act(async () => expect(await save(rebound)).toEqual({ ok: false, error }))
+    expect(fireEvent.keyDown(window, CTRL_ALT_S)).toBe(true)
+    expect(run).not.toHaveBeenCalled()
+    expect(fireEvent.keyDown(window, CTRL_COMMA)).toBe(false)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(hint('settings.open')).toBe('Ctrl+,')
+  })
+})
+
+describe('useCommandKeys', () => {
+  it('gives the default keys, a rebound command its saved keys, and none for a command without keys', async () => {
+    const backend = new FakeBackend()
+    backend.settings.keymap = toSavedKeymap({ 'settings.open': [keyChord('S', { ctrl: true, alt: true })], 'help.shortcuts': null })
+    window.dm = backend
+    render(
+      <KeyboardProvider>
+        <Keys id="commands.palette" /><Keys id="settings.open" /><Keys id="help.shortcuts" /><Keys id="chat.new" />
+      </KeyboardProvider>
+    )
+    await settle()
+    expect(hint('commands.palette')).toBe('Ctrl+K or Ctrl+Shift+K')
+    expect(hint('settings.open')).toBe('Ctrl+Alt+S')
+    expect(hint('help.shortcuts')).toBe('')
+    expect(hint('chat.new')).toBe('')
+  })
+})
+
+describe('KeyboardProvider: the listener', () => {
+  it('is one capture-phase listener, kept across a rebinding and gone after unmount', async () => {
+    window.dm = new FakeBackend()
+    const keydowns = (calls: readonly unknown[][]): unknown[][] => calls.filter(([type]) => type === 'keydown')
+    const added = vi.spyOn(window, 'addEventListener')
+    const removed = vi.spyOn(window, 'removeEventListener')
+    const view = render(<KeyboardProvider><Saver /><Command id="settings.open" run={vi.fn()} /></KeyboardProvider>)
+    await settle()
+    await act(async () => void (await save(toSavedKeymap({ 'settings.open': null }))))
+    expect(keydowns(added.mock.calls)).toEqual([['keydown', expect.any(Function), true]])
+    expect(keydowns(removed.mock.calls)).toEqual([])
+    view.unmount()
+    expect(keydowns(removed.mock.calls)).toEqual(keydowns(added.mock.calls))
+  })
+})
+
+describe('KeyboardProvider: an open terminal', () => {
+  const rebound = toSavedKeymap({ 'agentTabs.next': [keyChord('J', { ctrl: true, alt: true })] })
+  const CTRL_ALT_J = { key: 'j', code: 'KeyJ', ctrlKey: true, altKey: true }
+
+  async function show(pane: (kit: FakeTerminalKit) => JSX.Element): Promise<{ kit: FakeTerminalKit; view: RenderResult }> {
+    const dm = new FakeDm()
+    dm.terminals = new FakeTerminals()
+    window.dm = dm
+    const kit = new FakeTerminalKit()
+    const view = render(<KeyboardProvider><Saver />{pane(kit)}</KeyboardProvider>)
+    await settle()
+    return { kit, view }
+  }
+
+  it.each([
+    ['chat', (kit: FakeTerminalKit) => (
+      <TerminalPane folder="/a" chat={chatRecord({ id: 'chat_a', folder: '/a', agent: 'claude' })} agentName="Claude Code" kit={kit} scheduler={new ManualScheduler()} />
+    )],
+    ['sign-in', (kit: FakeTerminalKit) => <SignInTerminal agent="claude" name="Claude Code" kit={kit} scheduler={new ManualScheduler()} />]
+  ])('leaves the installed chords of a %s terminal to the app, and follows a rebinding without remounting', async (_kind, pane) => {
+    const { kit } = await show(pane)
+    expect(kit.latest().leavesToApp(CTRL_TAB)).toBe(true)
+    expect(kit.latest().leavesToApp({ key: 'k', code: 'KeyK', ctrlKey: true })).toBe(false)
+    expect(kit.latest().leavesToApp({ key: 'Shift', code: 'ShiftLeft', shiftKey: true })).toBe(false)
+    await act(async () => void (await save(rebound)))
+    expect(kit.latest().leavesToApp(CTRL_ALT_J)).toBe(true)
+    expect(kit.latest().leavesToApp(CTRL_TAB)).toBe(false)
+    expect(kit.views).toHaveLength(1)
+    expect(kit.latest().disposed).toBe(false)
+  })
+})
+
+describe('App: settings.open', () => {
+  it('opens Settings on its rebound chord, and leaves the default chord alone', async () => {
+    const app = new AppHarness()
+    app.dm.settings.keymap = toSavedKeymap({ 'settings.open': [keyChord('S', { ctrl: true, alt: true })] })
+    app.mount()
+    await settle()
+    expect(fireEvent.keyDown(document, CTRL_COMMA)).toBe(true)
+    expect(screen.queryByRole('heading', { level: 1, name: 'Settings' })).toBeNull()
+    expect(fireEvent.keyDown(document, CTRL_ALT_S)).toBe(false)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeTruthy()
   })
 })

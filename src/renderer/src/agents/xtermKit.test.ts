@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import type { IDisposable, ITerminalOptions } from '@xterm/xterm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { chordOfEvent, keyChord } from '../../../shared/keyboard/chords'
+import { leavesTerminal, resolveBindings, toSavedKeymap, type KeyBindings } from '../../../shared/keyboard/keymap'
 import { FakeTerminalHandle } from '../__mocks__/fakeTerminals'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import type { TerminalSize, TerminalView } from './terminalView'
@@ -191,7 +193,16 @@ const PARTS = {
 } as unknown as XtermParts
 const THEME = { background: '#100d0c', foreground: '#ece6da' }
 
+const DEFAULT_KEYS = resolveBindings(toSavedKeymap({}), 'other')
+
 let host: HTMLElement
+/** The installed keymap the terminal's `windowChord` reads on each key. */
+let bindings: KeyBindings
+
+const windowChord = (event: KeyboardEvent): boolean => {
+  const chord = chordOfEvent(event, 'other')
+  return chord !== undefined && leavesTerminal(chord, bindings)
+}
 
 beforeEach(() => {
   log = []
@@ -201,6 +212,7 @@ beforeEach(() => {
   webgls = []
   observers = []
   proposed = { cols: 120, rows: 40 }
+  bindings = DEFAULT_KEYS
   host = document.createElement('div')
   document.body.append(host)
 })
@@ -209,7 +221,7 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-const create = (): TerminalView => createXtermKit(PARTS).create(host, { theme: THEME, fontFamily: 'Menlo' })
+const create = (): TerminalView => createXtermKit(PARTS).create(host, { theme: THEME, fontFamily: 'Menlo', windowChord })
 
 describe('xtermKit create', () => {
   it('opens a terminal in the host with the theme and face, the WebGL renderer loaded before open, and xterm’s styles inert', () => {
@@ -331,7 +343,7 @@ describe('xtermKit following the pane’s size', () => {
   function mount(): { pty: FakeTerminalHandle; scheduler: ManualScheduler; resizeHost(size: TerminalSize): void } {
     const pty = new FakeTerminalHandle()
     const scheduler = new ManualScheduler()
-    showTerminal({ element: host, terminal: pty, snapshot: '', kit: createXtermKit(PARTS), scheduler, theme: THEME, onExit: () => undefined })
+    showTerminal({ element: host, terminal: pty, snapshot: '', kit: createXtermKit(PARTS), scheduler, theme: THEME, windowChord, onExit: () => undefined })
     return {
       pty,
       scheduler,
@@ -425,6 +437,42 @@ describe('xtermKit keys', () => {
     expect(reached).toEqual(['?h', '?l', '>m'])
   })
 
+})
+
+describe('xtermKit window chords', () => {
+  /** Whether xterm keeps the key for the CLI; false leaves it to the app. */
+  const press = (code: string, init: KeyboardEventInit = {}): boolean | undefined =>
+    terminals[0]?.keyHandler?.(new KeyboardEvent('keydown', { code, ...init }))
+
+  it('leaves Ctrl+Shift+K, Ctrl+Tab and Ctrl+Shift+Tab to the app', () => {
+    create()
+    expect(press('KeyK', { key: 'K', ctrlKey: true, shiftKey: true })).toBe(false)
+    expect(press('Tab', { key: 'Tab', ctrlKey: true })).toBe(false)
+    expect(press('Tab', { key: 'Tab', ctrlKey: true, shiftKey: true })).toBe(false)
+  })
+
+  it('hands Ctrl+K, Ctrl+C, Escape, Tab and a window-scoped chord to the CLI', () => {
+    create()
+    expect(press('KeyK', { key: 'k', ctrlKey: true })).toBe(true)
+    expect(press('KeyC', { key: 'c', ctrlKey: true })).toBe(true)
+    expect(press('Escape', { key: 'Escape' })).toBe(true)
+    expect(press('Tab', { key: 'Tab' })).toBe(true)
+    expect(press('Comma', { key: ',', ctrlKey: true })).toBe(true)
+  })
+
+  it('leaves every Cmd combination to the app, bound or not', () => {
+    create()
+    for (const [code, key] of [['KeyK', 'k'], ['KeyJ', 'j'], ['KeyC', 'c'], ['Slash', '/'], ['ArrowLeft', 'ArrowLeft']]) {
+      expect(press(code, { key, metaKey: true }), key).toBe(false)
+    }
+  })
+
+  it('follows a rebinding while the terminal is open', () => {
+    create()
+    bindings = resolveBindings(toSavedKeymap({ 'agentTabs.next': [keyChord('J', { ctrl: true, alt: true })] }), 'other')
+    expect(press('KeyJ', { key: 'j', ctrlKey: true, altKey: true })).toBe(false)
+    expect(press('Tab', { key: 'Tab', ctrlKey: true })).toBe(true)
+  })
 })
 
 describe('xtermKit title', () => {

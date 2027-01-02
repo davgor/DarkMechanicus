@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AgentChatSnapshot, AttentionItem } from '../../../shared/agents/agentChat'
 import type { ChatRecord } from '../../../shared/agents/chat'
 import { chatRecord } from '../__mocks__/fixtures'
@@ -36,6 +36,10 @@ const magos = chatRecord({
 const planner = chatRecord({
   id: 'chat_plan', folder: FOLDER, role: 'planner', epicId: 'ep_1', surface: 'gui', agent: 'omp', title: 'Planner',
   createdAt: '2026-03-01T11:00:00.000Z'
+})
+const planner2 = chatRecord({
+  id: 'chat_plan2', folder: FOLDER, role: 'planner', epicId: 'ep_1', surface: 'gui', agent: 'omp', title: 'Planner 2',
+  createdAt: '2026-03-01T12:00:00.000Z'
 })
 const AGENTS = [readyAgent('omp').agent, readyAgent('claude').agent]
 
@@ -227,6 +231,49 @@ describe('AgentTabStrip: Ctrl+Tab under a dialog', () => {
 
     fireEvent.keyDown(window, { key: 'Tab', code: 'Tab', ctrlKey: true })
     expect(await within(stage).findByRole('region', { name: 'Lexmechanic chat' })).toBeTruthy()
+  })
+})
+
+describe('AgentTabStrip: Ctrl+Tab over three tabs', () => {
+  const pressCtrlTab = (shiftKey = false): boolean => fireEvent.keyDown(window, { key: 'Tab', code: 'Tab', ctrlKey: true, shiftKey })
+
+  async function openThree(): Promise<{ selected(): string | null | undefined; tabs: HTMLElement; unmount(): void }> {
+    const view = open(backendWith({ chat_orch: 'idle', chat_plan: 'idle', chat_plan2: 'idle' }), [magos, planner, planner2])
+    const tabs = strip(await agentStage())
+    await waitFor(() => expect(within(tabs).getAllByRole('tab')).toHaveLength(3))
+    const selected = (): string | null | undefined => within(tabs).getAllByRole('tab').find((tab) => tab.getAttribute('aria-selected') === 'true')?.textContent
+    return { selected, tabs, unmount: view.unmount }
+  }
+
+  it('moves on from the newest selection on each of two presses in a row, and back', async () => {
+    const { selected } = await openThree()
+    expect(selected()).toBe('Magos')
+    pressCtrlTab()
+    pressCtrlTab()
+    expect(selected()).toBe('Lexmechanic-2')
+    pressCtrlTab(true)
+    expect(selected()).toBe('Lexmechanic')
+  })
+
+  it('keeps the selection under the Stop confirmation, and selects the next tab once it closes', async () => {
+    const { selected, tabs } = await openThree()
+    fireEvent.click(within(tabs).getByRole('button', { name: 'Stop Lexmechanic' }))
+    expect(pressCtrlTab()).toBe(true)
+    expect(selected()).toBe('Magos')
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Stop the Lexmechanic?' })).getByRole('button', { name: 'Cancel' }))
+    expect(pressCtrlTab()).toBe(false)
+    expect(selected()).toBe('Lexmechanic')
+  })
+
+  it('leaves no keydown listener on the window after unmount', async () => {
+    const added = vi.spyOn(window, 'addEventListener')
+    const removed = vi.spyOn(window, 'removeEventListener')
+    const listeners = (calls: readonly unknown[][]): unknown[] => calls.filter(([type]) => type === 'keydown').map(([, listener]) => listener)
+    const { unmount } = await openThree()
+    expect(listeners(added.mock.calls)).not.toHaveLength(0)
+    unmount()
+    expect(new Set(listeners(removed.mock.calls))).toEqual(new Set(listeners(added.mock.calls)))
+    vi.restoreAllMocks()
   })
 })
 

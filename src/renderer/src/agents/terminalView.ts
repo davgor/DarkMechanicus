@@ -13,6 +13,8 @@ export interface TerminalSize {
 export interface TerminalViewOptions {
   theme: TerminalTheme
   fontFamily: string
+  /** Whether the app takes this key instead of the CLI; asked on every key, so it follows a rebinding. */
+  windowChord(event: KeyboardEvent): boolean
 }
 
 /** One terminal emulator mounted in a pane's host element. */
