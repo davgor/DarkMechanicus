@@ -54,18 +54,21 @@ const ESCAPE = '\u001b'
 const TERMINAL_CODE = new RegExp(String.raw`(?:[${ESCAPE}\u241b]|\\(?:u001b|x1b|0?33|e))\[[\d;:?]*[a-z]|\[\d[\d;:]*m`, 'gi')
 const COLOR = '\0'
 
+/** The one byte of a character, and the bytes of a longer one, each after the first with its own percent sign. */
+const ONE_BYTE = '[0-7][0-9A-Fa-f]'
+const MORE_BYTES = `(?:${['[CDcd][0-9A-Fa-f]', '[Ee][0-9A-Fa-f]', '[Ff][0-4]']
+  .map((first, more) => `${first}(?:%(?:25)*[89ABab][0-9A-Fa-f]){${more + 1}}`).join('|')})`
+const IN_CODE = String.raw`\\{1,4}u[0-9A-Fa-f]{4}|\\{1,4}x[0-9A-Fa-f]{2}`
+
 /**
  * One character written as an address (`%2F`, again encoded `%252F`, or the bytes of a longer one, `%C3%A9`) or as code
- * (`\u003c`, `\x3d`, with the backslash itself escaped or not) writes it.
+ * (`\u003c`, `\x3d`, with the backslash itself escaped or not) writes it. The `%25` of `%25C3%25A9` is a percent sign.
  */
-const ENCODED = new RegExp(
-  ['[0-7][0-9A-Fa-f]', ...[1, 2, 3].map((more) =>
-    String.raw`${['[CDcd][0-9A-Fa-f]', '[Ee][0-9A-Fa-f]', '[Ff][0-4]'][more - 1]}(?:%(?:25)*[89ABab][0-9A-Fa-f]){${more}}`)]
-    .map((bytes) => `%(?:25)*${bytes}`)
-    .concat(String.raw`\\{1,4}u[0-9A-Fa-f]{4}`, String.raw`\\{1,4}x[0-9A-Fa-f]{2}`)
-    .join('|'),
-  'g'
-)
+const ENCODED = new RegExp(`%(?:25)*${ONE_BYTE}|%${MORE_BYTES}|${IN_CODE}`, 'g')
+/** The same, but `%25C3%25A9` is the longer character encoded again. */
+const ENCODED_AGAIN = new RegExp(`%(?:25)*(?:${MORE_BYTES}|${ONE_BYTE})|${IN_CODE}`, 'g')
+/** Where the two read a text differently. */
+const LONGER_AGAIN = new RegExp(`%(?:25)+${MORE_BYTES}`)
 /** A space that was written encoded: part of the path or name around it, as `%20` is, yet no part of a word. */
 const ENCODED_SPACE = '\uE020'
 
@@ -317,7 +320,7 @@ function characterOfBytes(written: string): string | null {
   return String.fromCodePoint(code)
 }
 
-/** The character an `ENCODED` match stands for, or null for bytes that are none. */
+/** The character a match of `ENCODED` or `ENCODED_AGAIN` stands for, or null for bytes that are none. */
 function character(written: string): string | null {
   if (!written.startsWith('\\')) return characterOfBytes(written)
   const { length } = written
@@ -326,17 +329,18 @@ function character(written: string): string | null {
 }
 
 /**
- * `text` with its encoded characters as they read, and where each character of that starts in `text`; null without any.
- * It runs for every encoded character of a page, so it reads digits by their codes and lets `replace` build the text.
+ * `text` with the characters `encoded` matches as they read, and where each character of that starts in `text`; null
+ * without any. It runs for every encoded character of a page, so it reads digits by their codes and lets `replace`
+ * build the text.
  */
-function decoded(text: string): { text: string; starts: Uint32Array } | null {
+function decoded(text: string, encoded: RegExp): { text: string; starts: Uint32Array } | null {
   let starts: Uint32Array | undefined
   let length = 0
   let at = 0
   const copy = (end: number): void => {
     while (at < end) starts![length++] = at++
   }
-  const result = text.replace(ENCODED, (written, index: number) => {
+  const result = text.replace(encoded, (written, index: number) => {
     const read = character(written)
     if (read === null) return written
     starts ??= new Uint32Array(text.length + 1)
@@ -362,12 +366,16 @@ function search(text: string, context: PrivacyContext): PrivateDetail[] {
   return finds
 }
 
-/** Every private detail in `text`, in order and none overlapping. Text with encoded characters is read both ways. */
+/**
+ * Every private detail in `text`, in order and none overlapping. Text with encoded characters is read as it is and
+ * decoded, and in both ways when a longer character may be encoded again, as either can hold a detail the other breaks.
+ */
 export function findPrivateDetails(text: string, context: PrivacyContext): PrivateDetail[] {
   const read = text.replace(TERMINAL_CODE, (code) => COLOR.repeat(code.length))
   const finds = search(read, context)
-  const plain = decoded(read)
-  if (plain !== null) {
+  for (const encoded of LONGER_AGAIN.test(read) ? [ENCODED, ENCODED_AGAIN] : [ENCODED]) {
+    const plain = decoded(read, encoded)
+    if (plain === null) continue
     for (const { start, end, kind } of search(plain.text, context)) {
       finds.push({ start: plain.starts[start]!, end: plain.starts[end]!, kind })
     }
