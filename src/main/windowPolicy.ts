@@ -68,6 +68,28 @@ export function windowBackground(appearance: AppearanceSettings): string {
   return own?.colors.background ?? BASE_TOKENS[base]['--bg']
 }
 
+/** The part of a window the theme paints before its page does. */
+interface PaintedWindow {
+  setBackgroundColor(color: string): void
+}
+
+/**
+ * The app's main windows, which alone take the theme's background. Any other window (the desktop-control overlay is
+ * transparent, above everything and click-through) keeps the background it was made with. A closed window is dropped,
+ * because Electron throws on a call to a destroyed one.
+ */
+export function mainWindowBackgrounds<W extends PaintedWindow>(): { opened(window: W): void; closed(window: W): void; wear(appearance: AppearanceSettings): void } {
+  const open = new Set<W>()
+  return {
+    opened: (window) => void open.add(window),
+    closed: (window) => void open.delete(window),
+    wear: (appearance) => {
+      const background = windowBackground(appearance)
+      for (const window of open) window.setBackgroundColor(background)
+    }
+  }
+}
+
 /**
  * Render in plain sRGB. Without this Chromium colour-manages the whole window to the display's ICC profile,
  * so theme colours show shifted (#ea4134 reads back as #d7513d). Theme colours must be the exact values,

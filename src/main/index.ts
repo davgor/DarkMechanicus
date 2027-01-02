@@ -13,7 +13,7 @@ import { guardLockVerdict, type GuardLock } from './desktopControl/lockClassific
 import { guardIpc } from './ipcGuard'
 import { logger, setupGlobalErrorLogging } from './logger'
 import { disposeBeforeQuit } from './quitDisposal'
-import { applyAppUserModelId, applyColorProfile, loadRendererContent, onActivateCreateWindow, onLastWindowClosed, removeWindowMenuBar, routeAppLaunch, windowBackground } from './windowPolicy'
+import { applyAppUserModelId, applyColorProfile, loadRendererContent, mainWindowBackgrounds, onActivateCreateWindow, onLastWindowClosed, removeWindowMenuBar, routeAppLaunch, windowBackground } from './windowPolicy'
 
 /** The dev server in development (electron-vite sets it); otherwise the packaged page beside this bundle. */
 const rendererUrl = process.env['ELECTRON_RENDERER_URL']
@@ -29,10 +29,13 @@ function openLinkInBrowser(url: string): void {
   })
 }
 
-/** Puts the theme on what the page does not paint: the native frame, dialogs and scrollbars, and each window's background. */
+/** The windows that wear the theme's background; the desktop-control overlay is never one of them. */
+const mainWindows = mainWindowBackgrounds<BrowserWindow>()
+
+/** Puts the theme on what the page does not paint: the native frame, dialogs and scrollbars, and each main window's background. */
 function wearNatively(appearance: AppearanceSettings): void {
   nativeTheme.themeSource = wornTheme(appearance).base
-  for (const window of BrowserWindow.getAllWindows()) window.setBackgroundColor(windowBackground(appearance))
+  mainWindows.wear(appearance)
 }
 
 function createMainWindow(appearance: AppearanceSettings): BrowserWindow {
@@ -51,6 +54,11 @@ function createMainWindow(appearance: AppearanceSettings): BrowserWindow {
       nodeIntegration: false,
       sandbox: true
     }
+  })
+
+  mainWindows.opened(mainWindow)
+  mainWindow.on('closed', () => {
+    mainWindows.closed(mainWindow)
   })
 
   // Keep the configured title; otherwise the page's <title> replaces it on load.
