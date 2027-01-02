@@ -31,8 +31,8 @@ import { desktopLiveHarness as harness, replyAfter, runStep, turnEnded, waitFor 
 const run = promisify(execFile)
 const WINDOWS = process.platform === 'win32'
 const SCRIPTS = dirname(fileURLToPath(import.meta.url))
-/** Fits the 1024x768 display of a CI runner, below the menu bar on macOS. */
-const WINDOW = { width: 1024, height: 640 }
+/** The app's smallest height on macOS, and the largest that fits a CI runner's 1024x768 display there. */
+const WINDOW = { width: 1024, height: 648 }
 const AGENT_ID = 'cu_01k00000000000000000000000'
 const SHELL_CHAT = 'Shell'
 const EMAIL_CHAT = 'Fix sam@ex.com login'
