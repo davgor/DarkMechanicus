@@ -6781,8 +6781,8 @@ async function enabledFromHeader(session, signal, { fixture, chat }) {
 
 /**
  * Antigravity desktop border (DM-1249): an Antigravity GUI chat takes control from its header toggle as desktop 1 does,
- * with main's desktop helper running, and the overlay names an Antigravity agent. The header's Stop then ends control:
- * every process of it exits, no overlay window is listed and the same part of the screen is captured without the border.
+ * with main's desktop helper running, and the overlay names an Antigravity agent. Stop then ends control as desktop 5
+ * measures it, within the same bounds, and the same part of the screen is captured without the border.
  */
 async function antigravityDesktopBorder(session, signal) {
   const fixture = await desktopFixture(session, signal)
@@ -6790,15 +6790,8 @@ async function antigravityDesktopBorder(session, signal) {
   const { chat: opened } = await openAntigravityChat(session, signal, DESKTOP_CHAT_PROMPT)
   const chat = { id: opened.id, folder: session.folderPath, sessionId: opened.sessionId }
   const enabled = await enabledFromHeader(session, signal, { fixture, chat })
-  const { clickedAt } = await until(session, signal, clickDesktopButton, chat.id, 'Stop desktop control')
-  const end = await waitFor(() => desktopEnd(desktopRecordsOf(session), chat.id, clickedAt), signal)
-  if (end.reason !== 'stop') throw new Error(`Control ended with ${end.reason}, not stop: ${JSON.stringify(end)}`)
-  const after = await afterEnd(session, signal, clickedAt)
-  const header = await until(session, signal, desktopHeaderShows, chat.id, 'Ended: ')
-  return {
-    enabled, end: { reason: end.reason, overlayClosedMs: end.overlayClosedMs, treeExitedMs: end.treeExitedMs }, ...after, header: header.ended,
-    overlayGone: await captureOverlay(session, signal, 'e2e-desktop-overlay-gone.png'), screenshots: await captureBothSizes(session, signal, 'e2e-desktop-ended')
-  }
+  const stopped = await desktopStop(session, signal)
+  return { enabled, stopped, overlayGone: await captureOverlay(session, signal, 'e2e-desktop-overlay-gone.png') }
 }
 
 /**
