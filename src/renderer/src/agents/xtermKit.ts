@@ -15,10 +15,12 @@ import type { IDisposable, IParser, ITerminalAddon, ITerminalOptions } from '@xt
 import '@xterm/xterm/css/xterm.css'
 import { withInertStyleElements } from './inertStyles'
 import { modifiedEnter, type KeyModes } from './terminalKeys'
-import type { TerminalKit, TerminalSize, TerminalView } from './terminalView'
+import type { TerminalKit, TerminalSize, TerminalView, TerminalViewOptions } from './terminalView'
 import { suppressTerminalQueryResponses } from '../../../shared/agents/terminalQueryResponses'
 
 const FONT_SIZE = 13
+
+type WindowChord = TerminalViewOptions['windowChord']
 
 type CsiParams = readonly (number | number[])[]
 
@@ -49,10 +51,10 @@ interface XtermWebgl extends ITerminalAddon {
 
 /**
  * Whether xterm handles a key: never a Cmd combination, which stays the app menu's on macOS (Cmd+C and Cmd+V
- * through the Edit role, Cmd+W, Cmd+Q); Ctrl+C and every other key go to the CLI.
+ * through the Edit role, Cmd+W, Cmd+Q), nor a chord the app's keymap takes; Ctrl+C and every other key go to the CLI.
  */
-function keyGoesToTerminal(event: Pick<KeyboardEvent, 'metaKey'>): boolean {
-  return !event.metaKey
+function keyGoesToTerminal(event: KeyboardEvent, windowChord: WindowChord): boolean {
+  return !event.metaKey && !windowChord(event)
 }
 
 /** Whether the click that activates a link was made with the key that asks for it: Ctrl, or Cmd on macOS. */
@@ -124,10 +126,10 @@ function loadContentAddons(parts: XtermParts, terminal: XtermTerminal, activate:
   terminal.loadAddon(new parts.ClipboardAddon(undefined, { readText: () => '', writeText: (_selection, text) => parts.writeClipboard(text) }))
 }
 
-/** Keeps the Cmd combinations for the app menu, and sends a modified Enter the way the CLI's keyboard mode defines it. */
-function keyHandler(terminal: XtermTerminal, modes: KeyModes): (event: KeyboardEvent) => boolean {
+/** Leaves the Cmd combinations and the app's own chords to the app, and sends a modified Enter the way the CLI's keyboard mode defines it. */
+function keyHandler(terminal: XtermTerminal, modes: KeyModes, windowChord: WindowChord): (event: KeyboardEvent) => boolean {
   return (event) => {
-    if (!keyGoesToTerminal(event)) {
+    if (!keyGoesToTerminal(event, windowChord)) {
       return false
     }
     const sequence = modifiedEnter(event, modes)
@@ -174,7 +176,7 @@ export function createXtermKit(parts: XtermParts): TerminalKit {
     }
   }
   return {
-    create: (host, { theme, fontFamily }) => {
+    create: (host, { theme, fontFamily, windowChord }) => {
       const terminal = new parts.Terminal({
         theme,
         fontFamily,
@@ -188,7 +190,7 @@ export function createXtermKit(parts: XtermParts): TerminalKit {
       terminal.loadAddon(fit)
       loadContentAddons(parts, terminal, activate)
       suppressTerminalQueryResponses(terminal.parser)
-      terminal.attachCustomKeyEventHandler(keyHandler(terminal, trackKeyModes(terminal)))
+      terminal.attachCustomKeyEventHandler(keyHandler(terminal, trackKeyModes(terminal), windowChord))
       // Loaded before `open`, the addon sets its renderer as the terminal opens, so xterm never makes a DOM renderer.
       loadWebgl(parts, terminal, host.ownerDocument)
       withInertStyleElements(host.ownerDocument, () => terminal.open(host))

@@ -496,6 +496,10 @@ describe('app settings: refusing an appearance', () => {
   })
 })
 
+const SYSTEM = systemOf(process.platform)
+/** The chord this system reserves for Copy. */
+const COPY = SYSTEM === 'mac' ? keyChord('C', { meta: true }) : keyChord('C', { ctrl: true })
+
 function keymapRig(stored?: string, dir = tempDir()) {
   const db = open(dir)
   if (stored !== undefined) db.run('INSERT INTO app_meta (key, value) VALUES (?, ?)', 'keymap', stored)
@@ -506,17 +510,14 @@ function keymapRig(stored?: string, dir = tempDir()) {
 }
 
 describe('app settings: the keyboard keymap', () => {
-  const system = systemOf(process.platform)
-  const copy = system === 'mac' ? keyChord('C', { meta: true }) : keyChord('C', { ctrl: true })
-
   it('reads no overrides on a fresh database, so every command keeps its catalog keys', () => {
     expect(keymapRig().settings.keymap()).toEqual({ version: 1, commands: {} })
   })
 
   it('refuses a reserved, modifier-less or already-used chord as invalid_input and changes nothing', () => {
     const { settings, saved } = keymapRig()
-    const taken = resolveBindings(settings.keymap(), system)['help.shortcuts'][0]
-    for (const chord of [copy, keyChord('K'), taken]) {
+    const taken = resolveBindings(settings.keymap(), SYSTEM)['help.shortcuts'][0]
+    for (const chord of [COPY, keyChord('K'), taken]) {
       try {
         settings.setKeymap({ version: 1, commands: { 'commands.palette': [chord] } })
         expect.unreachable(JSON.stringify(chord))
@@ -564,6 +565,13 @@ describe('app settings: reading a stored keymap', () => {
     const { settings, logger } = keymapRig(stored)
     expect(settings.keymap().commands).toEqual({ 'commands.palette': [palette] })
     expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops a stored chord this system reserves, so the command keeps its catalog keys, logged once', () => {
+    const { settings, logger } = keymapRig(JSON.stringify({ version: 1, commands: { 'commands.palette': [COPY], 'help.shortcuts': null } }))
+    expect(settings.keymap().commands).toEqual({ 'help.shortcuts': null })
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("'commands.palette'"))
   })
 
   it('reads a stored keymap that is not JSON as no overrides, logged once', () => {

@@ -20,6 +20,7 @@ import { errorMessage } from '../api/dm'
 import { classNames } from '../components/classNames'
 import { Dialog } from '../components/Dialog'
 import { Icon } from '../components/Icon'
+import { useCommand } from '../keyboard/KeyboardProvider'
 import { AgentPickerDialog } from './AgentPickerDialog'
 import {
   agentTabs, cycleTab, reopenableChats, REPAIR_STATE_TEXT, tabAfterClose, type AgentTab, type AgentTabSignals, type RepairTabInput
@@ -169,25 +170,6 @@ function SignalFeeds({ folder, chats, repairs, report }: {
     : <TerminalSignals key={chat.id} folder={home} chatId={chat.id} report={report} />)}</>
 }
 
-/**
- * Ctrl+Tab and Ctrl+Shift+Tab cycle the tabs anywhere on the Agent stage, as in a browser; not while a modal dialog
- * (the Stop confirmation, the picker, or any other) is open, so the chat behind it never changes.
- */
-function useCtrlTab(tabs: readonly AgentTab[], selectedId: string | null, select: (chatId: string | null) => void): void {
-  const current = useRef({ tabs, selectedId })
-  current.current = { tabs, selectedId }
-  useEffect(() => {
-    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (!event.ctrlKey || event.altKey || event.metaKey || event.key !== 'Tab' || event.defaultPrevented) return
-      if (document.querySelector('[role="dialog"][aria-modal="true"]') !== null) return
-      event.preventDefault()
-      select(cycleTab(current.current.tabs, current.current.selectedId, event.shiftKey ? -1 : 1))
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [select])
-}
-
 /** When the selected Techmarine tab leaves because its incident closed, the selection moves as a closed tab's does. */
 function useRepairClose(tabs: readonly AgentTab[], selectedId: string | null, select: (chatId: string | null) => void): void {
   const previous = useRef(tabs)
@@ -290,7 +272,8 @@ export function AgentTabStrip({ ws, chats, run, repairs, selectedId, names, need
   const select = useCallback((chatId: string | null) => {
     if (chatId !== null) dispatch({ type: 'select_agent', chatId })
   }, [dispatch])
-  useCtrlTab(tabs, selectedId, select)
+  useCommand('agentTabs.next', () => select(cycleTab(tabs, selectedId, 1)))
+  useCommand('agentTabs.previous', () => select(cycleTab(tabs, selectedId, -1)))
   useRepairClose(tabs, selectedId, select)
 
   async function stop(tab: AgentTab): Promise<void> {
