@@ -83,6 +83,9 @@
      blur spreads ImageGen's lone white specular dots, so they no longer set the tint; the brightest blurred areas do.
      `node scripts/antics/check-atlas.mjs --contrast-set` computes it; docs/antics/art-bible.md records the derivation. */
   --glass-bg-pane-antics: rgba(21, 18, 17, 0.86);
+  /* What sits under text with no glass of its own over the Antics scene (to-do card, chat details, notices, the epic's
+     terminal notes). Light ink reads on the dark art as it is; the light theme gives its dark ink the pane tint. */
+  --antics-plate: transparent;
   --glass-edge: rgba(242, 215, 174, 0.12);
   --glass-blur: 16px;
   /* The panes' backdrop blur while Antics is on (revision 19: at most 4 px, so the scene reads through). The Antics
@@ -224,6 +227,7 @@
   --glass-bg-strong: rgba(244, 240, 232, 0.94);
   --glass-bg-pane: rgba(244, 240, 232, 0.6);
   --glass-bg-pane-antics: rgba(244, 240, 232, 0.94);
+  --antics-plate: rgba(244, 240, 232, 0.94);
   --glass-edge: rgba(90, 52, 16, 0.14);
   --glass-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
   --glow-brass: rgba(138, 90, 26, 0.18);
@@ -303,6 +307,16 @@ html,
 body,
 #root {
   height: 100%;
+}
+
+/* index.html starts the page `pending` and applyTheme ends it: until the saved theme is known nothing is painted, so the
+   window's own background (main's windowBackground, already the theme's --bg) shows instead of a dark flash. */
+:root[data-appearance='pending'] {
+  color-scheme: normal;
+}
+
+:root[data-appearance='pending'] > body {
+  display: none;
 }
 
 body {

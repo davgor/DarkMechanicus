@@ -3,6 +3,7 @@
  * palette guard (theme.contrast.test.ts) holds the two stylesheet themes to them and `deriveTheme` every own theme, so
  * a pair added here binds both.
  */
+import type { ThemeBase } from './baseTokens'
 
 /** An sRGB color: 0–255 channels, 0–1 alpha. */
 export interface Rgba {
@@ -15,8 +16,9 @@ export interface Rgba {
 const HEX = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i
 const RGBA = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/i
 
-/** `#rrggbb`, `rgb()` or `rgba()`; anything else, including `var()`, is not a color these checks can measure. */
+/** `#rrggbb`, `rgb()`, `rgba()` or `transparent`; anything else, including `var()`, is not a color these checks can measure. */
 export function parseColor(value: string | undefined): Rgba | undefined {
+  if (value?.trim() === 'transparent') return { r: 0, g: 0, b: 0, a: 0 }
   const hex = HEX.exec(value?.trim() ?? '')
   if (hex) return { r: parseInt(hex[1], 16), g: parseInt(hex[2], 16), b: parseInt(hex[3], 16), a: 1 }
   const rgba = RGBA.exec(value?.trim() ?? '')
@@ -153,6 +155,10 @@ const overArt = (art: keyof typeof ART_TOKENS): ContrastCheck[] =>
     ['--ink', '--muted', '--accent'].map((fg) => ({ fg, bg: [art, tint], min: BODY }))
   )
 
+/** Text over the scene with no glass of its own: the to-do card, chat details, notices and the epic's terminal notes. */
+const onPlate = (art: keyof typeof ART_TOKENS): ContrastCheck[] =>
+  ['--ink', '--muted', '--accent', '--danger-text', '--st-failed'].map((fg) => ({ fg, bg: [art, '--antics-plate'], min: BODY }))
+
 /** A glass tint where both glows of the gradient backdrop overlap at full strength. */
 const overGlows = (tint: string): string[] => ['--bg', '--glow-crimson', '--glow-brass', tint]
 
@@ -160,8 +166,9 @@ const overGlows = (tint: string): string[] => ['--bg', '--glow-crimson', '--glow
 export const LIGHT_CHECKS: readonly ContrastCheck[] = [
   // Danger text, which the light theme splits from the pale danger fill.
   ...TEXT_SURFACES.map((surface) => ({ fg: '--danger-text', bg: [surface], min: BODY })),
-  // Antics: the panes and menus over the scene, and the speech bubble in it.
+  // Antics: the panes, menus and text plates over the scene, and the speech bubble in it.
   ...overArt('--black-art'),
+  ...onPlate('--black-art'),
   ...['--ink', '--muted'].map((fg) => ({ fg, bg: ['--antics-bubble'], min: BODY })),
   // The gradient backdrop behind each glass tint.
   ...['--glass-bg', '--glass-bg-pane'].flatMap((tint) => ['--ink', '--muted'].map((fg) => ({ fg, bg: overGlows(tint), min: BODY }))),
@@ -169,18 +176,27 @@ export const LIGHT_CHECKS: readonly ContrastCheck[] = [
   ...ANSI_TOKENS.map((fg) => ({ fg, bg: ['--code-bg'], min: BODY }))
 ]
 
-/**
- * Every pair an own theme is held to, on either base: the two lists above, and the pairs other tests hold the built-in
- * themes to, which a person's colors could break (menus over the glows, the Techmarine's role color, graph edges and
- * the desktop lock). White art takes the place of the decoded scene that sceneContrast.test.ts measures.
- */
-export const OWN_THEME_CHECKS: readonly ContrastCheck[] = [
+const LIGHT_BASE_CHECKS: readonly ContrastCheck[] = [
   ...PALETTE_CHECKS,
   ...LIGHT_CHECKS,
   ...overArt('--white-art'),
+  ...onPlate('--white-art'),
   ...['--ink', '--muted'].map((fg) => ({ fg, bg: overGlows('--glass-bg-strong'), min: BODY })),
   ...[...TEXT_SURFACES, '--panel-3'].map((surface) => ({ fg: '--role-techmarine', bg: [surface], min: BODY })),
   ...['--glass-bg', '--glass-bg-strong', '--glass-bg-pane'].map((tint) => ({ fg: '--role-techmarine', bg: overGlows(tint), min: BODY })),
   ...['--edge', '--edge-waiting'].map((fg) => ({ fg, bg: ['--bg'], min: NON_TEXT })),
   { fg: '--desktop-lock', bg: ['--sidebar'], min: NON_TEXT }
 ]
+
+/**
+ * Every pair an own theme is held to, by its base: the two lists above, and the pairs other tests hold the built-in
+ * themes to, which a person's colors could break (menus over the glows, the Techmarine's role color, graph edges and
+ * the desktop lock). White art takes the place of the decoded scene that sceneContrast.test.ts measures.
+ *
+ * A dark base leaves out what Mechanicus does not keep either: it has no plate, as its light ink reads on the dark art,
+ * and its ANSI black and bright black stay dark, because a CLI paints them as backgrounds under other colors.
+ */
+export const OWN_THEME_CHECKS: Readonly<Record<ThemeBase, readonly ContrastCheck[]>> = {
+  light: LIGHT_BASE_CHECKS,
+  dark: LIGHT_BASE_CHECKS.filter(({ fg, bg }) => !bg.includes('--antics-plate') && !(bg[0] === '--code-bg' && /^--term-(bright-)?black$/.test(fg)))
+}

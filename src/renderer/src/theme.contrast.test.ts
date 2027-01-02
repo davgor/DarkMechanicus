@@ -23,7 +23,7 @@ const PALETTE_DOC = readFileSync(join(RENDERER_DIR, '..', '..', '..', 'docs', 'd
 
 const COMMENT = /\/\*[\s\S]*?\*\//g
 const DECLARATION = /(--[\w-]+)\s*:\s*([^;]+);/g
-const COLOR_VALUE = /^(#|(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\()/i
+const COLOR_VALUE = /^(#|transparent$|(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\()/i
 const DOC_TOKEN_ROW = /^\|\s*`(--[\w-]+)`[^|]*\|[^|]*\|\s*`([^`]+)`/
 
 /** The dark Mechanicus `:root` block, and the light theme's `:root[data-theme='light']` block. */
@@ -211,6 +211,12 @@ describe('the light theme in styles.css', () => {
       ])
     )
     expect(failures.filter((failure) => failure.includes('on --glass-bg-pane-antics over'))).toHaveLength(3)
+  })
+
+  it('fails when the plate under text on the Antics scene is clear, as Mechanicus has it', () => {
+    const failures = contrastFailures({ ...light, '--antics-plate': 'transparent' }, LIGHT_CHECKS)
+    expect(failures).toHaveLength(5)
+    expect(failures).toContain('--ink on --antics-plate over --black-art: 1.22 (needs 4.5)')
   })
 
   it('lists the ratio of every light pair in section 5.7 of the palette doc', () => {

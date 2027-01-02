@@ -363,6 +363,14 @@
   opacity: 0.6;
 }
 
+/* An answered card's line stands on the Antics scene itself: the text plate of agentChat.css, whose padding comes out of
+   the margin so the line keeps its place. In the question layer the line has its own glass, above. */
+[data-backdrop='antics'] .agent-prompt-notice {
+  margin: 6px 8px;
+  padding: 2px 8px;
+  background: var(--antics-plate);
+}
+
 .agent-prompt-notice {
   margin: 8px 16px;
   color: var(--muted);

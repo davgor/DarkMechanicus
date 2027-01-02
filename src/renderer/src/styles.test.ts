@@ -335,6 +335,26 @@ describe('the glass contrast over the backdrop, and the stage under the panes', 
   })
 })
 
+describe('text with no glass of its own over the Antics scene', () => {
+  /** What paints each element straight on the stage, by its sheet. */
+  const PLATED = [
+    ['./agentChat/agentChat.css', '.todo-card'],
+    ['./agentChat/agentChat.css', '.agent-chat-detail'],
+    ['./agentChat/pendingPrompt.css', '.agent-prompt-notice'],
+    ['./epic/epicAgentPanel.css', '.eap-terminal'],
+    ['./epic/epicAgentPanel.css', '.eap-empty']
+  ] as const
+
+  it.each(PLATED)('%s puts %s on the plate with Antics on, and paints nothing under it otherwise', (sheet, selector) => {
+    const rules = [...(SHEETS[sheet] ?? '').replace(COMMENT, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, prelude, body]) => ({ prelude: prelude.trim(), body }))
+    const names = (prelude: string): boolean => new RegExp(`\\${selector}(?![\\w-])`).test(prelude)
+    const plates = rules.filter(({ prelude, body }) => names(prelude) && body.includes('background: var(--antics-plate);'))
+    expect(plates).toHaveLength(1)
+    expect(plates[0].prelude).toContain("[data-backdrop='antics']")
+    expect(rules.filter(({ prelude }) => prelude === selector).map(({ body }) => body).join('')).not.toContain('background')
+  })
+})
+
 /** A GUI chat pane on the Agent stage: its stylesheet rule, the glass utility it wears and the markup that applies it. */
 const PANES = [
   {

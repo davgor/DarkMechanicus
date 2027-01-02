@@ -5,6 +5,7 @@
  * the `settings:*Appearance` channels, which validate strictly.
  */
 import { z } from 'zod'
+import type { ThemeBase } from './baseTokens'
 import { ownThemeSchema, type OwnTheme } from './themeDerivation'
 
 /** `antics`: the Antics scene and its dooders (the default); `gradient`: the brass and crimson `--agent-backdrop` glow. */
@@ -46,4 +47,10 @@ export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
   theme: 'mechanicus',
   ownThemes: [],
   privateDetails: false
+}
+
+/** The own theme the settings wear, if any, and the base it or the built-in theme paints on. */
+export function wornTheme({ theme, ownThemes }: Pick<AppearanceSettings, 'theme' | 'ownThemes'>): { base: ThemeBase; own: OwnTheme | undefined } {
+  const own = ownThemes.find(({ id }) => id === theme)
+  return { base: own?.base ?? (theme === 'light' ? 'light' : 'dark'), own }
 }
