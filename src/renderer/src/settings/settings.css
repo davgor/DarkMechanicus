@@ -399,15 +399,23 @@
   font-variant-numeric: tabular-nums;
 }
 
-.usage-link {
+.btn.usage-link {
   min-width: 0;
   height: auto;
   padding: 0;
+  border: 0;
   color: var(--accent);
+  font-size: 13px;
+  line-height: inherit;
   text-align: left;
   text-decoration: underline;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.btn.usage-link:hover:not(:disabled) {
+  background: transparent;
+  color: var(--accent-hover);
 }
 
 .usage-cards {

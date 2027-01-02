@@ -1,7 +1,5 @@
 import { createRoot } from 'react-dom/client'
 import '../../src/renderer/src/jitlessZod'
-import '../../src/renderer/src/styles.css'
-import './preview.css'
 import { FakeDm } from '../../src/renderer/src/__mocks__/fakeDm'
 import { usageAmount } from '../../src/renderer/src/__mocks__/idleUsage'
 import { browserScheduler } from '../../src/renderer/src/app/scheduler'
@@ -18,6 +16,9 @@ import {
   type UsageTokenCategory
 } from '../../src/shared/desktop/usage'
 import type { AllowanceReading } from '../../src/shared/usage/allowance'
+// After the components, as in the app's main.tsx: at equal specificity styles.css wins over a component's own CSS.
+import '../../src/renderer/src/styles.css'
+import './preview.css'
 
 /**
  * Settings → Usage over a fake `window.dm` with invented usage, for screenshots, scrolled to the Usage section. `?state=`
@@ -100,7 +101,7 @@ function amountOf(part: (item: Work) => boolean): UsageAmount {
   }
 }
 
-const EPICS: Record<string, string> = { ep_1: 'Usage: one ledger of tokens and cost across chats and runs', ep_2: 'Window UX', ep_3: 'Move the job queue to SQLite' }
+const EPICS: Record<string, string> = { ep_1: 'Usage: one ledger of tokens and cost across chats and runs, with plan allowances and daily values', ep_2: 'Window UX', ep_3: 'Move the job queue to SQLite' }
 /** The values of one field that the work has, each once, in its order. */
 const distinct = <K extends keyof Work>(key: K, of = work): Work[K][] => [...new Set(of.map((item) => item[key]))]
 
