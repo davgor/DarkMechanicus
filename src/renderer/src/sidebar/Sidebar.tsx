@@ -19,6 +19,7 @@ import { SidebarSection } from './SidebarSection'
 import { FolderRow } from './FolderRow'
 import type { Expansion } from './useExpansion'
 import type { KanbanCounts } from '../kanban/useKanbanCounts'
+import { PrivateBadge } from '../privacy/PrivateDetails'
 
 /** The folders' chats and what can be done with them. */
 interface SidebarChats {
@@ -88,6 +89,7 @@ function Brand({ version }: { version: string }): JSX.Element {
         <span className="brand-tagline">{BRAND_TAGLINE}</span>
         <AppVersionLabel version={version} />
       </div>
+      <PrivateBadge />
     </div>
   )
 }

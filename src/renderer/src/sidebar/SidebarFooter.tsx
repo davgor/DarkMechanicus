@@ -6,6 +6,8 @@ import { Button } from '../components/Button'
 import { Icon } from '../components/Icon'
 import { Menu } from '../components/Menu'
 import { useGithub } from '../github/GithubAccount'
+import { PrivateText } from '../privacy/PrivateText'
+import { isCovered, usePrivateVersion } from '../privacy/privateState'
 import { branchWarning, mcpFooterLine, storageFooterLine } from './footerStatus'
 
 interface SidebarFooterProps {
@@ -30,6 +32,7 @@ const GITHUB_APPLICATIONS_URL = 'https://github.com/settings/applications'
 function GithubLine(): JSX.Element | null {
   const { account, loaded, openSignIn, signOut } = useGithub()
   const [menuOpen, setMenuOpen] = useState(false)
+  usePrivateVersion()
   if (!loaded) {
     return null
   }
@@ -42,7 +45,9 @@ function GithubLine(): JSX.Element | null {
         </Button>
       ) : (
         <>
-          <span className="footer-text footer-grow" title={account.name ?? account.login}>{`@${account.login}`}</span>
+          <span className="footer-text footer-grow" title={isCovered(account.login, 'user') ? undefined : account.name ?? account.login}>
+            @<PrivateText kind="user">{account.login}</PrivateText>
+          </span>
           <Menu
             label="GitHub account"
             open={menuOpen}

@@ -3,6 +3,7 @@ import type { AppearanceSettings as Settings, Backdrop } from '../../../shared/d
 import { Button } from '../components/Button'
 import { CommandError } from '../api/dm'
 import { useToasts } from '../app/toasts'
+import { PrivateDetailsSwitch } from '../privacy/PrivateDetailsSwitch'
 import { useAppearance } from './appearance'
 
 const BACKDROP_CHOICES: readonly { value: Backdrop; label: string; help: string }[] = [
@@ -49,6 +50,7 @@ export function AppearanceSettings(): JSX.Element {
   return (
     <div className="appearance-settings">
       <BackdropGroup settings={load.settings} saving={saving} choose={(backdrop) => void choose(backdrop)} />
+      <PrivateDetailsSwitch />
     </div>
   )
 }

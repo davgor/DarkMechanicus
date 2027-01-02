@@ -63,6 +63,7 @@ import { AppearanceProvider } from './settings/appearance'
 import { CultPage } from './cults/CultPage'
 import { KeyboardProvider, useCommand } from './keyboard/KeyboardProvider'
 import { CommandPalette } from './palette/CommandPalette'
+import { PrivateDetails } from './privacy/PrivateDetails'
 import { UntrackDialog } from './sidebar/UntrackDialog'
 
 type EpicView = ComponentType<EpicWorkspaceProps>
@@ -663,6 +664,7 @@ export function App({ scheduler = browserScheduler, EpicView = EpicWorkspace, te
           <ViewMemoryContext.Provider value={viewMemory}>
             <AppearanceProvider>
               <KeyboardProvider>
+                <PrivateDetails />
                 <Shell scheduler={scheduler} EpicView={EpicView} terminalKit={terminalKit} />
               </KeyboardProvider>
             </AppearanceProvider>
