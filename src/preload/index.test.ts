@@ -192,6 +192,15 @@ describe('preload Telegram bridge', () => {
     await dm.setTelegramOptions(options)
     expect(bridge.calls).toEqual([['telegram:setOptions', options]])
   })
+
+  it('rejects when the main guard answers telegram:setOptions with a refusal', async () => {
+    const dm = bridge.exposed.get('dm') as unknown as { setTelegramOptions(options: unknown): Promise<unknown> }
+    const handler = registered.get('telegram:setOptions')!
+    registered.set('telegram:setOptions', () => ({ ok: false, error: { code: 'desktop_control_active', message: 'Locked.' } }))
+    try {
+      await expect(dm.setTelegramOptions({ preview: 'masked', events: { blocking: true, agent: true } })).rejects.toThrow('Locked.')
+    } finally { registered.set('telegram:setOptions', handler) }
+  })
 })
 
 describe('preload bridge', () => {

@@ -132,7 +132,7 @@ it('applies saved notification settings immediately and after a restart without 
 
 it('leaves Telegram unavailable and writes no credentials when enabling without pairing is refused', async () => {
   const f = await bridgeFixture()
-  const status = { configured: false, paired: false, enabled: false, issue: '' }
+  const status = { configured: false, paired: false, enabled: false, issue: '', preview: 'masked', events: { blocking: true, agent: true } }
   expect(await f.invoke('telegram:status')).toEqual(status)
   await expect(f.invoke('telegram:setEnabled', true)).rejects.toThrow('Pair Telegram first.')
   expect(await f.invoke('telegram:status')).toEqual(status)
@@ -193,7 +193,7 @@ it('preserves Telegram configuration on a storage refusal, ignores replies to a 
   const file = join(first.userData, 'telegram.enc')
   const f = await bridgeFixture({ home: first.root, seed: () => writeFileSync(file, JSON.stringify(config)) })
   const home = join(f.root, 'state')
-  const status = { configured: true, paired: true, enabled: false, issue: '' }
+  const status = { configured: true, paired: true, enabled: false, issue: '', preview: 'masked', events: { blocking: true, agent: true } }
   expect(await f.invoke('telegram:status')).toEqual(status)
   await expect(f.invoke('telegram:setEnabled', true)).rejects.toThrow('A protected OS credential store is required.')
   expect(await f.invoke('telegram:status')).toEqual(status)
