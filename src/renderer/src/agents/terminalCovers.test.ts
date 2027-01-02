@@ -14,7 +14,7 @@ const EMAIL = /[a-z]+\d*@ex\.com/g
 
 interface HeldDecoration {
   isDisposed: boolean
-  options: { backgroundColor?: string; foregroundColor?: string }
+  options: { backgroundColor?: string; foregroundColor?: string; marker: { line: number }; x?: number; width?: number }
 }
 
 interface DecorationService {
@@ -55,13 +55,12 @@ const serviceOf = (terminal: Terminal): DecorationService =>
 /** The decorations xterm holds. */
 const held = (terminal: Terminal): HeldDecoration[] => [...serviceOf(terminal).decorations]
 
-/** The rows of the unwrapped line that starts at `line`. */
+/** The rows of the unwrapped line that starts at `line`, each as the columns the screen shows of it. */
 function wrappedRows(terminal: Terminal, line: number): { line: number; text: string }[] {
   const buffer = terminal.buffer.active
-  const rows = [{ line, text: buffer.getLine(line)!.translateToString(true) }]
-  for (let at = line + 1; at < buffer.length && buffer.getLine(at)!.isWrapped; at++) {
-    rows.push({ line: at, text: buffer.getLine(at)!.translateToString(true) })
-  }
+  const shown = (at: number): string => buffer.getLine(at)!.translateToString(true, 0, terminal.cols)
+  const rows = [{ line, text: shown(line) }]
+  for (let at = line + 1; at < buffer.length && buffer.getLine(at)!.isWrapped; at++) rows.push({ line: at, text: shown(at) })
   return rows
 }
 
@@ -337,5 +336,61 @@ describe.each(SCREENS)('terminal covers in xterm on the %s screen, above a row w
     await print(terminal, `${enter}${'x'.repeat(6)} ${long}\x1b[1;1H\n\n\n\n\n\n\n`)
     expect(flags(terminal, 8)).toEqual(Array.from({ length: 8 }, () => false))
     expect(Array.from({ length: 8 }, (_, line) => wrong(terminal, line, line === 0 ? 7 : 0, line === 0 ? 33 : line === 7 ? 1 : 40))).toEqual(Array.from({ length: 8 }, () => []))
+  })
+})
+
+/** The covers xterm holds, as the buffer line, first cell and width of each, in the screen's order. */
+const placed = (terminal: Terminal): (number | undefined)[][] =>
+  held(terminal).map(({ options: { marker, x, width } }) => [marker.line, x, width]).sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!)
+
+async function resize(terminal: Terminal, cols: number): Promise<void> {
+  terminal.resize(cols, terminal.rows)
+  await settled()
+}
+
+/**
+ * Only the normal screen wraps its lines again at the new width, all but the one the cursor is on. A row of the
+ * alternate screen keeps the cells that a narrower pane no longer shows, and shows them again when it is widened.
+ */
+describe.each(SCREENS)('terminal covers in xterm on the %s screen, as the pane is narrowed and widened again', (screen, enter) => {
+  const reflows = screen === 'normal'
+
+  it('covers a key that wraps at the new edge of a row that was longer', async () => {
+    const terminal = open({ cols: 40, rows: 10 })
+    await print(terminal, `${enter}${'='.repeat(40)}`)
+    await resize(terminal, 30)
+    await print(terminal, `\x1b[1;24H${KEY}`)
+    expect(terminal.buffer.active.getLine(0)!.length).toBe(reflows ? 30 : 40)
+    expect(placed(terminal)).toEqual([[0, 23, 7], [1, 0, 21]])
+  })
+
+  it('covers an email as the columns it was cut off at come back into view, with nothing written in between', async () => {
+    const terminal = open({ cols: 40, rows: 10 })
+    await print(terminal, `${enter}${'-'.repeat(28)} sam@ex.com\r\n`)
+    expect(placed(terminal)).toEqual([[0, 29, 10]])
+    await resize(terminal, 30)
+    // Wrapped onto the next row, or cut off after its first letter.
+    expect(placed(terminal)).toEqual(reflows ? [[0, 29, 1], [1, 0, 9]] : [])
+    await resize(terminal, 40)
+    expect(placed(terminal)).toEqual([[0, 29, 10]])
+    expect(faults(terminal)).toEqual([])
+  })
+
+  it('ends the cover of a path at the new edge, which a wide character of it straddles', async () => {
+    const terminal = open({ cols: 40, rows: 10 })
+    await print(terminal, `${enter}${'x'.repeat(13)} /Users/sam/名 more\r\n`)
+    expect(placed(terminal)).toEqual([[0, 14, 13]])
+    await resize(terminal, 26)
+    // The wide character went to the next row, or its first half is the last cell shown.
+    expect(placed(terminal)).toEqual(reflows ? [[0, 14, 11], [1, 0, 2]] : [[0, 14, 12]])
+  })
+
+  it('reads a row that ends in half a wide character as full, so the email it starts is covered on both rows', async () => {
+    const terminal = open({ cols: 40, rows: 10 })
+    await print(terminal, `${enter}${'x'.repeat(21)} bob名\r\n@ex.com`)
+    expect(placed(terminal)).toEqual([])
+    await resize(terminal, 26)
+    // Wrapped again, the wide character has a row of its own that is not full, and `@ex.com` alone is no email.
+    expect(placed(terminal)).toEqual(reflows ? [] : [[0, 22, 4], [1, 0, 7]])
   })
 })

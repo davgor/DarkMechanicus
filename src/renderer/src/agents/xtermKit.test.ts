@@ -898,3 +898,43 @@ describe('xtermKit private details on rows whose wrap flags are wrong', () => {
     expect(terminals[0]!.inputs).toEqual([])
   })
 })
+
+describe.each([['normal', ''], ['alternate', '\x1b[?1049h']] as const)('xtermKit Esc on the %s screen after the pane was narrowed', (screen, enter) => {
+  /** Only the normal screen wraps its lines again, but for the cursor's; the alternate one keeps what a narrower pane no longer shows. */
+  const reflows = screen === 'normal'
+
+  /** The covers from the first row down: one that stays is kept as it is, so a new one above it comes after it. */
+  const shown = (): (number | undefined)[][] => covered().sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!)
+
+  async function narrow(cols: number): Promise<void> {
+    Object.assign(terminals[0]!, { cols })
+    terminals[0]!.screen.resize(cols, 10)
+    await settled()
+  }
+
+  it('keeps Esc from the CLI only while the revealed detail is on the columns the screen shows', async () => {
+    openPrivate({ cols: 40, rows: 10 })
+    await print(`${enter}${'-'.repeat(8)} a@ex.com${' '.repeat(12)}b@ex.com\r\n`)
+    expect(shown()).toEqual([[0, 9, 8], [0, 29, 8]])
+    press(30, 0)
+    expect(shown()).toEqual([[0, 9, 8]])
+    await narrow(25)
+    // Wrapped onto the second row, where it is still shown; or past the last column, where it is not.
+    expect(key('Escape')).toBe(!reflows)
+    expect(shown()).toEqual(reflows ? [[0, 9, 8], [1, 4, 8]] : [[0, 9, 8]])
+    await narrow(40)
+    expect(shown()).toEqual([[0, 9, 8], [0, 29, 8]])
+    expect(key('Escape')).toBe(true)
+  })
+
+  it('hides a revealed detail that the narrowed screen still shows, and keeps that Esc from the CLI', async () => {
+    openPrivate({ cols: 40, rows: 10 })
+    await print(`${enter}${'-'.repeat(8)} a@ex.com${' '.repeat(12)}b@ex.com\r\n`)
+    press(10, 0)
+    await narrow(25)
+    expect(shown()).toEqual(reflows ? [[1, 4, 8]] : [])
+    expect(key('Escape')).toBe(false)
+    expect(shown()).toEqual(reflows ? [[0, 9, 8], [1, 4, 8]] : [[0, 9, 8]])
+    expect(terminals[0]!.inputs).toEqual([])
+  })
+})

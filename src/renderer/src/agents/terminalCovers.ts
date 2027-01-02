@@ -63,18 +63,25 @@ interface TerminalCovers {
  * way: a row keeps it when the CLI overwrites that row or the one above (set, though nothing wraps), and loses it when
  * a line feed moves the cursor onto it (cleared, though the text still wraps). The screen looks the same each time. So
  * besides every flagged line, each run of up to this many rows is searched by itself, as long as every row of it but
- * the last is full to its last cell, which a wrap needs. That finds any detail that lies within EDGE_ROWS rows,
- * whatever is left of other lines around it: up to EDGE_ROWS × columns characters (640 at 80 columns) when it starts at
- * a row's edge. A longer detail is found only where the flags are right.
+ * the last is full to its last cell, which a wrap needs.
+ *
+ * What that guarantees, for a set flag and for a cleared one alike: a detail that lies within 8 rows is found, whatever
+ * is left of other lines around it. From a row's edge that is 8 × columns characters, 640 at 80 columns; from the
+ * middle of a row, what is left of that row and 7 more. A longer detail is found only where the flags are right.
+ *
+ * Measured with processor time, a one-character write with its sweep: into one line that fills 1,000 rows, 2.3 to
+ * 2.5 ms before and 2.7 to 3.1 ms now at 80 columns; on a screen of 24 full rows of 80, 0.2 ms before and 0.3 to 0.4 ms
+ * now. Twice the rows cost about half as much again on the long line.
  */
 const EDGE_ROWS = 8
 
 /**
  * Whether `above` surely ended its line: xterm fills a row to its last cell before it wraps, except before a wide
- * character that no longer fit there.
+ * character that no longer fit there. The last cell is the last of the `cols` the screen shows: a row of the alternate
+ * screen keeps the cells it had before the pane was narrowed.
  */
-function endsLine(above: IBufferLine, below: IBufferLine, cell: IBufferCell): boolean {
-  const last = above.getCell(above.length - 1, cell)
+function endsLine(above: IBufferLine, below: IBufferLine, cols: number, cell: IBufferCell): boolean {
+  const last = above.getCell(cols - 1, cell)
   if (last === undefined || last.getChars() !== '' || last.getWidth() === 0) return false
   return below.getCell(0, cell)?.getWidth() !== 2
 }
@@ -89,8 +96,11 @@ function linesNear(buffer: IBuffer, top: number, bottom: number): Run {
   return [Math.min(first, Math.max(top - EDGE_ROWS + 1, 0)), Math.max(end, Math.min(bottom + EDGE_ROWS - 1, buffer.length)) - 1]
 }
 
-/** The rows that may hold a part of what the lines from `top` to before `bottom` show. */
-function rowsNear(buffer: IBuffer, top: number, bottom: number): Row[] {
+/**
+ * The rows that may hold a part of what the lines from `top` to before `bottom` show, each with the text of the `cols`
+ * cells the screen shows of it.
+ */
+function rowsNear(buffer: IBuffer, cols: number, [top, bottom]: Run): Row[] {
   const [first, last] = linesNear(buffer, top, bottom)
   const rows: Row[] = []
   const cell = buffer.getNullCell()
@@ -98,9 +108,9 @@ function rowsNear(buffer: IBuffer, top: number, bottom: number): Row[] {
   let above: IBufferLine | undefined
   for (let at = first; at <= last; at++) {
     const cells = buffer.getLine(at)
-    const text = cells?.translateToString(true) ?? ''
+    const text = cells?.translateToString(true, 0, cols) ?? ''
     const below = above !== undefined && cells !== undefined
-    rows.push({ line: at, start, text, wrapped: below && cells.isWrapped, joined: below && !endsLine(above!, cells, cell) })
+    rows.push({ line: at, start, text, wrapped: below && cells.isWrapped, joined: below && !endsLine(above!, cells, cols, cell) })
     start += text.length
     above = cells
   }
@@ -161,9 +171,11 @@ function merged(ranges: Range[], apart: ReadonlySet<number>): Range[] {
   return all
 }
 
-/** The cells that show `range` of a row's text: a wide character takes two, a combined one holds several code units. */
-function cellsOf(buffer: IBuffer, line: number, range: Range): Pick<Cover, 'x' | 'width'> {
-  const cells = buffer.getLine(line)
+/**
+ * The cells that show `range` of a row's text: a wide character takes two, a combined one holds several code units.
+ * None is past the `cols` the screen shows, where a wide character at the edge has its second half.
+ */
+function cellsOf(cells: IBufferLine | undefined, range: Range, cols: number): Pick<Cover, 'x' | 'width'> {
   let from = -1
   let x = 0
   for (let at = 0; at < range.end; ) {
@@ -172,7 +184,7 @@ function cellsOf(buffer: IBuffer, line: number, range: Range): Pick<Cover, 'x' |
     if (from === -1 && at > range.start) from = x
     x += cell?.getWidth() || 1
   }
-  return { x: from, width: x - from }
+  return { x: from, width: Math.min(x, cols) - from }
 }
 
 /** What to cover in a line: all of it when it cannot be searched. */
@@ -188,13 +200,13 @@ function privateRanges(text: string, privacy: Exclude<TerminalPrivacy, null>): r
   }
 }
 
-/** The parts of `rows` between lines `top` and `bottom` that show `range` of their joined text. */
-function coversOf(buffer: IBuffer, rows: readonly Row[], range: Range, view: { top: number; bottom: number; words: string }): Cover[] {
+/** The parts of `rows` between lines `top` and `bottom` that show `range` of their joined text, within the screen's `cols`. */
+function coversOf(buffer: IBuffer, rows: readonly Row[], range: Range, view: { top: number; bottom: number; cols: number; words: string }): Cover[] {
   const covers: Cover[] = []
   for (const { line, start, text } of rows) {
     const part = { start: Math.max(range.start - start, 0), end: Math.min(range.end - start, text.length) }
     if (line >= view.top && line < view.bottom && part.start < part.end) {
-      covers.push({ line, ...cellsOf(buffer, line, part), words: view.words })
+      covers.push({ line, ...cellsOf(buffer.getLine(line), part, view.cols), words: view.words })
     }
   }
   return covers
@@ -263,17 +275,19 @@ class Covers {
     this.found = found
     return merged(finds, new Set(rows.filter((row) => !row.joined).map((row) => row.start)))
   }
+
   private find(privacy: Exclude<TerminalPrivacy, null>): Cover[] {
     const buffer = this.terminal.buffer.active
+    const { cols } = this.terminal
     const top = buffer.viewportY
     const bottom = Math.min(top + this.terminal.rows, buffer.length)
-    const rows = rowsNear(buffer, top, bottom)
+    const rows = rowsNear(buffer, cols, [top, bottom])
     const text = rows.map((row) => row.text).join('')
     const covers: Cover[] = []
     this.revealedShown = false
     for (const range of this.rangesIn(rows, text, { shown: [top - rows[0]!.line, bottom - 1 - rows[0]!.line], privacy })) {
       const words = text.slice(range.start, range.end)
-      const parts = coversOf(buffer, rows, range, { top, bottom, words })
+      const parts = coversOf(buffer, rows, range, { top, bottom, cols, words })
       if (!this.revealed.has(words)) covers.push(...parts)
       else if (parts.length > 0) this.revealedShown = true
     }
