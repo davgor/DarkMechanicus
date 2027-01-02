@@ -77,7 +77,7 @@ function emailCells(terminal: Terminal): [number, number][] {
     const starts = rows.map((_, index) => rows.slice(0, index).reduce((sum, row) => sum + row.text.length, 0))
     for (const match of rows.map((row) => row.text).join('').matchAll(EMAIL)) {
       for (let at = match.index; at < match.index + match[0].length; at++) {
-        const row = starts.findLastIndex((start) => start <= at)
+        const row = starts.filter((start) => start <= at).length - 1
         cells.push([rows[row]!.line, at - starts[row]!])
       }
     }
