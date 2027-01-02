@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IpcMain } from 'electron'
@@ -119,7 +119,7 @@ it('4/5. sends the actionable guarded wait once, skips a stale queued reminder a
 })
 
 /** A paired bot whose stored config still carries the removed card reply routes. */
-function pairedBot(failing: (text: string) => boolean = () => false) {
+function pairedBot(failing: (text: string) => boolean | Promise<boolean> = () => false) {
   env.dir = mkdtempSync(join(tmpdir(), 'telegram-notice-'))
   vi.useFakeTimers()
   writeFileSync(join(env.dir, 'telegram.enc'), JSON.stringify({
@@ -133,7 +133,7 @@ function pairedBot(failing: (text: string) => boolean = () => false) {
     if (method !== 'sendMessage') return Response.json({ ok: true, result: bot.updates.splice(0) })
     const message = JSON.parse(options.body) as { text: string }
     bot.outbound.push(message)
-    return Response.json({ ok: !failing(message.text), result: { message_id: bot.messageId } })
+    return Response.json({ ok: !await failing(message.text), result: { message_id: bot.messageId } })
   })
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
   const ipc = { handle: handlers.set.bind(handlers) } as unknown as IpcMain
@@ -240,5 +240,22 @@ it('marks only the failed notice unknown, and a failing question does not hold n
     expect(humanAnswer(env.dir, 'demo', questionId).state).toBe('delivery_unknown')
     expect(notice(next).telegram).toBe('sent')
     expect(bot.outbound).toHaveLength(3)
+  } finally { stop() }
+})
+
+it('sends no notice through the previous bot when Telegram is paired again mid-delivery', async () => {
+  let queued = ''
+  const { bot, handlers, start } = pairedBot(async () => {
+    env.token = '12345:' + 'b'.repeat(32)
+    await handlers.get('telegram:pair')!()
+    queued = queueNotice('Run failed')
+    return false
+  })
+  const stop = start()
+  try {
+    askHuman(env.dir, 'demo', 'Which branch?')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(bot.outbound).toHaveLength(1)
+    expect(notice(queued).telegram).toBe('queued')
   } finally { stop() }
 })
