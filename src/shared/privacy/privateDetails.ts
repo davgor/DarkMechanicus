@@ -291,38 +291,63 @@ function merged(finds: PrivateDetail[]): PrivateDetail[] {
   return result
 }
 
-/** The character an `ENCODED` match stands for, or null for bytes that are none. */
-function character(written: string): string | null {
-  if (written.startsWith('\\')) return String.fromCharCode(Number.parseInt(written.replace(/^\\+[ux]/, ''), 16))
-  try {
-    return decodeURIComponent(written.replace(/%(?:25)+(?=[0-9A-Fa-f]{2})/g, '%'))
-  } catch {
-    return null
-  }
+/** The byte whose two hex digits end before `end`. */
+function byteBefore(written: string, end: number): number {
+  const high = written.charCodeAt(end - 2)
+  const low = written.charCodeAt(end - 1)
+  // The low four bits of a digit are its value, and of a letter of either case nine less.
+  return (((high & 15) + (high > 57 ? 9 : 0)) << 4) | ((low & 15) + (low > 57 ? 9 : 0))
 }
 
-/** `text` with its encoded characters as they read, and where each character of that starts in `text`; null without any. */
+/** The first character that takes two, three and four bytes; one written in more than it takes is none. */
+const FIRST_OF_LENGTH = [0x80, 0x800, 0x10000]
+
+/** The character whose bytes an address writes, each after its own `%`, or null for bytes that are none. */
+function characterOfBytes(written: string): string | null {
+  let code = byteBefore(written, written.length)
+  if (code < 0x80) return String.fromCharCode(code)
+  code &= 0x3f
+  let more = 0
+  for (let sign = written.lastIndexOf('%'); sign > 0; sign = written.lastIndexOf('%', sign - 1)) {
+    more += 1
+    const byte = byteBefore(written, sign)
+    code |= (byte & (byte < 0xc0 ? 0x3f : 0x3f >> more)) << (6 * more)
+  }
+  if (code < FIRST_OF_LENGTH[more - 1]! || code > 0x10ffff || (code >= 0xd800 && code < 0xe000)) return null
+  return String.fromCodePoint(code)
+}
+
+/** The character an `ENCODED` match stands for, or null for bytes that are none. */
+function character(written: string): string | null {
+  if (!written.startsWith('\\')) return characterOfBytes(written)
+  const { length } = written
+  const low = byteBefore(written, length)
+  return String.fromCharCode(written[length - 3] === 'x' ? low : (byteBefore(written, length - 2) << 8) | low)
+}
+
+/**
+ * `text` with its encoded characters as they read, and where each character of that starts in `text`; null without any.
+ * It runs for every encoded character of a page, so it reads digits by their codes and lets `replace` build the text.
+ */
 function decoded(text: string): { text: string; starts: Uint32Array } | null {
-  let result = ''
   let starts: Uint32Array | undefined
+  let length = 0
   let at = 0
   const copy = (end: number): void => {
-    for (let index = at; index < end; index++) starts![result.length + index - at] = index
-    result += text.slice(at, end)
-    at = end
+    while (at < end) starts![length++] = at++
   }
-  for (const { 0: written, index } of text.matchAll(ENCODED)) {
+  const result = text.replace(ENCODED, (written, index: number) => {
     const read = character(written)
-    if (read === null) continue
+    if (read === null) return written
     starts ??= new Uint32Array(text.length + 1)
     copy(index)
-    starts.fill(index, result.length, result.length + read.length)
-    result += read === ' ' ? ENCODED_SPACE : read
+    for (let unit = 0; unit < read.length; unit++) starts[length++] = index
     at = index + written.length
-  }
+    return read === ' ' ? ENCODED_SPACE : read
+  })
   if (starts === undefined) return null
   copy(text.length)
-  starts[result.length] = text.length
+  starts[length] = text.length
   return { text: result, starts }
 }
 
