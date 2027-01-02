@@ -90,7 +90,11 @@ const DESCRIBERS: Describers = {
   lease_expired: (entry) => ({ tone: 'blocked', title: CAUSES[entry.cause], detail: CAUSE_DETAILS[entry.cause] }),
   reconciled: (entry) => ({ tone: 'neutral', title: `Reconciled: ${entry.resolution === 'abandon' ? 'abandoned' : 'resubmitted'}` }),
   canceled: (entry) => ({ tone: 'neutral', title: 'Canceled with the run', detail: entry.reason ?? '' }),
-  run: (entry) => ({ tone: 'neutral', title: `Run ${entry.change.replaceAll('_', ' ')}`, detail: entry.reason ?? '' }),
+  run: (entry) => ({
+    tone: 'neutral',
+    title: entry.change === 'retries_exhausted' ? 'Retries exhausted' : `Run ${entry.change.replaceAll('_', ' ')}`,
+    detail: entry.reason ?? ''
+  }),
   report: () => ({ tone: 'neutral', title: 'Sprint report filed' }),
   checkpoint: (entry) => ({
     tone: 'neutral',

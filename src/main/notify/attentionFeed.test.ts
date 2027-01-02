@@ -163,6 +163,33 @@ describe('startAttentionFeed', () => {
   })
 })
 
+describe('startAttentionFeed on a ticket out of attempts', () => {
+  it('queues one notice for a run left running, and none again on later passes', async () => {
+    const alpha = createFolder('alpha')
+    await start(alpha)
+
+    alpha.append('ticket.retries_exhausted', { key: 'DM-9' })
+    await nextPoll()
+    await nextPoll()
+    await nextPoll()
+
+    expect(notices()).toEqual([
+      { repo: alpha.path, source: 'workflow', body: 'alpha', category: 'retries_exhausted', key: 'exhausted:rn_1:DM-9', title: 'DM-9 used all its attempts: Notifications' }
+    ])
+  })
+
+  it('queues exactly one notice for a run the ticket paused', async () => {
+    const alpha = createFolder('alpha')
+    await start(alpha)
+
+    alpha.append('run.paused', { reason: 'ticket_failed:DM-9' })
+    await nextPoll()
+    await nextPoll()
+
+    expect(keys()).toEqual(['exhausted:rn_1:DM-9'])
+  })
+})
+
 describe('startAttentionFeed on folders with nothing to tell', () => {
   it('never opens a workspace for a folder that is idle or only has events that call for nothing', async () => {
     const idle = createFolder('idle')

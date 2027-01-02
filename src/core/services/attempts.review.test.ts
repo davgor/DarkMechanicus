@@ -260,6 +260,63 @@ describe('failure policy — continue_independent and grants', () => {
   })
 })
 
+describe('failure policy — the exhausted ticket event', () => {
+  const EXHAUSTED = 'ticket.retries_exhausted'
+
+  function exhaustions(ctx: ReturnType<typeof createTestCtx>) {
+    return ctx.db
+      .all<{ run_id: string; ticket_id: string; epic_id: string; payload_json: string }>(
+        'SELECT run_id, ticket_id, epic_id, payload_json FROM events WHERE kind = ? ORDER BY seq', EXHAUSTED
+      )
+      .map((row) => ({ runId: row.run_id, ticketId: row.ticket_id, epicId: row.epic_id, payload: JSON.parse(row.payload_json) as unknown }))
+  }
+
+  const exhaust = {
+    reject: (ctx: ReturnType<typeof createTestCtx>, runId: string) => {
+      const claimed = claim(ctx, runId, 1)
+      submitClaim(ctx, claimed)
+      rejectAttempt(ctx, { attemptId: claimed.attempt.id, reasons: ['No tests'] })
+    },
+    fail: (ctx: ReturnType<typeof createTestCtx>, runId: string) => {
+      failAttempt(ctx, { attemptId: claim(ctx, runId, 1).attempt.id, failure: { reason: 'x' } })
+    },
+    abandon: (ctx: ReturnType<typeof createTestCtx>, runId: string) => {
+      const claimed = claim(ctx, runId, 1, { leaseSeconds: 60 })
+      ctx.clock.advanceSeconds(61)
+      reconcileAttempt(ctx, { attemptId: claimed.attempt.id, resolution: 'abandon' })
+    }
+  }
+
+  it.each(Object.entries(exhaust))('records one event once %s uses the last try under continue_independent', (_name, use) => {
+    const ctx = createTestCtx()
+    const { runId, epicId } = startedRun(ctx, { bundle: bundleWith([[1, 2]], [], { retryLimit: 2 }) })
+    use(ctx, runId)
+    expect(exhaustions(ctx)).toEqual([])
+    use(ctx, runId)
+    expect(exhaustions(ctx)).toEqual([{ runId, epicId, ticketId: tid(1), payload: { key: 'DM-1' } }])
+  })
+
+  it.each([
+    ['pause_run', 'paused'],
+    ['fail_run', 'failed']
+  ] as const)('records none when %s leaves the run %s', (onTicketFailure, state) => {
+    const ctx = createTestCtx()
+    const { runId } = startedRun(ctx, { bundle: bundleWith([[1]], [], { retryLimit: 1, onTicketFailure }) })
+    exhaust.fail(ctx, runId)
+    expect(runRow(ctx, runId).state).toBe(state)
+    expect(exhaustions(ctx)).toEqual([])
+  })
+
+  it('records one when pause_run finds the run already paused', () => {
+    const ctx = createTestCtx()
+    const { runId } = startedRun(ctx, { bundle: bundleWith([[1]], [], { retryLimit: 1, onTicketFailure: 'pause_run' }) })
+    const claimed = claim(ctx, runId, 1)
+    ctx.db.run("UPDATE runs SET state = 'paused', pause_reason = 'manual' WHERE id = ?", runId)
+    failAttempt(ctx, { attemptId: claimed.attempt.id, failure: { reason: 'x' } })
+    expect(exhaustions(ctx)).toMatchObject([{ ticketId: tid(1), payload: { key: 'DM-1' } }])
+  })
+})
+
 describe('failure policy — pause_run and fail_run', () => {
   it('pauses the run only once the ticket reaches its limit', () => {
     const ctx = createTestCtx()

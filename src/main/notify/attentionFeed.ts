@@ -69,10 +69,12 @@ function attentionOf(workspace: FeedWorkspace, event: EventView): Attention | nu
   if (kind === ATTENTION_KINDS.runFailed) {
     return { category: 'run_failed', key: `run_failed:${runId}`, title: async () => `Run failed: ${await epicTitle()}` }
   }
+  const exhausted = (ticket: string): Attention =>
+    ({ category: 'retries_exhausted', key: `exhausted:${runId}:${ticket}`, title: async () => `${ticket} used all its attempts: ${await epicTitle()}` })
+  if (kind === ATTENTION_KINDS.ticketExhausted) return exhausted(String(payload['key']))
   const reason = payload['reason']
   if (kind === ATTENTION_KINDS.runPaused && typeof reason === 'string' && reason.startsWith(EXHAUSTED_REASON)) {
-    const ticket = reason.slice(EXHAUSTED_REASON.length)
-    return { category: 'retries_exhausted', key: `exhausted:${runId}:${ticket}`, title: async () => `${ticket} used all its attempts: ${await epicTitle()}` }
+    return exhausted(reason.slice(EXHAUSTED_REASON.length))
   }
   if (kind === ATTENTION_KINDS.card) {
     return {
