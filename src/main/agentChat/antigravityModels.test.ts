@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { goneWithin } from '../../test/goneWithin'
 import { checkModelChoice } from '../agents/modelChoice'
 import { antigravityModelOptions } from '../../shared/agents/models'
 import type { AgentView } from '../../shared/desktop/api'
@@ -213,9 +214,10 @@ describe('a catalog session with odd frames', () => {
 })
 
 describe('catalog session plumbing', () => {
-  it('starts the real agy process under the system temp folder by default', async () => {
+  it('starts the real agy process under the system temp folder by default, and it has ended once the list is answered', async () => {
     const r = fakeRig({ tempRoot: undefined, start: undefined })
     expect(await r.models.catalogModels('antigravity')).toEqual(EXPECTED)
+    expect(await goneWithin(frames(r.log)[0].pid, 0)).toBe(true)
     expect(r.cwds()[0].startsWith(tmpdir())).toBe(true)
     expect(existsSync(r.cwds()[0])).toBe(false)
   })
