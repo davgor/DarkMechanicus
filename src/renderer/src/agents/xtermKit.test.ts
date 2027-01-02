@@ -795,6 +795,38 @@ describe('xtermKit private details as the screen changes', () => {
   })
 })
 
+describe('xtermKit cursor on a covered cell', () => {
+  const LIGHT = { background: '#faf7f1', cursor: '#8a5a1c', cursorAccent: '#faf7f1' }
+
+  it('draws the block cursor’s character in the cursor’s own color while it is on a covered cell, and as the theme says once it has left', async () => {
+    const view = openPrivate()
+    await print('to sam@ex.com ok')
+    expect(terminals[0]!.options.theme).toBe(THEME)
+    await print('\x1b[1;6H')
+    // The theme names no cursor color, so it is xterm's own.
+    expect(terminals[0]!.options.theme).toEqual({ ...THEME, cursor: '#ffffff', cursorAccent: '#ffffff' })
+    view.setTheme({ theme: LIGHT, minimumContrast: 4.5 })
+    expect(terminals[0]!.options.theme).toEqual({ ...LIGHT, cursorAccent: '#8a5a1c' })
+    await print('\x1b[1;1H')
+    expect(terminals[0]!.options.theme).toBe(LIGHT)
+  })
+
+  it('counts a cursor past the last column as on the last, where xterm draws it', async () => {
+    openPrivate()
+    await print(`${'x'.repeat(69)} sam@ex.com`)
+    expect(terminals[0]!.buffer.active.cursorX).toBe(80)
+    expect(terminals[0]!.options.theme).toMatchObject({ cursorAccent: '#ffffff' })
+  })
+
+  it('gives the theme’s cursor back when the mode is turned off with the cursor on a covered cell', async () => {
+    const view = openPrivate()
+    await print('sam@ex.com\x1b[1;2H')
+    expect(terminals[0]!.options.theme).not.toBe(THEME)
+    view.setPrivate(null)
+    expect(terminals[0]!.options.theme).toBe(THEME)
+  })
+})
+
 describe('xtermKit revealing private details', () => {
   it('reveals the clicked detail only, and Esc hides it again without reaching the CLI', async () => {
     openPrivate()
