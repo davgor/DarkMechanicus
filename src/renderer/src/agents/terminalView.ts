@@ -2,6 +2,7 @@
  * What a chat's pane needs of a terminal emulator: xterm in the app (`xtermKit.ts`), a fake in tests, since
  * xterm needs a canvas and layout that jsdom does not have.
  */
+import type { PrivacyContext } from '../../../shared/privacy/privateDetails'
 import type { TerminalTheme } from './terminalTheme'
 
 /** A grid size in whole cells. */
@@ -15,6 +16,9 @@ export interface TerminalViewOptions {
   fontFamily: string
 }
 
+/** Whose details a terminal covers: nobody's (null), or every line while it is `unknown` whose they are. */
+export type TerminalPrivacy = PrivacyContext | 'unknown' | null
+
 /** One terminal emulator mounted in a pane's host element. */
 export interface TerminalView {
   /** Puts what the CLI printed (or main's snapshot of its screen) on the screen. */
@@ -26,6 +30,8 @@ export interface TerminalView {
   onTitleChange(listener: (title: string) => void): () => void
   fit(): TerminalSize | null
   focus(): void
+  /** Covers private details on the screen until they are clicked, or uncovers everything (null). */
+  setPrivate(privacy: TerminalPrivacy): void
   /** Unmounts the emulator and frees what it holds (its WebGL context). */
   dispose(): void
 }

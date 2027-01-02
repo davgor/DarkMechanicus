@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import type { IDisposable, ITerminalOptions } from '@xterm/xterm'
+import { Terminal as HeadlessTerminal } from '@xterm/headless'
+import type { IDecoration, IDecorationOptions, IDisposable, IMarker, ITerminalOptions } from '@xterm/xterm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { FakeTerminalHandle } from '../__mocks__/fakeTerminals'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
+import type { PrivacyContext } from '../../../shared/privacy/privateDetails'
 import type { TerminalSize, TerminalView } from './terminalView'
 import { showTerminal } from './useTerminal'
 import { createXtermKit, type XtermParts } from './xtermKit'
@@ -22,6 +24,35 @@ function addStyle(parent: HTMLElement, who: string): void {
   log.push(`${who} style ${style instanceof HTMLStyleElement ? 'applied' : 'inert'}`)
 }
 
+/** A decoration as the terminal was asked for it. */
+class FakeDecoration {
+  disposed = false
+  private readonly rendered: ((element: HTMLElement) => void)[] = []
+
+  constructor(readonly options: IDecorationOptions) {
+    options.marker.onDispose(() => this.dispose())
+  }
+
+  onRender(listener: (element: HTMLElement) => void): IDisposable {
+    this.rendered.push(listener)
+    return { dispose: () => undefined }
+  }
+
+  /** Draws it, as xterm does on its next frame. */
+  render(): HTMLElement {
+    const element = document.createElement('div')
+    for (const listener of this.rendered) listener(element)
+    return element
+  }
+
+  dispose(): void {
+    this.disposed = true
+  }
+}
+
+/** What xterm measures of a cell in these tests. */
+const CELL = { width: 10, height: 20 }
+
 class FakeXterm {
   cols = 80
   rows = 24
@@ -37,6 +68,14 @@ class FakeXterm {
     },
     registerDcsHandler: (): IDisposable => ({ dispose: () => undefined })
   }
+  /** The real parser and screen buffers, without a renderer. */
+  readonly screen = new HeadlessTerminal({ cols: 80, rows: 24, allowProposedApi: true })
+  readonly buffer = this.screen.buffer
+  readonly onWriteParsed = this.screen.onWriteParsed
+  readonly onScroll = this.screen.onScroll
+  readonly onResize = this.screen.onResize
+  readonly decorations: FakeDecoration[] = []
+  private readonly renders = new Set<() => void>()
   private readonly data = new Set<(data: string) => void>()
   keyHandler: ((event: KeyboardEvent) => boolean) | null = null
 
@@ -53,10 +92,36 @@ class FakeXterm {
     this.element = parent
     log.push('open')
     addStyle(parent, 'viewport')
+    const screen = parent.ownerDocument.createElement('div')
+    screen.className = 'xterm-screen'
+    screen.getBoundingClientRect = () => new DOMRect(0, 0, this.cols * CELL.width, this.rows * CELL.height)
+    parent.append(screen)
   }
 
   write(data: string): void {
     this.written.push(data)
+    this.screen.write(data)
+  }
+
+  onRender(listener: () => void): IDisposable {
+    this.renders.add(listener)
+    return { dispose: () => this.renders.delete(listener) }
+  }
+
+  render(): void {
+    for (const listener of this.renders) listener()
+  }
+
+  registerMarker(offset: number): IMarker {
+    // The headless terminal marks no line of the alternate screen; the one in the app does.
+    const { buffer } = (this.screen as unknown as { _core: { buffer: { ybase: number; y: number; addMarker(line: number): IMarker } } })._core
+    return buffer.addMarker(buffer.ybase + buffer.y + offset)
+  }
+
+  registerDecoration(options: IDecorationOptions): IDecoration {
+    const decoration = new FakeDecoration(options)
+    this.decorations.push(decoration)
+    return decoration as unknown as IDecoration
   }
 
   onData(listener: (data: string) => void): IDisposable {
@@ -331,7 +396,7 @@ describe('xtermKit following the pane’s size', () => {
   function mount(): { pty: FakeTerminalHandle; scheduler: ManualScheduler; resizeHost(size: TerminalSize): void } {
     const pty = new FakeTerminalHandle()
     const scheduler = new ManualScheduler()
-    showTerminal({ element: host, terminal: pty, snapshot: '', kit: createXtermKit(PARTS), scheduler, theme: THEME, onExit: () => undefined })
+    showTerminal({ element: host, terminal: pty, snapshot: '', kit: createXtermKit(PARTS), scheduler, theme: THEME, privacy: null, onExit: () => undefined })
     return {
       pty,
       scheduler,
@@ -436,5 +501,261 @@ describe('xtermKit title', () => {
     stop()
     terminals[0]?.setTitle('later')
     expect(heard).toEqual(['Skitarii · work'])
+  })
+})
+
+const SAM: PrivacyContext = { homeDir: '/Users/sam', userName: 'sam', fullName: 'Sam Vimes' }
+
+/** Prints `data` and waits until the screen shows it and has been swept. */
+async function print(data: string): Promise<void> {
+  terminals[0]!.write(data)
+  await new Promise<void>((done) => terminals[0]!.screen.write('', done))
+  await settled()
+}
+
+const settled = (): Promise<void> => new Promise((done) => setTimeout(done, 0))
+
+/** The covers on the screen now, as the buffer line, first cell and width of each. */
+const covered = (): (number | undefined)[][] =>
+  terminals[0]!.decorations.filter(({ disposed }) => !disposed).map(({ options: { marker, x, width } }) => [marker.line, x, width])
+
+/** Opens a terminal of `cols` by `rows` with private-details mode on for Sam. */
+function openPrivate({ cols, rows }: TerminalSize = { cols: 80, rows: 24 }): TerminalView {
+  const view = create()
+  const terminal = terminals[0]!
+  Object.assign(terminal, { cols, rows })
+  terminal.screen.resize(cols, rows)
+  view.setPrivate(SAM)
+  return view
+}
+
+/** Presses the mouse over a cell of the visible rows; answers whether xterm would have heard of it. */
+function press(column: number, row: number, init: MouseEventInit = {}): boolean {
+  let heard = false
+  const listener = (): void => void (heard = true)
+  const screen = host.querySelector('.xterm-screen')!
+  screen.addEventListener('mousedown', listener)
+  const at = { clientX: (column + 0.5) * CELL.width, clientY: (row + 0.5) * CELL.height }
+  screen.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, ...at, ...init }))
+  screen.removeEventListener('mousedown', listener)
+  return heard
+}
+
+/** Presses a key; answers whether it goes on to the CLI. */
+const key = (name: string, init: KeyboardEventInit = {}, type = 'keydown'): boolean =>
+  terminals[0]!.keyHandler!(new KeyboardEvent(type, { key: name, cancelable: true, ...init }))
+
+describe('xtermKit private details', () => {
+  it('covers the cells of a home path with one opaque top-layer decoration, and keeps it over later renders', async () => {
+    openPrivate()
+    await print('ls /Users/sam/code')
+    terminals[0]!.render()
+    await settled()
+    expect(covered()).toEqual([[0, 3, 15]])
+    expect(terminals[0]!.decorations).toHaveLength(1)
+    const [cover] = terminals[0]!.decorations
+    expect(cover!.options).toMatchObject({ layer: 'top', backgroundColor: '#797165', foregroundColor: '#797165' })
+    expect(cover!.render().style.backgroundColor).toBe('rgb(121, 113, 101)')
+  })
+
+  it('covers with the theme’s --faint color', async () => {
+    document.documentElement.style.setProperty('--faint', '#857a6d')
+    openPrivate()
+    await print('sam@ex.com')
+    document.documentElement.style.removeProperty('--faint')
+    expect(terminals[0]!.decorations[0]!.options.backgroundColor).toBe('#857a6d')
+  })
+
+  it('covers an email, a key and a user name, each with one decoration over its cells', async () => {
+    openPrivate()
+    await print(`mail a@ex.com\r\nkey ghp_${'a1'.repeat(10)}\r\nby sam`)
+    expect(covered()).toEqual([
+      [0, 5, 8],
+      [1, 4, 24],
+      [2, 3, 3]
+    ])
+  })
+
+})
+
+describe('xtermKit private details switched on and off', () => {
+  it('covers what was on the screen before the mode was turned on, and uncovers everything when it is turned off', async () => {
+    const view = create()
+    await print('a@ex.com b@ex.com')
+    expect(covered()).toEqual([])
+    view.setPrivate(SAM)
+    expect(covered()).toEqual([
+      [0, 0, 8],
+      [0, 9, 8]
+    ])
+    view.setPrivate(null)
+    expect(covered()).toEqual([])
+    await print(' c@ex.com')
+    terminals[0]!.render()
+    await settled()
+    expect(covered()).toEqual([])
+  })
+
+  it('uncovers everything when the terminal is disposed', async () => {
+    const view = openPrivate()
+    await print('a@ex.com')
+    view.dispose()
+    expect(covered()).toEqual([])
+  })
+})
+
+describe('xtermKit private details on the rendered screen', () => {
+  it('finds an email with a color change inside it', async () => {
+    openPrivate()
+    await print('to d@\x1b[31mex\x1b[0m.com now')
+    expect(covered()).toEqual([[0, 3, 8]])
+  })
+
+  it('finds a path wrapped over two rows, and covers its part of each', async () => {
+    openPrivate({ cols: 20, rows: 5 })
+    await print('cd /Users/sam/code/project here')
+    expect(covered()).toEqual([
+      [0, 3, 17],
+      [1, 0, 6]
+    ])
+  })
+
+  it('counts cells, not characters: wide and combined characters before a detail', async () => {
+    openPrivate()
+    await print('日本 e\u0301 a@ex.com')
+    expect(covered()).toEqual([[0, 7, 8]])
+  })
+
+  it('covers the whole row when the search gives up', async () => {
+    const view = create()
+    await print('first\r\n\r\nlast one')
+    view.setPrivate({
+      homeDir: '/Users/sam',
+      get userName(): string {
+        throw new RangeError('Maximum call stack size exceeded')
+      }
+    })
+    expect(covered()).toEqual([
+      [0, 0, 5],
+      [2, 0, 8]
+    ])
+  })
+
+  it('covers every row while it is unknown whose details to hide, and only the details once it is known', async () => {
+    const view = create()
+    view.setPrivate('unknown')
+    await print('plain\r\na@ex.com')
+    expect(covered()).toEqual([
+      [0, 0, 5],
+      [1, 0, 8]
+    ])
+    view.setPrivate(SAM)
+    expect(covered()).toEqual([[1, 0, 8]])
+  })
+})
+
+describe('xtermKit private details as the screen changes', () => {
+  it('disposes a cover scrolled out of view, and covers it again when it is scrolled back', async () => {
+    openPrivate({ cols: 40, rows: 3 })
+    await print('a@ex.com\r\n')
+    expect(covered()).toEqual([[0, 0, 8]])
+    await print('1\r\n2\r\n3\r\n')
+    expect(covered()).toEqual([])
+    terminals[0]!.screen.scrollLines(-2)
+    await settled()
+    expect(covered()).toEqual([[0, 0, 8]])
+  })
+
+  it('keeps a cover on its row as rows are added below it', async () => {
+    openPrivate({ cols: 40, rows: 3 })
+    await print('\r\na@ex.com\r\n')
+    const [cover] = terminals[0]!.decorations
+    await print('more\r\n')
+    expect(terminals[0]!.buffer.active.viewportY).toBe(1)
+    expect(covered()).toEqual([[1, 0, 8]])
+    expect(cover!.disposed).toBe(false)
+  })
+
+  it('takes a cover away when the CLI overwrites the detail', async () => {
+    openPrivate()
+    await print('a@ex.com')
+    await print('\r\x1b[2Kdone')
+    expect(covered()).toEqual([])
+  })
+
+  it('covers the alternate screen on its own, and the normal one again after it', async () => {
+    openPrivate()
+    await print('a@ex.com')
+    await print('\x1b[?1049h\x1b[2;1Hxx b@ex.com')
+    expect(covered()).toEqual([[1, 3, 8]])
+    await print('\x1b[?1049l')
+    expect(covered()).toEqual([[0, 0, 8]])
+  })
+})
+
+describe('xtermKit revealing private details', () => {
+  it('reveals the clicked detail only, and Esc hides it again without reaching the CLI', async () => {
+    openPrivate()
+    await print('a@ex.com b@ex.com')
+    log = []
+    expect(press(9, 0)).toBe(false)
+    expect(covered()).toEqual([[0, 0, 8]])
+    expect(log).toEqual(['focus'])
+    await print('\r\nmore')
+    expect(covered()).toEqual([[0, 0, 8]])
+
+    expect(key('Escape')).toBe(false)
+    expect(covered()).toHaveLength(2)
+    expect(terminals[0]!.inputs).toEqual([])
+  })
+
+  it('sends Esc to the CLI when nothing is revealed, before a reveal and after it was hidden', async () => {
+    openPrivate()
+    await print('a@ex.com')
+    expect(key('Escape')).toBe(true)
+    press(0, 0)
+    expect(key('Escape')).toBe(false)
+    expect(key('Escape')).toBe(true)
+  })
+
+  it('hides on a plain Esc press only', async () => {
+    openPrivate()
+    await print('a@ex.com')
+    press(0, 0)
+    expect(key('Escape', {}, 'keyup')).toBe(true)
+    expect(key('Escape', { altKey: true })).toBe(true)
+    expect(key('a')).toBe(true)
+    expect(covered()).toEqual([])
+  })
+
+})
+
+describe('xtermKit clicks on private details', () => {
+  it('reveals every row of a wrapped detail at once', async () => {
+    openPrivate({ cols: 20, rows: 5 })
+    await print('cd /Users/sam/code/project here')
+    press(2, 1)
+    expect(covered()).toEqual([])
+  })
+
+  it('leaves to xterm a click beside a cover, one with another button or with a link’s key, and any while off', async () => {
+    const view = openPrivate()
+    await print('x a@ex.com')
+    expect(press(0, 0)).toBe(true)
+    expect(press(2, 0, { button: 2 })).toBe(true)
+    expect(press(2, 0, { ctrlKey: true })).toBe(true)
+    expect(press(2, 0, { metaKey: true })).toBe(true)
+    expect(covered()).toHaveLength(1)
+    view.setPrivate(null)
+    expect(press(2, 0)).toBe(true)
+  })
+
+  it('forgets what was revealed when the mode is turned off and on', async () => {
+    const view = openPrivate()
+    await print('a@ex.com')
+    press(0, 0)
+    view.setPrivate(null)
+    view.setPrivate(SAM)
+    expect(covered()).toEqual([[0, 0, 8]])
   })
 })

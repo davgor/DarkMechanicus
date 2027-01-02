@@ -2,10 +2,12 @@
  * A terminal emulator for renderer tests: xterm needs a canvas and layout that jsdom lacks. Each view records
  * what was written to it, and the test types into it and resizes the host.
  */
-import type { TerminalKit, TerminalSize, TerminalView, TerminalViewOptions } from '../agents/terminalView'
+import type { TerminalKit, TerminalPrivacy, TerminalSize, TerminalView, TerminalViewOptions } from '../agents/terminalView'
 
 export class FakeTerminalView implements TerminalView {
   readonly written: string[] = []
+  /** Every value passed to `setPrivate`, oldest first, with how many writes came before it. */
+  readonly privacy: { privacy: TerminalPrivacy; writes: number }[] = []
   focused = 0
   disposed = false
   private readonly inputs = new Set<(data: string) => void>()
@@ -43,6 +45,10 @@ export class FakeTerminalView implements TerminalView {
 
   fit(): TerminalSize | null {
     return this.kit.size
+  }
+
+  setPrivate(privacy: TerminalPrivacy): void {
+    this.privacy.push({ privacy, writes: this.written.length })
   }
 
   focus(): void {

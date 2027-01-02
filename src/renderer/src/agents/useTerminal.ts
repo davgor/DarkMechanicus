@@ -16,7 +16,8 @@ import type { TerminalColors } from '../../../shared/agents/terminalColors'
 import { LiveTerminalsContext, type LiveTerminals } from './liveTerminals'
 import { inputChunks } from './terminalInput'
 import { chatTerminalTheme, rootTokens, TERMINAL_FONT_TOKEN, terminalTheme, type TerminalTheme } from './terminalTheme'
-import type { TerminalKit, TerminalSize, TerminalView } from './terminalView'
+import type { TerminalKit, TerminalPrivacy, TerminalSize, TerminalView } from './terminalView'
+import { useTerminalPrivacy } from './useTerminalPrivacy'
 
 /** How long the pane's size must hold still before the grid is fitted again and the PTY resized. */
 const RESIZE_SETTLE_MS = 80
@@ -81,6 +82,8 @@ interface ShowContext {
   scheduler: Scheduler
   /** The colors of the theme the pane shows; the app's palette when absent. */
   theme?: TerminalTheme
+  /** Whose details to cover from the first paint on. */
+  privacy: TerminalPrivacy
   onExit(exit: TerminalExit): void
   /** Called whenever the CLI prints something after the snapshot (not for the snapshot itself). */
   onActivity?(): void
@@ -135,6 +138,7 @@ export function showTerminal(context: ShowContext): Shown {
   const read = rootTokens(element.ownerDocument)
   const view = kit.create(element, { theme: theme ?? terminalTheme(read), fontFamily: read(TERMINAL_FONT_TOKEN) })
   const stopFitting = keepFitted(context, view)
+  view.setPrivate(context.privacy)
   if (snapshot !== '') {
     view.write(snapshot)
   }
@@ -213,13 +217,14 @@ interface StartRequest {
 }
 
 /** The latest Start again of the shown chat (a new object per click, so each one attaches once more), and the click. */
-function useStartAgain(chatId: string): { start: StartRequest | null; startAgain: TerminalModel['startAgain'] } {
+function useStartAgain(chatId: string): { start: StartRequest | null; newSession: boolean; startAgain: TerminalModel['startAgain'] } {
   const [start, setStart] = useState<StartRequest | null>(null)
   if (start !== null && start.chatId !== chatId) {
     setStart(null)
   }
   const startAgain = useCallback((options: { newSession: boolean }) => setStart({ chatId, newSession: options.newSession }), [chatId])
-  return { start: start?.chatId === chatId ? start : null, startAgain }
+  const current = start?.chatId === chatId ? start : null
+  return { start: current, newSession: current?.newSession === true, startAgain }
 }
 
 /** Hands the terminal to the page's registry, which hears its exit while the chat is not shown; without one, the pane owns it. */
@@ -276,12 +281,12 @@ function useOutputActivity(
 export function useTerminal({ folder, chatId, agent, kit, scheduler }: UseTerminalOptions): TerminalModel {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<TerminalView | null>(null)
+  const privacy = useTerminalPrivacy(view)
   const live = useContext(LiveTerminalsContext)
   const [phase, setPhase] = useState<TerminalPhase>(CHECKING)
   const [background, setBackground] = useState<string | null>(null)
   const { working, title, noteActivity, noteTitle, resetActivity } = useOutputActivity(scheduler, agent === 'omp')
-  const { start, startAgain } = useStartAgain(chatId)
-  const newSession = start?.newSession === true
+  const { start, newSession, startAgain } = useStartAgain(chatId)
   useEffect(() => {
     let gone = false
     let shown: Shown | null = null
@@ -303,7 +308,7 @@ export function useTerminal({ folder, chatId, agent, kit, scheduler }: UseTermin
           return
         }
         const { theme, background: frame } = paneTheme(element, agent, omp)
-        shown = showTerminal({ element, ...answer.show, kit, scheduler, theme, onExit: (exit) => setPhase(exitPhase(exit)), onActivity: noteActivity, onTitle: noteTitle })
+        shown = showTerminal({ element, ...answer.show, kit, scheduler, theme, privacy: privacy.current, onExit: (exit) => setPhase(exitPhase(exit)), onActivity: noteActivity, onTitle: noteTitle })
         view.current = shown.view
         setBackground(frame)
         setPhase(RUNNING)
@@ -319,7 +324,7 @@ export function useTerminal({ folder, chatId, agent, kit, scheduler }: UseTermin
       view.current = null
       owned?.close()
     }
-  }, [folder, chatId, agent, kit, scheduler, live, start, newSession, noteActivity, noteTitle, resetActivity])
+  }, [folder, chatId, agent, kit, scheduler, live, privacy, start, newSession, noteActivity, noteTitle, resetActivity])
   const focus = useCallback(() => view.current?.focus(), [])
   return { host, phase, background, working, title, focus, startAgain }
 }

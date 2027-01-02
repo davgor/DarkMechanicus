@@ -14,8 +14,11 @@ import { Terminal } from '@xterm/xterm'
 import type { IDisposable, IParser, ITerminalAddon, ITerminalOptions } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { withInertStyleElements } from './inertStyles'
+import { createTerminalCovers, hidesOnEscape, type CoveredTerminal } from './terminalCovers'
 import { modifiedEnter, type KeyModes } from './terminalKeys'
+import { rootTokens } from './terminalTheme'
 import type { TerminalKit, TerminalSize, TerminalView } from './terminalView'
+import { TERMINAL_COLOR } from '../../../shared/agents/terminalColors'
 import { suppressTerminalQueryResponses } from '../../../shared/agents/terminalQueryResponses'
 
 const FONT_SIZE = 13
@@ -23,9 +26,7 @@ const FONT_SIZE = 13
 type CsiParams = readonly (number | number[])[]
 
 /** What the kit uses of xterm's `Terminal`. */
-interface XtermTerminal {
-  readonly cols: number
-  readonly rows: number
+interface XtermTerminal extends CoveredTerminal {
   loadAddon(addon: ITerminalAddon): void
   open(parent: HTMLElement): void
   write(data: string): void
@@ -34,7 +35,6 @@ interface XtermTerminal {
   attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean): void
   input(data: string, wasUserInput?: boolean): void
   readonly parser: Pick<IParser, 'registerCsiHandler' | 'registerDcsHandler'>
-  focus(): void
   dispose(): void
 }
 
@@ -141,8 +141,14 @@ function keyHandler(terminal: XtermTerminal, modes: KeyModes): (event: KeyboardE
 
 type LinkActivate = (event: MouseEvent, uri: string) => void
 
+/** The color over a private detail: the theme's `--faint`, in the only form xterm takes; any other would cover nothing. */
+function coverColor(doc: Document): string {
+  const faint = rootTokens(doc)('--faint')
+  return TERMINAL_COLOR.test(faint) ? faint : '#797165'
+}
+
 /** The terminal as the pane's view of it. */
-function viewOf(terminal: XtermTerminal, fit: XtermFit): TerminalView {
+function viewOf(terminal: XtermTerminal, fit: XtermFit, covers: ReturnType<typeof createTerminalCovers>): TerminalView {
   return {
     write: (data) => terminal.write(data),
     onInput: (listener) => {
@@ -163,7 +169,11 @@ function viewOf(terminal: XtermTerminal, fit: XtermFit): TerminalView {
       return { cols: terminal.cols, rows: terminal.rows }
     },
     focus: () => terminal.focus(),
-    dispose: () => terminal.dispose()
+    setPrivate: (privacy) => covers.setPrivate(privacy),
+    dispose: () => {
+      covers.dispose()
+      terminal.dispose()
+    }
   }
 }
 
@@ -188,11 +198,12 @@ export function createXtermKit(parts: XtermParts): TerminalKit {
       terminal.loadAddon(fit)
       loadContentAddons(parts, terminal, activate)
       suppressTerminalQueryResponses(terminal.parser)
-      terminal.attachCustomKeyEventHandler(keyHandler(terminal, trackKeyModes(terminal)))
+      const covers = createTerminalCovers(terminal, host, () => coverColor(host.ownerDocument))
+      terminal.attachCustomKeyEventHandler(hidesOnEscape(covers, keyHandler(terminal, trackKeyModes(terminal))))
       // Loaded before `open`, the addon sets its renderer as the terminal opens, so xterm never makes a DOM renderer.
       loadWebgl(parts, terminal, host.ownerDocument)
       withInertStyleElements(host.ownerDocument, () => terminal.open(host))
-      return viewOf(terminal, fit)
+      return viewOf(terminal, fit, covers)
     },
     observeSize: (element, onChange) => {
       const observer = new parts.ResizeObserver(onChange)

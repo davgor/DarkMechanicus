@@ -12,8 +12,9 @@ import type { AgentAuthStatus, AgentId, CommandResult } from '../../../shared/de
 import { errorMessage } from '../api/dm'
 import type { Scheduler } from '../app/scheduler'
 import { useLatest } from '../app/useLatest'
-import type { TerminalKit, TerminalView } from './terminalView'
+import type { TerminalKit, TerminalPrivacy, TerminalView } from './terminalView'
 import { NOT_SHOWN, showTerminal, type Shown } from './useTerminal'
+import { useTerminalPrivacy } from './useTerminalPrivacy'
 
 /** Where the sign-in is: `checking` once the login has ended and the status is being asked. */
 export type SignInPhase =
@@ -58,6 +59,7 @@ interface Place {
   element: HTMLDivElement | null
   kit: TerminalKit
   scheduler: Scheduler
+  privacy: TerminalPrivacy
 }
 
 /** A running sign-in terminal with its element to mount in, or why it cannot be shown. */
@@ -107,6 +109,7 @@ function answerSignIn(result: CommandResult<TerminalAttachment>, showing: Showin
     ...running,
     kit: place.kit,
     scheduler: place.scheduler,
+    privacy: place.privacy,
     // A login main stopped (the agent removed, quit) says why; one that ended on its own is checked.
     onExit: (exit) => (exit.message === null ? checkStatus(place.agent, showing) : showing.setPhase({ state: 'ended', message: exit.message }))
   })
@@ -116,6 +119,7 @@ function answerSignIn(result: CommandResult<TerminalAttachment>, showing: Showin
 export function useSignInTerminal({ agent, kit, scheduler, onStatus, onSignedIn }: UseSignInTerminalOptions): SignInTerminalModel {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<TerminalView | null>(null)
+  const privacy = useTerminalPrivacy(view)
   const [phase, setPhase] = useState<SignInPhase>(STARTING)
   const [attempt, setAttempt] = useState(0)
   const handlers = useLatest({ onStatus, onSignedIn })
@@ -124,7 +128,7 @@ export function useSignInTerminal({ agent, kit, scheduler, onStatus, onSignedIn 
     setPhase(STARTING)
     window.dm.terminals.signIn(agent).then(
       (result) => {
-        answerSignIn(result, showing, { agent, element: host.current, kit, scheduler })
+        answerSignIn(result, showing, { agent, element: host.current, kit, scheduler, privacy: privacy.current })
         if (showing.shown !== null) view.current = showing.shown.view
       },
       (error: unknown) => {
@@ -137,7 +141,7 @@ export function useSignInTerminal({ agent, kit, scheduler, onStatus, onSignedIn 
       view.current = null
       showing.terminal?.close()
     }
-  }, [agent, kit, scheduler, handlers, attempt])
+  }, [agent, kit, scheduler, privacy, handlers, attempt])
   const focus = useCallback(() => view.current?.focus(), [])
   const again = useCallback(() => setAttempt((count) => count + 1), [])
   return { host, phase, focus, again }
