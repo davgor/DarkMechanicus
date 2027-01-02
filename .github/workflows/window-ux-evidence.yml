@@ -78,6 +78,14 @@ jobs:
       - name: What the notification service logged (macOS)
         if: always() && runner.os == 'macOS'
         run: log show --last 8m --style compact --predicate 'process == "usernoted" OR process == "NotificationCenter" OR (process == "Electron" AND subsystem == "com.apple.UserNotifications")' | grep -i electron > out/private-details/usernoted.log || true
+      - name: What the notification platform logged (Windows)
+        if: always() && runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Get-WinEvent -LogName Microsoft-Windows-PushNotification-Platform/Operational -MaxEvents 400 -ErrorAction Continue |
+            Where-Object Message -like '*darkmechanicus*' | Sort-Object TimeCreated |
+            ForEach-Object { '{0:o} {1} {2}' -f $_.TimeCreated, $_.Id, ($_.Message -replace '\s+', ' ') } |
+            Set-Content -Encoding utf8 out/private-details/push-platform.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
