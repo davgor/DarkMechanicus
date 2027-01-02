@@ -244,7 +244,12 @@ describe('a detail that a space runs through, with characters encoded again', ()
     ['a name whose later words start with plain letters', 'José Ángel D%25C3%25ADaz', 'user'],
     ['a folder with a space in its name', '/srv/my people/jos%25C3%25A9/a', 'path'],
     ['a space after a backslash', String.raw`/srv/my people/jos%25C3%25A9/a\ x/b`, 'path'],
-    ['a space after an encoded backslash', '/srv/my people/jos%25C3%25A9/a%5C x/b', 'path']
+    ['a space after an encoded backslash', '/srv/my people/jos%25C3%25A9/a%5C x/b', 'path'],
+    ['a space before a letter encoded once', 'Jos%25C3%25A9 %C3%81ngel D%C3%ADaz', 'user'],
+    ['a space before a letter written as code', String.raw`Jos%25C3%25A9 \u00c1ngel D\u00edaz`, 'user'],
+    ['a space before the sign an encoded space is read as', 'Jos%25C3%25A9 \ue020Ángel Díaz', 'user'],
+    ['two spaces in a row', 'Jos%25C3%25A9  Ángel Díaz', 'user'],
+    ['the old Windows home folder', String.raw`C:\Documents and Settings\jos%25C3%25A9\a`, 'path']
   ])('finds %s whole', (_what, text, kind) => {
     expect(found(`on ${text}`, JOSE)).toEqual([`${kind}:${text}`])
   })
@@ -253,6 +258,10 @@ describe('a detail that a space runs through, with characters encoded again', ()
     const path = '/srv/my people/jos%25C3%25A9/a'
     const words = ' (words) '.repeat(50)
     expect(found(`${path}${words}10.0.0.1${words}${path}`, JOSE)).toEqual([`path:${path}`, 'ip:10.0.0.1', `path:${path}`])
+  })
+
+  it('takes no token before a space for one cut short where the text ends', () => {
+    expect(found(`%25C3%25A9:${ID}.ab (more)`, JOSE)).toEqual([])
   })
 })
 
