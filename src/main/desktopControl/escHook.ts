@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { win32 } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { createInterface } from 'node:readline'
+import type { HeldButton } from './desktopHelper'
 import { shouldKill } from './escDecision'
 
 /** The session-scoped mutex the hook helper holds while desktop control is on (D §4): one owner per desktop. */
@@ -17,12 +18,14 @@ export const DESKTOP_CONTROL_MUTEX = String.raw`Local\DarkMechanicus.DesktopCont
 //   {"type":"key","vk":27,"down":..,"injected":..,"lowerIl":..,"own":..,"kind":..}  every Escape and own-tagged key
 //   {"type":"hb","n":..}  a WM_TIMER on the hook thread: the thread that runs the hook is pumping
 //   {"type":"sent","kind":..,"vk":..,"count":..,"error":..}  it injected a tagged key (count < 2: SendInput's error)
+//   {"type":"released","count":..,"error":..}  it answered `release`: the button is up (count 0: SendInput's error)
 //   {"type":"exit","why":".."}  the hook is removed and the helper is ending
 // It never logs a key other than Escape and its own tagged keys, so the person's typing reaches no log. Own-tagged keys
 // carry dwExtraInfo = 0x444D << 48 | kind << 32 | helper pid (kind 1 = liveness ping on the unassigned VK 0xE8, kind 2
 // = self-test Escape); the hook swallows them, so they reach no window. The pings prove the hook itself is still
 // installed: Windows removes a low-level hook silently when its callback overruns LowLevelHooksTimeout.
-// stdin commands, one per line: `esc` (send a tagged self-test Escape) and `quit`. stdin EOF or the -ParentPid process
+// stdin commands, one per line: `esc` (send a tagged self-test Escape), `release left` or `release right` (let go of a
+// mouse button that a terminated desktop helper left pressed, if it is still down) and `quit`. stdin EOF or the -ParentPid process
 // ending also ends it. On the way out it stops the ping thread before unhooking: a ping sent after the unhook would
 // reach the person's foreground window. The mutex is released last, after the message loop has ended.
 const HOOK_SOURCE = String.raw`
@@ -48,6 +51,7 @@ public static class DmEscHook {
   [DllImport("user32.dll")] static extern UIntPtr SetTimer(IntPtr hWnd, UIntPtr id, uint ms, IntPtr fn);
   [DllImport("user32.dll")] static extern bool PostThreadMessage(uint threadId, uint msg, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
   [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
 
@@ -101,6 +105,20 @@ public static class DmEscHook {
     }
   }
 
+  // Only a button that is still down: the person may have pressed and released it since.
+  static void ReleaseButton(bool left) {
+    uint sent = 1;
+    int error = 0;
+    if ((GetAsyncKeyState(left ? 0x01 : 0x02) & 0x8000) != 0) {
+      INPUT[] inputs = new INPUT[1];
+      inputs[0].u.mi.dwFlags = left ? 0x4u : 0x10u;
+      inputs[0].u.mi.dwExtraInfo = (IntPtr)((MAGIC << 48) | self);
+      sent = SendInput(1, inputs, Marshal.SizeOf(typeof(INPUT)));
+      if (sent != 1) error = Marshal.GetLastWin32Error();
+    }
+    Emit("{\"type\":\"released\",\"count\":" + sent + ",\"error\":" + error + "}");
+  }
+
   public static int Run(int parentPid, uint heartbeatMs, int pingMs) {
     self = (uint)Process.GetCurrentProcess().Id;
     hookThread = GetCurrentThreadId();
@@ -124,6 +142,7 @@ public static class DmEscHook {
       while ((line = Console.In.ReadLine()) != null) {
         line = line.Trim();
         if (line == "esc") Send(2, 0x1B);
+        else if (line == "release left" || line == "release right") ReleaseButton(line == "release left");
         else if (line == "quit") break;
       }
       Quit("stdin-closed");
@@ -172,6 +191,8 @@ const WATCHDOG_TICK_MS = 100
 /** The helper compiles its C# with Add-Type before the hook is installed; a cold, loaded host takes seconds. */
 const READY_TIMEOUT_MS = 30_000
 const STOP_GRACE_MS = 3000
+/** How long a running helper may take to answer `release` before another process has to. */
+const RELEASE_TIMEOUT_MS = 500
 
 type EscKillReason = 'physical-esc' | 'heartbeat-lost' | 'ping-lost' | 'hook-exited'
 
@@ -191,6 +212,7 @@ export type EscHookLine =
   | EscKeyLine
   | { type: 'hb'; n: number }
   | { type: 'sent'; kind: number; vk: number; count: number; error: number }
+  | { type: 'released'; count: number; error: number }
   | { type: 'exit'; why: string }
 
 type Fields = Record<string, unknown>
@@ -202,6 +224,7 @@ const LINE_FIELDS: Record<EscHookLine['type'], Record<string, 'number' | 'boolea
   key: { vk: 'number', down: 'boolean', injected: 'boolean', lowerIl: 'boolean', own: 'boolean', kind: 'number' },
   hb: { n: 'number' },
   sent: { kind: 'number', vk: 'number', count: 'number', error: 'number' },
+  released: { count: 'number', error: 'number' },
   exit: { why: 'string' }
 }
 
@@ -318,6 +341,8 @@ export interface EscHook {
   onLine(listener: (line: EscHookLine) => void): () => void
   /** Asks the helper to inject a tagged Escape, which its hook sees as injected and swallows. */
   selfTestEscape(): void
+  /** Lets go of a mouse button a terminated desktop helper left pressed; false when this helper is gone, silent or refused. */
+  releaseButton(button: HeldButton): Promise<boolean>
   /** A normal stop: no decision; the helper quits (stopped by force after 3 s). */
   stop(): Promise<void>
 }
@@ -375,6 +400,21 @@ class EscHookSession implements EscHook {
 
   selfTestEscape(): void {
     if (this.child.stdin.writable) this.child.stdin.write('esc\n')
+  }
+
+  releaseButton(button: HeldButton): Promise<boolean> {
+    if (!this.running() || !this.child.stdin.writable) return Promise.resolve(false)
+    return new Promise((resolve) => {
+      const settle = (released: boolean): void => {
+        clearTimeout(timer)
+        unsubscribe()
+        resolve(released)
+      }
+      const unsubscribe = this.onLine((line) => { if (line.type === 'released') settle(line.count === 1) })
+      const timer = setTimeout(() => settle(false), RELEASE_TIMEOUT_MS)
+      void this.exited.then(() => settle(false))
+      this.child.stdin.write(`release ${button}\n`)
+    })
   }
 
   async stop(): Promise<void> {

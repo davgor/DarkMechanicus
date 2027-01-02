@@ -80,7 +80,7 @@ export interface AgentChatWiring<T extends TerminalOwners> {
   /**
    * A chat's desktop control changed (`desktopControl.ts`'s push): an end that did not come from the person (D §5.4)
    * notifies `desktop_control` once and becomes the chat's needs-you item; the person's Stop, Escape or quit raise
-   * nothing. The chat's next start clears that item.
+   * nothing. The chat's next start clears that item. Every end pushes again whether the chat may move to another host.
    */
   desktopControl(event: DesktopControlEvent): void
   /** Quit is held while either owner has work under way. */
@@ -222,11 +222,15 @@ export function wireAgentChats<T extends TerminalOwners>({ terminalsFactory, age
   }
 }
 
-/** A start clears the chat's end item; an end not from the person notifies once and becomes its needs-you item. */
-function desktopControlChanged(event: DesktopControlEvent, gui: Pick<AgentChatSessions, 'desktopControlEnded'>,
+/**
+ * A start clears the chat's end item; an end not from the person notifies once and becomes its needs-you item. `off` comes
+ * once the owner is cleared, so every end then also tells the window that the chat may move again.
+ */
+function desktopControlChanged(event: DesktopControlEvent, gui: Pick<AgentChatSessions, 'desktopControlEnded' | 'desktopControlReleased'>,
   notify: (end: { folder: string | null; chatId: string; reason: string }) => void): void {
   const ref = { folder: event.folder, chatId: event.chatId }
   if (event.phase === 'starting') gui.desktopControlEnded({ ...ref, reason: null })
+  if (event.phase === 'off') gui.desktopControlReleased(ref)
   if (event.phase !== 'off' || event.reason === undefined || !desktopEndNeedsPerson(event.reason)) return
   notify({ ...ref, reason: event.reason })
   gui.desktopControlEnded({ ...ref, reason: event.reason })

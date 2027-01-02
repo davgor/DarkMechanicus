@@ -140,6 +140,9 @@ function EpicPane({ shell, EpicView, folder, epicId }: EpicPaneProps): JSX.Eleme
   )
 }
 
+/** The folder has a Forge World manifest, readable or not. */
+const isForgeWorld = (folder: TrackedFolderView): boolean => folder.forgeWorld !== undefined || folder.forgeIssue === true
+
 interface ChatPaneProps {
   shell: ShellModel
   /** The chat's tracked folder; null for a project-less chat. */
@@ -148,13 +151,15 @@ interface ChatPaneProps {
   folderKey: string | null
   /** The tracked folder's name, the composer's context chip; null for a project-less chat. */
   folderName: string | null
+  /** The tracked folder is a Forge World, its manifest readable or not. */
+  forgeWorld?: boolean
   chat: ChatRecord
   scheduler: Scheduler
   terminalKit: TerminalKit
 }
 
 /** The persisted surface owns the pane; a surface command waits for the chats_changed record push. */
-function ChatPane({ shell, folder, folderKey, folderName, chat, scheduler, terminalKit }: ChatPaneProps): JSX.Element {
+function ChatPane({ shell, folder, folderKey, folderName, forgeWorld, chat, scheduler, terminalKit }: ChatPaneProps): JSX.Element {
   const actions = useLatest(shell.actions)
   const threadId = threadLandingFor(shell.landing, chat.id)?.threadId ?? null
   const gui = chat.surface === 'gui'
@@ -169,7 +174,7 @@ function ChatPane({ shell, folder, folderKey, folderName, chat, scheduler, termi
     const modelCatalog = chatModelCatalog(shell.agents.agents.find((agent) => agent.id === chat.agent)?.kind)
     return <AgentChat folder={folder} folderKey={folderKey} chatId={chat.id} agentLabel={cli} agentChip={callsign === undefined ? cli : `${callsign} · ${cli}`}
       context={folderName} scheduler={scheduler} rail="toggle" chat={chat} revealThreadId={threadId} onRevealed={onRevealed} modelCatalog={modelCatalog}
-      browser={window.dm.browser} />
+      forgeWorld={forgeWorld} browser={window.dm.browser} />
   }
   return (
     <TerminalPane
@@ -361,7 +366,7 @@ function MainContent(props: PaneProps): JSX.Element | null {
       return <AgentPage key={view.agent.id} agent={view.agent} agents={shell.agents} />
     case 'chat':
       return <ChatPane key={view.chat.id} shell={shell} folder={view.folder.path} folderKey={view.folder.attachmentKey} folderName={view.folder.name}
-        chat={view.chat} scheduler={props.scheduler} terminalKit={props.terminalKit} />
+        forgeWorld={isForgeWorld(view.folder)} chat={view.chat} scheduler={props.scheduler} terminalKit={props.terminalKit} />
     case 'projectless-chat':
       return <ChatPane key={view.chat.id} shell={shell} folder={null} folderKey={null} folderName={null} chat={view.chat}
         scheduler={props.scheduler} terminalKit={props.terminalKit} />

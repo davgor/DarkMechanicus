@@ -1,10 +1,13 @@
 import { z } from 'zod'
 
 /**
- * The computer operations of the desktop control pipe: what the chat bridge's `computer_*` tools ask of main, and what
- * main answers (`src/main/desktopControl/desktopActions.ts`). Every argument comes from a model, so each is bounded here.
- * The acting chat comes from the caller's grant, never from the request.
+ * The computer operations of the desktop control pipe: what the `computer_*` tools of an Antigravity chat's computer
+ * server ask of main, and what main answers (`src/main/desktopControl/desktopActions.ts`). Every argument comes from a
+ * model, so each is bounded here. The acting chat comes from the caller's grant, never from the request.
  */
+
+/** Makes the chat bridge script (`src/mcp/chatBridge.ts`) the computer server: the computer tools and nothing else. */
+export const COMPUTER_SERVER_ARG = '--computer'
 
 /** The longest edge of a whole-desktop screenshot. */
 export const DESKTOP_IMAGE_MAX_EDGE = 1920

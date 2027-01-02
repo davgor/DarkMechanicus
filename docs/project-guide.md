@@ -160,6 +160,7 @@ npm run spike:claims # multi-process competing-claim stress proof
 - `lint` — `npm run lint`
 - `build` — steps `typecheck` (`npm run typecheck`) and `build` (`npm run build`)
 - `deadcode` — `npm run deadcode`, on a dispatch only (pull requests and `main` pushes run it in `deadcode.yml`)
+- `antigravity-desktop-windows` — on a dispatch only: the built app on a Windows desktop, where an Antigravity chat (the fake agy) takes and stops desktop control. It uploads `verdict.json`, screenshots and logs as the artifact of the same name. It is not a Definition of Done check, but its failure fails the run and `npm run verify:ci`.
 
 Treat `test`, `coverage`, `fireguard`, `lint`, and `build` as the stable CI gate names when configuring required status checks. `npm run coverage` still enforces the same thresholds locally.
 

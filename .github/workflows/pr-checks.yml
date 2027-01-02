@@ -195,14 +195,14 @@ jobs:
       # on changed lines) so a typical PR grades in about 2 minutes, up to 40 shards. Runs no test.
       # The account starts at most CI_RUNNER_LIMIT jobs at once (a quiet run peaked at 40 with 14
       # grading shards queued, run 46181503154): the plan leaves room for the Vitest shards (the same
-      # history plan as shard-plan) plus lint, build, harness-smoke, deadcode on a dispatch and one hand-off job, so no
-      # shard waits a wave.
+      # history plan as shard-plan) plus lint, build, harness-smoke, deadcode and antigravity-desktop-windows on a
+      # dispatch and one hand-off job, so no shard waits a wave.
       - name: Plan grading shards from the diff
         id: plan
         env:
           FIREGUARD_BASE_REF: ${{ steps.scope.outputs.base }}
           CI_RUNNER_LIMIT: '40'
-          OTHER_JOBS: ${{ github.event_name == 'workflow_dispatch' && '5' || '4' }}
+          OTHER_JOBS: ${{ github.event_name == 'workflow_dispatch' && '6' || '4' }}
           GH_TOKEN: ${{ github.token }}
           CI_HISTORY_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -419,6 +419,38 @@ jobs:
         with:
           name: electron-scripts-windows
           path: ${{ runner.temp }}/electron-scripts/
+          if-no-files-found: error
+
+  # Desktop control for an Antigravity chat in the built app on a real Windows desktop, with the fake agy: no account and
+  # no secret. Only a dispatch runs it, and it is no Definition of Done check; its failure still fails the run. The app's
+  # windows are captured at 1440x900, more than the runner's default screen holds. The verdict, screenshots and logs are
+  # uploaded whatever the outcome. The hosted runner misses the 10 ms overlay bound for every host, so it is recorded, not
+  # judged, here; the overlay must still be gone within 150 ms.
+  antigravity-desktop-windows:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Give the runner a 1920x1080 screen
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Take and stop desktop control from an Antigravity chat
+        run: node scripts/e2e-agent-chat.mjs --out "$env:RUNNER_TEMP/antigravity-desktop" --agent antigravity --steps antigravity-desktop-border --overlay-bound-not-judged
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: antigravity-desktop-windows
+          path: ${{ runner.temp }}/antigravity-desktop/
           if-no-files-found: error
 
   # Pull requests and main pushes run deadcode in deadcode.yml; a dispatch runs it here so one run holds every check.

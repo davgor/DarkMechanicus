@@ -8,6 +8,9 @@
 //   tree       {maxElements,maxMs}                         the foreground window's UI Automation elements
 //   click      {x,y,button,count}   scroll {x,y,dx,dy}   drag {x,y,toX,toY}
 //   type       {text}               key {codes:[vk,...]}   held down in order, released in reverse
+//   release    {button:"left"|"right"}                     a button that a terminated helper left pressed
+// A drag writes {"held":"left"|"right"} before it presses the button and {"held":null} once it has released it, so main
+// knows what a helper it terminated left pressed.
 // Every coordinate is a physical pixel of the virtual screen: the process is per-monitor DPI aware. A screenshot leaves
 // in its reply, never through a file. Its input carries dwExtraInfo 0x4448 << 48 ("DH"), which the Escape hook does not
 // take for its own, so the hook sees an injected key and lets it pass.
@@ -44,6 +47,7 @@ public static class DmDesktopHelper {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attribute, out RECT value, int size);
@@ -53,10 +57,12 @@ public static class DmDesktopHelper {
   const uint MOUSEEVENTF_LEFTDOWN = 0x2, MOUSEEVENTF_RIGHTDOWN = 0x8, MOUSEEVENTF_MIDDLEDOWN = 0x20, MOUSEEVENTF_WHEEL = 0x800, MOUSEEVENTF_HWHEEL = 0x1000;
   const int SM_SWAPBUTTON = 23, SM_XVIRTUALSCREEN = 76, SM_YVIRTUALSCREEN = 77, SM_CXVIRTUALSCREEN = 78, SM_CYVIRTUALSCREEN = 79;
   const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, WHEEL_DELTA = 120;
+  const int VK_LBUTTON = 0x01, VK_RBUTTON = 0x02;
   const ushort VK_TAB = 0x09, VK_RETURN = 0x0D;
   const int TYPE_CHUNK = 20, DRAG_STEPS = 12;
   static readonly IntPtr PerMonitorV2 = (IntPtr)(-4);
   static readonly IntPtr OwnTag = (IntPtr)(0x4448L << 48);
+  static StreamWriter output;
 
   sealed class Refusal : Exception {
     public readonly string Code;
@@ -238,15 +244,26 @@ public static class DmDesktopHelper {
     int x = Int(c, "x"), y = Int(c, "y"), toX = Int(c, "toX"), toY = Int(c, "toY");
     uint down = Down("left");
     MoveTo(x, y);
-    Send(new List<INPUT> { Mouse(down, 0) });
+    output.WriteLine(down == MOUSEEVENTF_LEFTDOWN ? "{\"held\":\"left\"}" : "{\"held\":\"right\"}");
+    try { Send(new List<INPUT> { Mouse(down, 0) }); } catch (Refusal) { output.WriteLine("{\"held\":null}"); throw; }
     try {
       for (int step = 1; step <= DRAG_STEPS; step++) {
         Thread.Sleep(10);
         MoveTo(x + (toX - x) * step / DRAG_STEPS, y + (toY - y) * step / DRAG_STEPS);
       }
       Thread.Sleep(30); // A drop target must see the pointer arrive before the release.
-    } finally { Send(new List<INPUT> { Release(down) }); }
+    } finally {
+      Send(new List<INPUT> { Release(down) }); // Refused, the button is still held.
+      output.WriteLine("{\"held\":null}");
+    }
     return AfterMouse();
+  }
+
+  /// Only a button that is still down: the person may have pressed and released it since.
+  static Dictionary<string, object> ReleaseHeld(Dictionary<string, object> c) {
+    bool left = (string)c["button"] == "left";
+    if ((GetAsyncKeyState(left ? VK_LBUTTON : VK_RBUTTON) & 0x8000) != 0) Send(new List<INPUT> { Release(left ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_RIGHTDOWN) });
+    return new Dictionary<string, object>();
   }
 
   /// The keys that share a code with the numeric pad and need the extended flag to mean themselves.
@@ -311,6 +328,7 @@ public static class DmDesktopHelper {
       case "key": return PressKey(c);
       case "scroll": return Scroll(c);
       case "drag": return Drag(c);
+      case "release": return ReleaseHeld(c);
     }
     throw new Refusal("computer_failed");
   }
@@ -341,7 +359,7 @@ public static class DmDesktopHelper {
     reader.IsBackground = true;
     reader.Start();
     // Console.Out would write in the console's code page.
-    StreamWriter output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
+    output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
     output.NewLine = "\n";
     output.AutoFlush = true;
     output.WriteLine("{\"ready\":true}");

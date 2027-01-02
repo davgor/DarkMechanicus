@@ -273,6 +273,24 @@ function antigravityChat(context: Seeded, patch: Pick<AgentChatSnapshot, 'status
   context.agents = [agentView({ kind: 'antigravity' })]
 }
 
+/**
+ * The Antigravity Magos in desktop control's `phase`, as on Windows, the only platform with the toggle. While active its
+ * turn runs, and it has clicked once, which agy asked for and main allowed.
+ */
+function antigravityDesktop(context: Seeded, phase: 'off' | 'active'): void {
+  Object.defineProperty(window.navigator, 'platform', { value: 'Win32', configurable: true })
+  antigravityChat(context, { status: 'idle', mode: 'default' })
+  const at = '2026-12-05T10:00:00.000Z', input = { x: 320, y: 160 }
+  const acted: ChatItem[] = phase === 'off' ? [] : [
+    { kind: 'user_message', id: 'desktop-ask', at, text: 'Open Notepad and type a line.' },
+    { kind: 'approval_request', id: 'approval:click', at, requestId: 'click', category: 'other', tool: 'computer_click', summary: 'MCP Tool computer_click', input },
+    { kind: 'approval_decision', id: 'decision:click', at, requestId: 'click', decision: 'allow_once', decidedBy: 'desktop_control' },
+    { kind: 'tool_call', id: 'tool:click', at, name: 'computer_click', status: 'completed', input, resultSummary: 'Done. In front: "Untitled - Notepad" ("notepad").' }
+  ]
+  snapshot(context, { ...scenarios.empty.snapshot, items: [...ANTIGRAVITY_ITEMS, ...acted], model: 'gemini-4-neon', thinking: 'high',
+    modes: ['default', 'accept-edits', 'auto', 'plan'], status: phase === 'off' ? 'idle' : 'busy', mode: 'default', desktopControl: phase })
+}
+
 /** The move's refusal while a turn runs (`AgentChatSessions.moveRefusal`), as the snapshot reports it. */
 const BUSY_MOVE_REASON = 'Finish or stop the current turn first'
 
@@ -2717,6 +2735,26 @@ const STATES: Record<string, StateDef> = {
       await until(() => $('.at-desktop-lock'), 'the lock on the root row')
     }
   },
+  // DM-1249: an Antigravity Magos's header with desktop control Off, and On with a computer tool call desktop control allowed.
+  'desktop-antigravity-off': {
+    mount: 'epic',
+    seed: (context) => antigravityDesktop(context, 'off'),
+    reach: async () => {
+      await openAgentTab()
+      await chatLoaded()
+      await until(() => desktopToggle(), 'the Desktop control: Off toggle')
+    }
+  },
+  'desktop-antigravity-on': {
+    mount: 'epic',
+    seed: (context) => antigravityDesktop(context, 'active'),
+    reach: async () => {
+      await openAgentTab()
+      await chatLoaded()
+      await until(() => $('.agent-chat-desktop-badge'), 'the Desktop control on badge')
+      await until(() => (document.body.textContent ?? '').includes('Allowed by desktop control') ? document.body : null, 'the call desktop control allowed')
+    }
+  },
   // The run's Magos as a Skitarii chat in the epic Agent tab: its model menu open upward with More models expanded,
   // bounded inside the scrolling stage above the chip.
   'model-picker-epic': {
@@ -4006,6 +4044,7 @@ const SIZED_STATES: Record<string, true> = {
   'codex-model-picker': true, 'codex-model-chosen': true, 'codex-transcript': true, 'codex-approval': true, 'codex-question': true,
   'summoned-agent-tree': true, 'summoned-agent-open': true,
   'desktop-header-off': true, 'desktop-header-starting': true, 'desktop-header-on': true, 'desktop-header-ended': true, 'desktop-tree-lock': true,
+  'desktop-antigravity-off': true, 'desktop-antigravity-on': true,
   'desktop-locked-checkpoint': true, 'desktop-locked-kanban': true, 'desktop-locked-origin': true, 'desktop-locked-elsewhere': true
 }
 

@@ -15,11 +15,12 @@ const MODES: readonly { mode: ChatPermissionMode; label: string; hint?: string }
 ]
 const LABELS = Object.fromEntries(MODES.map((entry) => [entry.mode, entry.label])) as Record<ChatPermissionMode, string>
 const RELAUNCH_REASON = 'Restarts the chat: wait until it is idle'
+const CONTROL_REASON = 'Restarts the chat: stop desktop control first'
 const MEMBER_REASON = 'Restarts the chat, which would end its service in the cult'
 
 interface ModeChipProps {
-  /** The chat's mode and the modes its live session offers (`AgentChatSnapshot`), and whether it is busy, waiting on a prompt or has turns queued. */
-  state: Pick<AgentChatState, 'mode' | 'modes' | 'status' | 'pending' | 'queued'>
+  /** The chat's mode and the modes its live session offers (`AgentChatSnapshot`), and whether it is busy, waiting on a prompt, has turns queued or controls the desktop. */
+  state: Pick<AgentChatState, 'mode' | 'modes' | 'status' | 'pending' | 'queued' | 'desktopControl'>
   /** Switches the chat's permission mode (`agentChat:setMode`). */
   choose(mode: ChatPermissionMode): Promise<CommandResult<unknown>>
   /** Whether the chat is a cult run's member, which a restart would end. */
@@ -33,20 +34,21 @@ function listed(state: ModeChipProps['state']): typeof MODES {
 
 /**
  * Why the chat cannot switch to `to` now; null when it can. To or from unattended is agy's skip-permissions flag on argv:
- * the chat restarts, so it must be idle with nothing pending or queued, and never a cult member.
+ * the chat restarts, so it must be idle with nothing pending or queued, not control the desktop, and never be a cult member.
  */
 function refusal({ state, cultMember }: Pick<ModeChipProps, 'state' | 'cultMember'>, to: ChatPermissionMode): string | null {
   const relaunch = to !== state.mode && (to === 'unattended' || state.mode === 'unattended')
   if (!relaunch) return null
   if (cultMember === true) return MEMBER_REASON
+  if ((state.desktopControl ?? 'off') !== 'off') return CONTROL_REASON
   return state.status === 'busy' || state.pending !== null || state.queued > 0 ? RELAUNCH_REASON : null
 }
 
 /**
  * An Antigravity chat's permission mode chip in the composer footer, left of the model chip: `Auto`, `Ask`,
  * `Accept edits`, `Plan` or `Unattended`. It opens an upward menu; a change that restarts the chat (to or from
- * Unattended) is disabled with its reason while the chat is busy or has a prompt or queued turn, and always for a cult
- * member.
+ * Unattended) is disabled with its reason while the chat is busy, has a prompt or queued turn or controls the desktop, and
+ * always for a cult member.
  */
 export function ModeChip({ state, choose, cultMember }: ModeChipProps): JSX.Element {
   const [open, setOpen] = useState(false)

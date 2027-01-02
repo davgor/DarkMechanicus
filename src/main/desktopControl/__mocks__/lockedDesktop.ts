@@ -23,6 +23,7 @@ function scratchOwnerDir(): { dir: string; remove: () => void } {
 
 /** The overlay windows, for instances whose border this mock never shows. */
 const NO_OVERLAY = { open: () => {}, close: () => {} }
+const NO_HELPER = (): never => { throw new Error('No Antigravity chat takes control in this mock') }
 
 interface ProbeStream extends MutexProbe { report(state: MutexState): void }
 
@@ -52,7 +53,7 @@ export function heldElsewhere() {
   probe.report('held')
   const control = createDesktopControl<typeof SENDER>({
     platform: 'win32', userData: join(owners.dir, 'b'), store: { getChat: () => null }, agentFor: () => null, sessions: IDLE_SESSIONS,
-    machine, overlay: NO_OVERLAY, confirm: async () => false, push: () => {}
+    machine, overlay: NO_OVERLAY, startHelper: NO_HELPER, confirm: async () => false, push: () => {}
   })
   return {
     control,
@@ -84,14 +85,15 @@ export async function ownedHere() {
     start: async () => { launched = true; return {} },
     isRunning: () => running,
     pidOf: () => 4242,
+    generationOf: () => 1,
     ompRequest: async (_ref: unknown, type: string) => type === 'computer_status' ? { output: 'Computer use: enabled' } : { systemPrompt: COMPUTER_PRELUDE_MARKER }
   } as unknown as AgentChatSessions
   const machine = createMachineOwner({ userData: join(owners.dir, 'a'), ownerDir: owners.dir, startProbe: () => probe,
-    startHook: async () => ({ pid: 4243, onLine: () => () => {}, selfTestEscape: () => {}, stop: async () => {} }) })
+    startHook: async () => ({ pid: 4243, onLine: () => () => {}, selfTestEscape: () => {}, releaseButton: async () => false, stop: async () => {} }) })
   probe.report('free')
   const control = createDesktopControl<typeof SENDER>({
     platform: 'win32', userData: join(owners.dir, 'a'), store: { getChat: () => OWNER_CHAT }, agentFor: () => builtInAgent('omp'), sessions,
-    machine, overlay: NO_OVERLAY, confirm: async () => true, push: () => {}
+    machine, overlay: NO_OVERLAY, startHelper: NO_HELPER, confirm: async () => true, push: () => {}
   })
   const state = await control.set(SENDER, OWNER_CHAT, true)
   if (state.phase !== 'active') throw new Error(`Desktop control did not start: ${JSON.stringify(state)}`)

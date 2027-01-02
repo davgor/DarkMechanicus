@@ -870,6 +870,15 @@ describe("desktop control's computer_status request", () => {
     expect(h.events).toEqual([])
   })
 
+  it('sends /session info the same way and answers every line it printed', () => {
+    const h = initialized(), text = 'Session: s1\nComputer use: enabled\nComputer prelude: active'
+    expect(h.send({ type: 'session_info', id: 'info_1' })).toEqual(['{"type":"prompt","id":"info_1","message":"/session info"}'])
+    h.feed({ type: 'command_output', text })
+    h.feed({ id: 'info_1', type: 'response', command: 'prompt', success: true, data: { agentInvoked: false } })
+    expect(h.internalEvents).toEqual([{ type: 'command_result', id: 'info_1', ok: true, data: { output: text } }])
+    expect([h.events, h.items(), h.state.inFlight]).toEqual([[], [], false])
+  })
+
   it('answers a null output when OMP printed none, and stays quiet about command output nobody asked for', () => {
     const h = initialized()
     expect(h.feed({ type: 'command_output', text: 'Computer use: enabled' })).toEqual([])

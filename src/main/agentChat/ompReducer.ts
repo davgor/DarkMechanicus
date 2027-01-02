@@ -362,7 +362,7 @@ export class OmpReducer {
   /**
    * Main's own request: its reply (or failure) goes only to the caller awaiting it, never into the transcript. A
    * `get_state` reply also updates the session's model, thinking level and session ids as the start's does. A
-   * `computer_status` reply (a `prompt` acknowledgement) carries the `command_output` line OMP printed for it.
+   * slash command's reply (a `prompt` acknowledgement) carries the `command_output` text OMP printed for it.
    */
   commandResult(id: string, command: { type: string; output?: string }, frame: ObjectValue): void {
     const ok = frame.success === true && frame.command === command.type
@@ -370,7 +370,7 @@ export class OmpReducer {
     const data = command.type === 'prompt' ? { output: command.output ?? null } : frame.data
     this.internalEvents.push({ type: 'command_result', id, ok, data: ok ? data : undefined })
   }
-  /** A slash command's printed answer, kept on main's own awaiting `computer_status` request; any other stays quiet. */
+  /** A slash command's printed answer, kept on main's own awaiting request; any other stays quiet. */
   commandOutput(frame: ObjectValue): void {
     for (const command of this.state.commands.values()) {
       if (command.awaited && command.type === 'prompt' && command.output === undefined) { command.output = string(frame.text); return }
@@ -464,12 +464,13 @@ export class OmpReducer {
     if (step.done) this.state.ask = null
     return step.frame
   }
-  /** Each command's wire frame; the subagent tail and main's own requests other than `computer_status` go out as typed. */
+  /** Each command's wire frame; the subagent tail and main's own requests other than slash commands go out as typed. */
   command(command: OmpCommand): ObjectValue | null {
     switch (command.type) {
       case 'send': return this.send(command)
       case 'interrupt': return { type: 'abort', id: command.id }
       case 'computer_status': return { type: 'prompt', id: command.id, message: '/computer status' }
+      case 'session_info': return { type: 'prompt', id: command.id, message: '/session info' }
       case 'answer': return this.answer(command)
       default: return { ...command }
     }

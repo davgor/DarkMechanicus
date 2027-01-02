@@ -26,9 +26,8 @@ const WINDOW_MAX_EDGE = 8000
 const TREE_MAX_MS = 5000
 
 interface DesktopActionsDeps {
-  control: Pick<DesktopControl<unknown>, 'owner'>
-  /** The running helper of the chat that holds control, one per time control is turned on; null when there is none. */
-  helper: () => DesktopHelper | null
+  /** The owner, and its running helper: one per time control is turned on; null when there is none. */
+  control: Pick<DesktopControl<unknown>, 'owner' | 'helper'>
   sessions: Pick<AgentChatSessions, 'addComputerScreen'>
 }
 
@@ -80,13 +79,13 @@ async function point(ask: Ask, frame: Frame, { op, args }: PointOperation): Prom
   return { acted: true, ...await ask('click', { ...at, button: args.button ?? 'left', count: args.count ?? 1 }) }
 }
 
-export function createDesktopActions({ control, helper, sessions }: DesktopActionsDeps): NamingDispatcher {
+export function createDesktopActions({ control, sessions }: DesktopActionsDeps): NamingDispatcher {
   /** By helper, so a new turn of control starts without a screenshot. */
   const frames = new WeakMap<DesktopHelper, Frame>()
 
   /** The caller's helper, if the caller may act now. */
   const acting = ({ binding }: NamingOperationContext): DesktopHelper => {
-    const owner = control.owner(), running = helper()
+    const owner = control.owner(), running = control.helper()
     if (owner === null || owner.chatId !== binding.chatId || owner.folder !== binding.folder || owner.phase !== 'active' || running === null) {
       throw new NamingControlError('computer_off')
     }

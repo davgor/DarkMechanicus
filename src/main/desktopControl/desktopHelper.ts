@@ -18,6 +18,9 @@ const READY_TIMEOUT_MS = 30_000
 export interface ScreenRect { x: number; y: number; width: number; height: number }
 interface InFront { window: { title: string; process: string } | null }
 
+/** A physical mouse button, whatever the person has set it up to do. */
+export type HeldButton = 'left' | 'right'
+
 /** Each command's arguments and the data of its reply. */
 interface HelperCalls {
   screenshot: {
@@ -32,27 +35,36 @@ interface HelperCalls {
   key: { args: { codes: number[] }; data: InFront }
   scroll: { args: { x: number; y: number; dx: number; dy: number }; data: InFront }
   drag: { args: { x: number; y: number; toX: number; toY: number }; data: InFront }
+  /** Lets go of a button that a helper terminated in the middle of a drag left pressed; nothing when it is already up. */
+  release: { args: { button: HeldButton }; data: Record<string, never> }
 }
 
 export interface DesktopHelper {
   readonly pid: number
+  /** Resolves once it takes requests; rejects, leaving no process, when it cannot start. */
+  readonly ready: Promise<void>
   /** Sends one command; rejects with a `NamingControlError`, `computer_off` once the process has ended. */
   request<C extends keyof HelperCalls>(cmd: C, args: HelperCalls[C]['args']): Promise<HelperCalls[C]['data']>
   /** Tells `listener` once when the process ends, however it ended; the returned function stops that. */
   onExit(listener: () => void): () => void
-  /** Ends the process at once, in the middle of an action too; resolves once it has exited. */
-  terminate(): Promise<void>
+  /**
+   * Ends the process at once, in the middle of an action too. Resolves once it has exited and can send no more input,
+   * with the mouse button a drag had pressed and not released: it stays pressed until another process releases it.
+   */
+  terminate(): Promise<HeldButton | null>
 }
 
 interface Pending { resolve(data: unknown): void; reject(error: Error): void }
+type HelperMessage = { ready: true } | { held: HeldButton | null } | HelperReply
 type HelperReply = { id: number; ok: true; data: unknown } | { id: number; ok: false; code: 'no_window' | 'desktop_blocked' | 'computer_failed' }
 
 class HelperProcess implements DesktopHelper {
   readonly pid: number
-  readonly ready: Promise<DesktopHelper>
+  readonly ready: Promise<void>
   private readonly pending = new Map<number, Pending>()
   private readonly listeners = new Set<() => void>()
-  private readonly exited: Promise<void>
+  private readonly exited: Promise<HeldButton | null>
+  private held: HeldButton | null = null
   private ended = false
   private nextId = 1
 
@@ -68,18 +80,23 @@ class HelperProcess implements DesktopHelper {
       }, READY_TIMEOUT_MS)
       const settled = (): void => clearTimeout(timer)
       createInterface({ input: child.stdout }).on('line', (line) => {
-        let message: { ready: true } | HelperReply
+        let message: HelperMessage
         // Terminated in the middle of a reply: its exit answers the request.
         try { message = JSON.parse(line) as typeof message } catch { return }
-        if ('ready' in message) { settled(); resolve(this) } else this.settle(message)
+        if ('ready' in message) { settled(); resolve() } else if ('held' in message) this.held = message.held
+        else this.settle(message)
       })
       child.once('error', (error) => { settled(); reject(error) })
       // `close` follows the exit once stderr is read, so a failed start says why.
       child.once('close', (code) => { settled(); reject(new Error(`The desktop helper ended before it was ready (exit ${code}): ${stderr.trim()}`)) })
     })
+    // A start that failed is told through `onExit` too, so nobody has to await it.
+    this.ready.catch(() => undefined)
     this.exited = new Promise((resolve) => {
-      child.once('exit', () => { this.end(); resolve() })
-      child.once('error', () => { if (child.pid === undefined) { this.end(); resolve() } })
+      child.once('exit', () => this.end())
+      // `close` follows once all it wrote is read: only then is it known whether it held a button.
+      child.once('close', () => resolve(this.held))
+      child.once('error', () => { if (child.pid === undefined) { this.end(); resolve(null) } })
     })
   }
 
@@ -97,7 +114,7 @@ class HelperProcess implements DesktopHelper {
     return () => { this.listeners.delete(listener) }
   }
 
-  terminate(): Promise<void> {
+  terminate(): Promise<HeldButton | null> {
     this.ended = true
     this.child.kill('SIGKILL')
     return this.exited
@@ -124,12 +141,12 @@ function spawnHost(): ChildProcessWithoutNullStreams {
 }
 
 /**
- * Starts the helper and resolves once it takes requests; rejects, leaving no process, when it cannot start. Windows
- * only: `spawnHelper` is a test's stand-in for its PowerShell host.
+ * Starts the helper, which takes requests once it is `ready`; it can be terminated before that. Windows only:
+ * `spawnHelper` is a test's stand-in for its PowerShell host.
  */
-export function startDesktopHelper(spawnHelper: () => ChildProcessWithoutNullStreams = spawnHost): Promise<DesktopHelper> {
+export function startDesktopHelper(spawnHelper: () => ChildProcessWithoutNullStreams = spawnHost): DesktopHelper {
   const child = spawnHelper()
   const helper = new HelperProcess(child)
   child.stdin.write(assemblyFrame(__DM_DESKTOP_HELPER_ASSEMBLY__))
-  return helper.ready
+  return helper
 }

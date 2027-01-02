@@ -1026,6 +1026,28 @@ describe('acp bridge tool names', () => {
     expect(tool(h)).toMatchObject({ name, input })
   })
 
+  const computerCall = (server: string) => ({ title: 'MCP Tool computer_click', kind: 'execute', rawInput: { Arguments: { x: 1, y: 2 }, ServerName: server, ToolName: 'computer_click' } })
+
+  it('stores a call of this launch\'s computer server under the bare tool name, and one of an earlier launch\'s whole', () => {
+    const h = READY()
+    h.state.session = { ...SESSION, computerServer: 'dm_computer_2b' }
+    call(h, computerCall('dm_computer_2b'))
+    expect(tool(h)).toMatchObject({ name: 'computer_click', input: { x: 1, y: 2 } })
+    const old = READY()
+    old.state.session = { ...SESSION, computerServer: 'dm_computer_2b' }
+    call(old, { ...computerCall('dm_computer_1a'), status: 'failed', content: [{ type: 'content', content: { type: 'text', text: 'tool computer_click is not enabled for server dm_computer_1a' } }] })
+    expect(old.items()).toMatchObject([{ kind: 'tool_call', name: 'MCP Tool computer_click', status: 'failed', input: { ServerName: 'dm_computer_1a', ToolName: 'computer_click' },
+      resultSummary: 'tool computer_click is not enabled for server dm_computer_1a' }])
+  })
+
+  it.each(['darkmechanicus', 'other'])('shows the person the server of a computer call asked for on %s', server => {
+    const h = READY()
+    h.feed({ jsonrpc: '2.0', id: '1', method: 'session/request_permission', params: { sessionId: 'S', toolCall: { toolCallId: 'm', status: 'pending', ...computerCall(server) },
+      options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } })
+    const [held] = [...h.state.pending.values()]
+    expect(held!.prompt).toMatchObject({ kind: 'approval', tool: { input: { ServerName: server, ToolName: 'computer_click', Arguments: '{"x":1,"y":2}' } } })
+  })
+
   it('leaves another server\'s MCP tool alone', () => {
     const h = READY()
     call(h, { title: 'call_mcp_tool', kind: 'other', rawInput: { server_name: 'other', tool_name: 'dm_call' } })

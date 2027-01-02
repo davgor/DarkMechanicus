@@ -2,15 +2,15 @@
  * How an ended desktop control reads (design D §5.2, §5.4), shared by main's notification and needs-you item and the
  * chat header's Ended line. The reasons are main's `DesktopControlEndReason`s. The person's own acts (Stop, stopping,
  * deleting or untracking the chat, removing its agent, quitting the app, a physical Escape) are theirs to know about;
- * every other end is fail-closed or external (hook helper gone, a lost heartbeat or ping, the overlay lost, the OMP
- * process exiting, a failed launch or `/computer status` not confirming) and needs the person.
+ * every other end is fail-closed or external (hook or desktop helper gone, a lost heartbeat or ping, the overlay lost, the
+ * agent process exiting, a failed launch or `/computer status` not confirming) and needs the person.
  */
 
 /** Ends the person caused: they raise no notification and no needs-you item. */
 export const PERSON_DESKTOP_ENDS = ['stop', 'chat-stop', 'chat-delete', 'untrack', 'agent-removed', 'quit', 'physical-esc'] as const
 
 /** Fail-closed or external ends: each raises one notification and one needs-you item. */
-export const FAIL_CLOSED_DESKTOP_ENDS = ['omp-exited', 'heartbeat-lost', 'ping-lost', 'hook-exited', 'overlay-lost', 'status-unconfirmed', 'launch-failed'] as const
+export const FAIL_CLOSED_DESKTOP_ENDS = ['omp-exited', 'helper-exited', 'heartbeat-lost', 'ping-lost', 'hook-exited', 'overlay-lost', 'status-unconfirmed', 'launch-failed'] as const
 
 const PERSON_ENDS: ReadonlySet<string> = new Set(PERSON_DESKTOP_ENDS)
 
@@ -23,6 +23,7 @@ const END_TEXT: Readonly<Record<(typeof PERSON_DESKTOP_ENDS)[number] | (typeof F
   'quit': 'the app quit',
   'physical-esc': 'Escape pressed',
   'omp-exited': 'the agent process exited',
+  'helper-exited': 'the desktop helper exited',
   'heartbeat-lost': 'the Escape hook stopped answering',
   'ping-lost': 'the Escape hook lost contact',
   'hook-exited': 'the Escape hook exited',

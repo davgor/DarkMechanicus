@@ -12,6 +12,7 @@ import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
 import { AgentMailContext, createAgentMailStore } from '../agents/useAgentMail'
 import { AgentChat } from './AgentChat'
+import type { RailChat } from './ChatAgentsRail'
 import { agentChatScenarios } from './__mocks__/agentChatScenario'
 
 const ref = { folder: null, chatId: 'fixture-chat' }
@@ -796,11 +797,12 @@ describe('an Antigravity chat: modes that restart the chat', () => {
 })
 
 /** A chat on Windows (the toggle's platform), with its desktop control in the snapshot and pushes of main's phases. */
-async function open(options: { modelCatalog?: 'omp' | 'codex'; phase?: 'off' | 'active'; watchOnly?: boolean } = {}) {
+async function open(options: { modelCatalog?: 'omp' | 'codex' | 'antigravity'; phase?: 'off' | 'active'; watchOnly?: boolean; folder?: string; chat?: RailChat } = {}) {
   const api = new FakeAgentChat()
   const scheduler = new ManualScheduler()
   api.snapshotResult = { ok: true, data: { ...agentChatScenarios.empty.snapshot, desktopControl: options.phase ?? 'off' } }
-  render(<AgentChat {...ref} agentLabel="Skitarii" api={api} scheduler={scheduler}
+  render(<AgentChat {...ref} {...(options.folder === undefined ? {} : { folder: options.folder })} {...(options.chat === undefined ? {} : { chat: options.chat })}
+    agentLabel="Skitarii" api={api} scheduler={scheduler}
     {...(options.modelCatalog === undefined ? {} : { modelCatalog: options.modelCatalog })} {...(options.watchOnly ? { watchOnly: true } : {})} />)
   await settle()
   const push = (event: { phase: 'off' | 'starting' | 'active' | 'ending'; reason?: string; overlayClosedMs?: number; treeExitedMs?: number }): void => {
@@ -847,6 +849,40 @@ describe('desktop control toggle in the header (DM-1165)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Desktop control: Off' }))
     await settle()
     expect(api.callsOf('setDesktopControl')).toEqual([[{ ...ref, on: true }]])
+  })
+})
+
+describe('desktop control in an Antigravity chat\'s header (DM-1249)', () => {
+  beforeEach(onWindows)
+  afterEach(() => { offWindows(); vi.unstubAllGlobals() })
+
+  it('offers it for an Antigravity chat of a folder, and not for a summoned chat, a cult member, a project-less chat or off Windows', async () => {
+    const dm = new FakeDm()
+    vi.stubGlobal('dm', dm)
+    const offered = () => screen.queryByRole('button', { name: 'Desktop control: Off' }) !== null
+    const antigravity = { modelCatalog: 'antigravity', folder: 'C:\\repo' } as const
+    await open(antigravity)
+    expect(offered()).toBe(true)
+    for (const hidden of [
+      { ...antigravity, chat: { role: 'worker', parentChatId: 'parent' } }, { ...antigravity, chat: { role: 'orchestrator', cultRunId: 'cult' } },
+      { ...antigravity, watchOnly: true }, { modelCatalog: 'antigravity' }
+    ] as const) {
+      cleanup()
+      await open(hidden)
+      expect(offered()).toBe(false)
+    }
+    cleanup()
+    Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel', configurable: true })
+    await open(antigravity)
+    expect(offered()).toBe(false)
+  })
+
+  it('shows the badge and Stop for an Antigravity chat that controls the desktop', async () => {
+    const { api } = await open({ modelCatalog: 'antigravity', folder: 'C:\\repo', phase: 'active' })
+    expect(within(header()).getByText('Desktop control on')).toBeTruthy()
+    fireEvent.click(within(header()).getByRole('button', { name: 'Stop desktop control' }))
+    await settle()
+    expect(api.callsOf('setDesktopControl')).toEqual([[{ ...ref, folder: 'C:\\repo', on: false }]])
   })
 })
 

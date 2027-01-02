@@ -2,9 +2,10 @@
 export function createSession(): string
 export function knownSession(sessionId: string | undefined): boolean
 export function recordInput(sessionId: string, text: string): number
-export function serverNamed(
-  name: string, sessionServers?: readonly { name: string; command: string; args?: readonly string[]; env?: readonly { name: string; value: string }[] }[]
-): NonNullable<typeof sessionServers>[number] | undefined
+export function startedServers(
+  sessionServers?: readonly { name: string; command: string; args?: readonly string[]; env?: readonly { name: string; value: string }[] }[]
+): NonNullable<typeof sessionServers>[number][]
+export function serverNamed(name: string, sessionServers?: Parameters<typeof startedServers>[0]): ReturnType<typeof startedServers>[number] | undefined
 export function mcpCommand(argv: readonly string[]): { output: string; code: number }
 export function mcpCall(
   server: ReturnType<typeof serverNamed>, tool: string, args: Record<string, unknown>

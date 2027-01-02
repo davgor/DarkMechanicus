@@ -3,18 +3,31 @@ import type { AgentChatApi, DesktopControlPhase, DesktopControlState } from '../
 import { desktopEndReason } from '../../../shared/agents/desktopControlEnd'
 import type { ChatModelCatalog } from '../../../shared/agents/models'
 import type { CommandResult } from '../../../shared/desktop/api'
+import type { RailChat } from './ChatAgentsRail'
 import { noteDesktopControl } from './useDesktopControlOwners'
 import type { DesktopEnd } from './agentChatModel'
 
+/** The hosts whose chats can control the desktop. */
+type DesktopHost = Extract<ChatModelCatalog, 'omp' | 'antigravity'>
+
 /**
- * A chat header's desktop control: only a Skitarii (OMP) GUI chat has one, and only on Windows (design D §3.1) one the
- * person steers may enable it; a watch-only chat may still Stop it. The chat's phase also reaches the agent trees
+ * The host a chat could control the desktop on, or null: a Skitarii (OMP) chat, or an Antigravity chat of a folder other
+ * than a Forge World (`forgeWorld`) that was not summoned and is no cult member. Main decides (`desktopControl.ts`); this only hides what it would refuse.
+ */
+export function desktopHost(catalog: ChatModelCatalog | null | undefined, folder: string | null, chat: RailChat, forgeWorld = false): DesktopHost | null {
+  if (catalog === 'omp') return catalog
+  return catalog === 'antigravity' && folder !== null && !forgeWorld && chat.parentChatId === undefined && chat.cultRunId === undefined ? catalog : null
+}
+
+/**
+ * A chat header's desktop control: only a GUI chat with a `host` for it has one, and only on Windows (design D §3.1) one
+ * the person steers may enable it; a watch-only chat may still Stop it. The chat's phase also reaches the agent trees
  * mounted elsewhere, so a tree learns an owner from this chat's snapshot as well as from main's pushes.
  */
-export function ChatDesktopControl({ api = window.dm.agentChat, chatId, catalog, watchOnly, phase, ended, set }: {
+export function ChatDesktopControl({ api = window.dm.agentChat, chatId, host, watchOnly, phase, ended, set }: {
   api: AgentChatApi | undefined
   chatId: string
-  catalog: ChatModelCatalog | null | undefined
+  host: DesktopHost | null
   watchOnly: boolean
   /** The chat's phase from its snapshot or main's pushes; undefined before it is read. */
   phase: DesktopControlPhase | undefined
@@ -22,7 +35,7 @@ export function ChatDesktopControl({ api = window.dm.agentChat, chatId, catalog,
   set(on: boolean): Promise<CommandResult<DesktopControlState>>
 }): JSX.Element | null {
   useEffect(() => { if (phase !== undefined) noteDesktopControl(api, chatId, phase) }, [api, chatId, phase])
-  if (catalog !== 'omp') return null
+  if (host === null) return null
   return <DesktopControlHeader phase={phase ?? 'off'} ended={ended} canEnable={!watchOnly && /^win/i.test(navigator.platform)} set={set} />
 }
 
@@ -36,7 +49,7 @@ function DesktopControlHeader({ phase, ended, canEnable, set }: {
   phase: DesktopControlPhase
   /** The last end (reason and kill timings), while off. */
   ended: DesktopEnd | undefined
-  /** An OMP GUI chat on Windows the person steers: only it offers the toggle. */
+  /** A chat on Windows the person steers: only it offers the toggle. */
   canEnable: boolean
   set(on: boolean): Promise<CommandResult<DesktopControlState>>
 }): JSX.Element | null {

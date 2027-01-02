@@ -1,8 +1,9 @@
 /**
- * The chat bridge's computer tools: the computer operations of the desktop control pipe (`shared/desktop/desktopActions.ts`)
- * as MCP tools, for an Antigravity chat launched with desktop control. Main decides each call from the launch grant; the
- * bridge only checks the arguments, so the agent reads what was wrong with them. A screenshot comes back as an MCP image
- * block, which agy hands to its model (docs/reports/antigravity-desktop-backend.md, K3).
+ * The computer tools: the computer operations of the desktop control pipe (`shared/desktop/desktopActions.ts`) as MCP
+ * tools, which the chat bridge serves alone, on the computer server of an Antigravity chat launched with desktop control
+ * (`chatBridge.ts`). Main decides each call from the launch grant; the bridge only checks the arguments, so the agent reads
+ * what was wrong with them. A screenshot comes back as an MCP image block, which agy hands to its model
+ * (docs/reports/antigravity-desktop-backend.md, K3).
  */
 import { z } from 'zod'
 import { inertJson } from '../../resources/skitarii/extension/messaging'

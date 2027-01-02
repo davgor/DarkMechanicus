@@ -288,7 +288,7 @@ function CentrePane({ ws, place, chat, threadId, nodes, items, epic, shareImages
     return <AgentChat folder={place.folder} folderKey={place.folderKey} chatId={chat.id} agentLabel={name}
       agentChip={`${name} · ${agentName(chat.agent, ws.orchestration.agents)}`} context={ws.data.epic.title} epic={epic}
       modelCatalog={chatModelCatalog(ws.orchestration.agents.find((agent) => agent.id === chat.agent)?.kind)} browser={window.dm.browser}
-      shareImages={shareImages} backdrop={false} />
+      shareImages={shareImages} chat={chat} backdrop={false} />
   }
   return <TerminalChat ws={ws} place={place} chat={chat} name={name} />
 }

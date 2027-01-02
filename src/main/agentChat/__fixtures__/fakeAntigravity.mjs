@@ -10,6 +10,7 @@
  * A `bridge` prompt has no golden: the fake starts the first `mcpServers` entry of its session as agy does (its own
  * environment plus the entry's `env`), performs MCP `initialize`, `tools/list` and one `tools/call` of
  * `dm_call {command:'get_capabilities'}`, and reports that call as a `call_mcp_tool` tool call with the result's text.
+ * A `[computer]` prompt drives the desktop fixture through the server that lists the computer tools (`fakeAgyComputer.mjs`).
  *
  * With FAKE_AGENT_AGY_SESSIONS=1 (an e2e run) it also keeps sessions as agy does (`fakeAgyHost.mjs`): each `session/new`
  * gets its own UUID and transcript, a resume needs a recorded session, and every turn's tool calls and requests get ids
@@ -25,6 +26,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { computerAnswered, computerKeyword, computerTurn } from './fakeAgyComputer.mjs'
 import { agyTerminal, createSession, knownSession, mcpCall, mcpCommand, mcpKeyword, recordInput, resultText, serverNamed } from './fakeAgyHost.mjs'
 
 const GOLDENS = join(dirname(fileURLToPath(import.meta.url)), 'antigravity')
@@ -171,6 +173,7 @@ class FakeAcp {
 
   /** A client reply to the agent's own request resumes the paused turn, or ends it when the reply cancels the request. */
   receiveReply(message) {
+    if (computerAnswered(message)) return
     if (message.id === undefined || message.id !== this.waitingOn) return
     if (cancelsRequest(message)) { this.cancelTurn(); return }
     this.waitingOn = null
@@ -278,6 +281,8 @@ const REQUESTS = {
       acp.record(text)
       nameChat(acp)
     }
+    const computer = computerKeyword(text)
+    if (computer !== null) { void computerTurn(acp, { id, sessionId: params?.sessionId }, computer); return }
     const call = mcpTurnIn(text)
     if (call !== null) { mcpTurn(acp, { id, sessionId: params?.sessionId, ...call }); return }
     const turn = acp.turnLines(scenarioIn(text))
