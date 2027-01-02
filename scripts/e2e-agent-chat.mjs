@@ -1317,7 +1317,8 @@ function headerVersion() {
   return document.querySelector('.app-version-label')?.getAttribute('aria-label')?.replace(/^Application version /, '') ?? null
 }
 
-async function appReady(session, signal) {
+/** Starts the app and waits until it is ready to drive, its window at `size` (a small display cannot hold the usual one). */
+async function appReady(session, signal, size = WINDOW) {
   await launch(session, signal)
   await attach(session, signal)
   const probe = await waitFor(async () => {
@@ -1337,10 +1338,10 @@ async function appReady(session, signal) {
   await page(session, installAnticsGeometry)
   // The matchers the unit tests cover run in the page as they are, serialized from this module.
   await evaluate(session, `Object.assign(window.__e2e, { turnEnded: ${turnEnded.toString()}, replyAfter: ${replyAfter.toString()} }), true`)
-  await resizeWindow(session, signal, WINDOW)
+  await resizeWindow(session, signal, size)
   return {
     ...probe, app: session.exe ?? BUILT_MAIN, headerVersion: header, cdpPort: session.port,
-    window: `${WINDOW.width}x${WINDOW.height}`, fakeInvocations: fakeInvocations(session)
+    window: `${size.width}x${size.height}`, fakeInvocations: fakeInvocations(session)
   }
 }
 

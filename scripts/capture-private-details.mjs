@@ -10,20 +10,36 @@
  * system's notification is written to `observations.json`.
  *
  * `--show-notification` also lets the system draw the notification and captures the whole screen: use it only where the
- * screen shows nothing private, such as a CI runner. Without it nothing leaves the app's window.
+ * screen shows nothing private, such as a CI runner. Without it nothing leaves the app's window. That step passes only
+ * when Electron reports the notification shown and not failed, and its texts are found on the screen: through UI
+ * Automation on Windows (`drawn-notification.ps1`), in the captured image on macOS (`screen-text.jxa`). Otherwise the
+ * screen is kept as `notification-missing.png`.
+ *
+ * macOS draws one only for an app that is signed and installed, and that the person allowed to notify. To run a signed
+ * copy of Electron instead of the one in `node_modules`, set ELECTRON_OVERRIDE_DIST_PATH to the folder that holds it.
  */
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { execFile, spawn } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { desktopLiveHarness as harness, replyAfter, runStep, turnEnded, waitFor } from './e2e-agent-chat.mjs'
 
+const run = promisify(execFile)
 const WINDOWS = process.platform === 'win32'
+const SCRIPTS = dirname(fileURLToPath(import.meta.url))
+/** Fits the 1024x768 display of a CI runner, below the menu bar on macOS. */
+const WINDOW = { width: 1024, height: 640 }
 const AGENT_ID = 'cu_01k00000000000000000000000'
 const SHELL_CHAT = 'Shell'
 const EMAIL_CHAT = 'Fix sam@ex.com login'
+/** What the system must show for that chat's approval with the mode on. */
+const SHOWN = { title: 'Fix [hidden email] login needs you', body: 'wants to run: Bash' }
+/** The screens taken on macOS after the notification was asked for: a banner stays about 5 s. */
+const MAC_SCREENS = 10
 const KEY = `ghp_${'a1B2'.repeat(6)}`
 const SHELL = WINDOWS
   ? { file: join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), args: ['-NoLogo', '-NoProfile', '-NoExit', '-Command', 'function prompt { "> " }'] }
@@ -32,14 +48,23 @@ const SHELL_LINES = WINDOWS
   ? ['Clear-Host; "home $HOME"; "mail you@example.com"', `"key ${KEY}"; "by sam"`]
   : ["PROMPT='> '; clear; echo home $HOME; echo mail you@example.com", `echo key ${KEY}; echo by sam`]
 
-/** Run in main before the app's own code: the made-up account, and a record of every notification shown. */
+/**
+ * Run in main before the app's own code: the made-up account, and a record of the app's AppUserModelID (Windows) and of
+ * every notification: asked for, and what Electron then reported (`show`, or `failed` with its reason).
+ */
 function prelude(log, show) {
   return [
     `const os = require('node:os'), userInfo = os.userInfo`,
     `os.userInfo = (options) => ({ ...userInfo(options), username: 'sam' })`,
-    `const { Notification } = require('electron'), showNative = Notification.prototype.show`,
-    `Notification.prototype.show = function () {`,
-    `  require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ title: this.title, body: this.body }) + '\\n')`,
+    `const electron = require('electron'), showNative = electron.Notification.prototype.show, setId = electron.app.setAppUserModelId`,
+    `const note = (entry) => require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\\n')`,
+    `electron.app.setAppUserModelId = (id) => { note({ event: 'appUserModelId', id }); setId.call(electron.app, id) }`,
+    `let asked = 0`,
+    `electron.Notification.prototype.show = function () {`,
+    `  const notification = ++asked`,
+    `  this.on('show', () => note({ event: 'show', notification }))`,
+    `  this.on('failed', (_event, error) => note({ event: 'failed', notification, error }))`,
+    `  note({ event: 'asked', notification, title: this.title, body: this.body })`,
     `  ${show ? 'showNative.call(this)' : ''}`,
     `}`,
     ''
@@ -142,15 +167,43 @@ async function rename(_h, folder, chatId, title) {
   return { ok: renamed.ok, error: renamed.error?.message }
 }
 
-function captureScreen(file) {
-  const script = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save('${file.replaceAll("'", "''")}')`
-  const result = WINDOWS
-    ? spawnSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8', windowsHide: true })
-    : spawnSync('/usr/sbin/screencapture', ['-x', file], { encoding: 'utf8' })
-  if (result.status !== 0 || !existsSync(file)) throw new Error(`The screen could not be captured: ${result.stderr}`)
+const eventsIn = (log) => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [])
+
+/** Starts watching for the notification before it is asked for (PowerShell starts slowly), and answers once it watches. */
+async function watchWindows(session, file, signal) {
+  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(SCRIPTS, 'drawn-notification.ps1')]
+  const child = spawn('powershell.exe', [...args, '-AppPid', session.child.pid, '-Title', SHOWN.title, '-Body', SHOWN.body, '-Out', file], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal })
+  let stderr = ''
+  // The step's end stops a watch that still runs, which reports it as an error.
+  child.on('error', (error) => { stderr += error.message })
+  child.stderr.on('data', (chunk) => { stderr += chunk })
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  const next = async () => {
+    const { value, done } = await lines.next()
+    if (done) throw new Error(`The notification watch ended early: ${stderr.trim()}`)
+    return JSON.parse(value)
+  }
+  await next()
+  return next
 }
 
-const notificationsIn = (log) => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [])
+const letters = (text) => text.toLowerCase().replace(/[^a-z]/g, '')
+
+/** Takes the screens first, since reading them outlasts the banner, then keeps the first that shows the notification. */
+async function watchMac(session, file, signal) {
+  const screens = []
+  for (let index = 0; index < MAC_SCREENS; index++) {
+    const screen = join(session.root, `screen-${index}.png`)
+    await run('/usr/sbin/screencapture', ['-x', screen], { signal })
+    screens.push(screen)
+    await delay(500, undefined, { signal })
+  }
+  const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', join(SCRIPTS, 'screen-text.jxa'), ...screens], { signal })
+  const read = JSON.parse(stdout)
+  const at = read.findIndex((lines) => Object.values(SHOWN).every((text) => letters(lines.join('')).includes(letters(text))))
+  copyFileSync(screens.at(at), file)
+  return { drawn: at >= 0, lines: read.at(at) }
+}
 
 /** Raises the approval notification of the chat named with an email, with the mode on. */
 async function notification(session, signal, { log, show }) {
@@ -162,12 +215,23 @@ async function notification(session, signal, { log, show }) {
   await session.page.call('Runtime.evaluate', { expression: `Object.assign(window.__e2e, { turnEnded: ${turnEnded.toString()}, replyAfter: ${replyAfter.toString()} })` })
   const chat = await harness.openFolderChat(session, signal, 'hello first')
   await harness.until(session, signal, rename, session.folderPath, chat.id, EMAIL_CHAT)
+  const file = join(session.out, 'notification-on.png')
+  const watch = show && WINDOWS ? await watchWindows(session, file, signal) : () => watchMac(session, file, signal)
   await harness.until(session, signal, harness.composeAndSend, chat.id, '[approval]')
-  const [on] = await waitFor(() => { const shown = notificationsIn(log); return shown.length > 0 && shown }, signal)
+  const on = await waitFor(() => {
+    session.lastProbe = { events: eventsIn(log) }
+    return session.lastProbe.events.find(({ title, body }) => title === SHOWN.title && body === SHOWN.body)
+  }, signal)
   if (!show) return { on }
-  await delay(1_500, undefined, { signal })
-  captureScreen(join(session.out, 'notification-on.png'))
-  return { on, files: ['notification-on.png'] }
+  const screen = await watch()
+  const events = eventsIn(log)
+  session.lastProbe = { events, screen }
+  const reported = events.filter((entry) => entry.notification === on.notification).map(({ event }) => event)
+  if (!screen.drawn || !reported.includes('show') || reported.includes('failed')) {
+    renameSync(file, join(session.out, 'notification-missing.png'))
+    throw new Error(`The system did not draw the notification: Electron reported ${reported.slice(1).join(', ') || 'nothing'}, and it was ${screen.drawn ? '' : 'not '}found on the screen.`)
+  }
+  return { on, events, screen, files: ['notification-on.png'] }
 }
 
 async function main(argv) {
@@ -178,8 +242,8 @@ async function main(argv) {
   const session = harness.createSession(out, null)
   const log = join(session.root, 'notifications.jsonl')
   const steps = []
-  const step = async (name, run) => {
-    if (steps.every(({ ok }) => ok)) steps.push(await runStep(name, run, { deadlineMs: 60_000, onFailure: async () => ({ lastProbe: session.lastProbe, stderr: session.stderr.slice(-2_000) }) }))
+  const step = async (name, task, deadlineMs = 60_000) => {
+    if (steps.every(({ ok }) => ok)) steps.push(await runStep(name, task, { deadlineMs, onFailure: async () => ({ lastProbe: session.lastProbe, stderr: session.stderr.slice(-2_000) }) }))
   }
   try {
     await step('setup', async () => {
@@ -187,9 +251,9 @@ async function main(argv) {
       addShellAgent(session)
       writeFileSync(session.wrapper, prelude(log, show) + readFileSync(session.wrapper, 'utf8'))
     })
-    await step('app ready', (signal) => harness.appReady(session, signal))
+    await step('app ready', (signal) => harness.appReady(session, signal, WINDOW))
     await step('terminal', (signal) => terminal(session, signal))
-    await step('notification', (signal) => notification(session, signal, { log, show }))
+    await step('notification', (signal) => notification(session, signal, { log, show }), 240_000)
     if (harness.isRunning(session.child)) steps.push(await runStep('quit', (signal) => harness.quit(session, signal), { deadlineMs: 30_000 }))
   } finally {
     harness.forceKill(session.child)
