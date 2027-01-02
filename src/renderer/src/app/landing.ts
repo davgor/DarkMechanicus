@@ -64,11 +64,17 @@ interface SourceFileLanding {
   absolutePath: string
 }
 
-export type Landing = EpicLanding | ThreadLandingRequest | SourceFileLanding
+/** Open Settings at one of its sections. */
+interface SettingsLanding {
+  kind: 'settings'
+  section: string
+}
+
+export type Landing = EpicLanding | ThreadLandingRequest | SourceFileLanding | SettingsLanding
 
 /** The request for the epic that is shown: only an epic request that names that epic. The same object, so views tell requests apart by identity. */
 export function epicLandingFor(landing: Landing | null, epicId: string): EpicLanding | null {
-  return landing !== null && landing.kind !== 'thread' && landing.kind !== 'sourceFile' && landing.epicId === epicId ? landing : null
+  return landing !== null && 'epicId' in landing && landing.epicId === epicId ? landing : null
 }
 
 /** The request for the chat that is shown: only a thread request that names that chat. */
@@ -79,4 +85,9 @@ export function threadLandingFor(landing: Landing | null, chatId: string): Threa
 /** The source request for this folder, retaining its identity until the view takes it. */
 export function sourceFileLandingFor(landing: Landing | null, folderPath: string): SourceFileLanding | null {
   return landing?.kind === 'sourceFile' && sameFolder(landing.folderPath, folderPath) ? landing : null
+}
+
+/** The section Settings was opened at, until it is shown. */
+export function settingsSectionOf(landing: Landing | null): string | null {
+  return landing?.kind === 'settings' ? landing.section : null
 }

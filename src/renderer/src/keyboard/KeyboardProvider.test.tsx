@@ -14,7 +14,7 @@ import { settle } from '../__mocks__/settle'
 import { SignInTerminal } from '../agents/SignInTerminal'
 import { TerminalPane } from '../agents/TerminalPane'
 import { FakeBackend } from '../epic/__mocks__/fakeBackend'
-import { KeyboardProvider, useCommand, useCommandKeys, useSaveKeymap } from './KeyboardProvider'
+import { KeyboardProvider, useCommand, useCommandHandlers, useCommandKeys, useKeyboardSystem, useSaveKeymap } from './KeyboardProvider'
 
 function Command({ id, run, enabled = true }: { id: KeyboardCommandId; run: () => void; enabled?: boolean }): JSX.Element {
   useCommand(id, run, { enabled })
@@ -79,6 +79,18 @@ describe('KeyboardProvider: dispatch', () => {
     expect(fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', ctrlKey: true })).toBe(true)
     expect(fireEvent.keyDown(window, { key: ',', code: 'Comma', ctrlKey: true })).toBe(true)
     expect(fireEvent.keyDown(window, { key: 'Shift', code: 'ShiftLeft', shiftKey: true })).toBe(true)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('leaves the key of a command that says why it cannot run untouched', () => {
+    const run = vi.fn()
+    function Refused(): null {
+      useCommand('settings.open', run, { enabled: false, refusal: 'Not now.' })
+      return null
+    }
+    window.dm = new FakeBackend()
+    render(<KeyboardProvider><Refused /></KeyboardProvider>)
+    expect(fireEvent.keyDown(window, CTRL_COMMA)).toBe(true)
     expect(run).not.toHaveBeenCalled()
   })
 
@@ -183,6 +195,16 @@ describe('KeyboardProvider: keymap and registration', () => {
     fireEvent.keyDown(window, { key: ',', code: 'Comma', ctrlKey: true })
     expect(second).toHaveBeenCalledTimes(1)
     expect(first).not.toHaveBeenCalled()
+  })
+})
+
+describe('KeyboardProvider: hooks outside a provider', () => {
+  it('refuses to read the registered commands or the keyboard system outside a KeyboardProvider', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const Handlers = (): JSX.Element => <output>{useCommandHandlers().size}</output>
+    const System = (): JSX.Element => <output>{useKeyboardSystem()}</output>
+    expect(() => render(<Handlers />)).toThrow('useCommandHandlers needs a KeyboardProvider above it.')
+    expect(() => render(<System />)).toThrow('useKeyboardSystem needs a KeyboardProvider above it.')
   })
 
   it('refuses to register a command, read its keys or save a keymap outside a KeyboardProvider', () => {
