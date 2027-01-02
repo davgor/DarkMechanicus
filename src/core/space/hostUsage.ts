@@ -28,7 +28,7 @@ type RawValue = string | number | boolean | null
 const CATEGORIES = ['input', 'cachedInput', 'cacheWrite', 'output', 'reasoning'] as const
 type Category = (typeof CATEGORIES)[number]
 
-export interface FormatDefinition {
+interface FormatDefinition {
   /** The dotted path of each category in the raw usage object; null when the format has no such field. */
   paths: Record<Category, string | null> & { total: string | null; listPrice: string | null }
   /** Path prefixes that are known but carry no category (the parts of a host's list price). */
