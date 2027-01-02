@@ -236,3 +236,52 @@ describe('usage allowances: sparse updates, failed saves and several accounts', 
     ])
   })
 })
+
+describe('usage allowances change listeners', () => {
+  const live = (usedFraction: number, measuredAt = T0) =>
+    codexStream([{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction, measuredAt }], measuredAt)
+
+  it('calls a listener after a new reading is stored, and not for a run that reported nothing or the same', async () => {
+    let next: unknown = null
+    const allowances = store(async () => next, () => T0)
+    const seen: number[] = []
+    allowances.onChanged(() => void seen.push(allowances.read().length))
+    await allowances.refresh({ force: true })
+    expect(seen).toEqual([])
+    next = OMP_USAGE
+    await allowances.refresh({ force: true })
+    const reported = allowances.read().length
+    expect(reported).toBeGreaterThan(0)
+    expect(seen).toEqual([reported])
+    await allowances.refresh({ force: true })
+    expect(seen).toHaveLength(1)
+    allowances.ingest(live(0.3, T0 + MINUTE))
+    expect(seen).toHaveLength(2)
+  })
+
+  it('does not call a listener for a change the database refused', () => {
+    const allowances = store(async () => null, () => T0)
+    const listener = vi.fn()
+    allowances.onChanged(listener)
+    const write = vi.spyOn(db, 'run').mockImplementation(() => { throw new Error('disk full') })
+    allowances.ingest(live(0.3))
+    expect(listener).not.toHaveBeenCalled()
+    write.mockRestore()
+    allowances.ingest(live(0.3))
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  it('still calls the other listeners when one throws, logging no content, and none once it unsubscribed', () => {
+    const log = vi.fn()
+    const allowances = createAllowances({ db, readOmpUsage: async () => null, log, now: () => T0 })
+    const listener = vi.fn()
+    allowances.onChanged(() => { throw new Error(`failed for ${EMAIL}`) })
+    const stop = allowances.onChanged(listener)
+    expect(() => allowances.ingest(live(0.3))).not.toThrow()
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(log.mock.calls).toEqual([['an allowance listener failed']])
+    stop()
+    allowances.ingest(live(0.4))
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+})

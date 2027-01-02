@@ -59,6 +59,7 @@ import { idleCrossRepoCorrections } from '../../__mocks__/idleCrossRepoCorrectio
 import { idleSourceCheckout } from '../../__mocks__/idleSourceCheckout'
 import { idleRecovery } from '../../__mocks__/idleRecovery'
 import { idleTerminals } from '../../__mocks__/idleTerminals'
+import { idleUsage } from '../../__mocks__/idleUsage'
 import { idleCults } from '../../__mocks__/idleCults'
 import type { Runner } from '../runner'
 import {
@@ -171,6 +172,7 @@ export class FakeBackend implements DmApi {
   recovery = idleRecovery()
   crossRepoCorrections = idleCrossRepoCorrections()
   settings = new FakeSettings()
+  usage = idleUsage()
   notifications = new FakeNotifications()
   yolo(): Promise<YoloStatus> {
     return Promise.resolve({ live: false, expiresAt: null, audit: [] })

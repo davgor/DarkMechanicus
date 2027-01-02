@@ -289,3 +289,26 @@ describe('usage ledger cost', () => {
     expect(ledger.rows({})[0]).not.toHaveProperty('format')
   })
 })
+
+describe('usage ledger groups', () => {
+  it('adds up the rows of a query by folder, epic, host, model and price source, keeping unreported sums null', () => {
+    const { ledger } = setup()
+    ledger.record(base)
+    ledger.record({ ...base, dedupeKey: 'claude:s1:m2', cachedInputTokens: null, costUsd: 0.5, costSource: 'host' })
+    ledger.record({ ...base, dedupeKey: 'claude:s1:m3', outputTokens: null })
+    ledger.record({ ...base, dedupeKey: 'claude:s1:late', at: '2027-01-02T00:00:00.000Z' })
+    ledger.record({ ...base, dedupeKey: 'claude:s1:other', folder: '/repos/other' })
+    const groups = ledger.groups({ since: '2027-01-01T00:00:00.000Z', until: '2027-01-02T00:00:00.000Z', folder: '/repos/dm' })
+    const unreported = { cacheWrite: null, cacheWriteReported: 0, reasoning: null, reasoningReported: 0, total: null, totalReported: 0 }
+    const group = { folder: '/repos/dm', epicId: null, host: 'claude', model: 'claude-opus', ...unreported }
+    expect(groups).toHaveLength(2)
+    expect(groups).toContainEqual({
+      ...group, costSource: null, costUsd: null, records: 2, pricedRecords: 0,
+      input: 20, inputReported: 2, cachedInput: 8, cachedInputReported: 2, output: 7, outputReported: 1
+    })
+    expect(groups).toContainEqual({
+      ...group, costSource: 'host', costUsd: 0.5, records: 1, pricedRecords: 1,
+      input: 10, inputReported: 1, cachedInput: null, cachedInputReported: 0, output: 7, outputReported: 1
+    })
+  })
+})
