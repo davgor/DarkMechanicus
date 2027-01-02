@@ -17,8 +17,10 @@ export interface UsageCollectionDeps {
   onExit: (listener: (chat: ChatRecord) => void) => () => void
   /** The chats with a terminal running now. */
   running: () => ChatRecord[]
-  /** Every chat of every tracked folder, project-less chats and cult sanctums included. */
-  startupChats: () => ChatRecord[]
+  /** The chats the startup pass looks at, in batches; it is first asked after startup has returned. */
+  startupChats: () => AsyncIterable<ChatRecord[]>
+  /** The chat's stored record now; null once the chat is deleted. */
+  getChat: (chat: ChatRecord) => ChatRecord | null
   now: () => number
   log: { warn: (line: string) => void }
 }
@@ -28,23 +30,27 @@ export interface UsageCollection {
   close: () => Promise<void>
 }
 
-function codeOf(error: unknown): string {
+/** An error's code only: its message can hold a path. */
+export function codeOf(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code
   return typeof code === 'string' ? code : 'error'
 }
 
-/** The chats updated in the startup window, newest first. */
-function recentChats(deps: UsageCollectionDeps): ChatRecord[] {
+/** The chats updated in the startup window, newest first; it lists no further batch once `isClosed` says so. */
+async function recentChats(deps: UsageCollectionDeps, isClosed: () => boolean): Promise<ChatRecord[]> {
   const since = deps.now() - STARTUP_WINDOW_MS
-  return deps.startupChats()
-    .filter(chat => Date.parse(chat.updatedAt) >= since)
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+  const recent: ChatRecord[] = []
+  for await (const chats of deps.startupChats()) {
+    if (isClosed()) break
+    for (const chat of chats) if (Date.parse(chat.updatedAt) >= since) recent.push(chat)
+  }
+  return recent.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
 }
 
 /** Collects the recent chats one at a time, newest first, and stops once `isClosed` says so. Never rejects. */
 async function startupPass(deps: UsageCollectionDeps, queue: (chat: ChatRecord) => Promise<void>, isClosed: () => boolean): Promise<void> {
   try {
-    for (const chat of recentChats(deps)) {
+    for (const chat of await recentChats(deps, isClosed)) {
       if (isClosed()) return
       await queue(chat)
     }
@@ -62,7 +68,9 @@ export function startUsageCollection(deps: UsageCollectionDeps): UsageCollection
   async function collectOnce(chat: ChatRecord): Promise<void> {
     if (closed) return
     try {
-      await deps.collect(chat)
+      // The trigger's record can be older than the store's: its epic and session id are saved while the chat runs.
+      const stored = deps.getChat(chat)
+      if (stored !== null) await deps.collect(stored)
     } catch (error) {
       deps.log.warn(`Usage of chat ${chat.id} was not collected (${codeOf(error)}).`)
     }
@@ -91,12 +99,14 @@ export function startUsageCollection(deps: UsageCollectionDeps): UsageCollection
   const interval = setInterval(() => {
     for (const chat of deps.running()) void queue(chat)
   }, TERMINAL_INTERVAL_MS)
-  const startup = startupPass(deps, queue, () => closed)
+  let startup = Promise.resolve()
+  const starting = setImmediate(() => { startup = startupPass(deps, queue, () => closed) })
 
   return {
     async close() {
       closed = true
       clearInterval(interval)
+      clearImmediate(starting)
       for (const timer of turnTimers.values()) clearTimeout(timer)
       turnTimers.clear()
       for (const unsubscribe of unsubscribes) unsubscribe()

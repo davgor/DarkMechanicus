@@ -15,6 +15,8 @@ parentPort.on('message', ({ id, session }) => {
   if (session.file === 'crash') setImmediate(() => { throw new Error('reader crashed') })
   else if (session.file === 'exit') process.exit(3)
   else if (session.file === 'refuse') parentPort.postMessage({ id, ok: false, error: { code: 'internal', message: 'Unreadable.', details: { file: session.file } } })
+  else if (session.file === 'silent') return
+  else if (session.file === 'twice') for (let n = 0; n < 2; n += 1) parentPort.postMessage({ id, ok: true, samples: [] })
   else parentPort.postMessage({ id, ok: true, samples: [{ host: session.host, sessionId: 's1', thread: 'main', key: session.file, at: session.asOf, model: null, breakdown: {}, attemptId: null }] })
 })
 `
@@ -64,4 +66,27 @@ it('rejects a read caught by the reader stopping and reads again on a fresh thre
   await expect(reader.read({ host: 'claude', file: 'exit', asOf: 1 })).rejects.toThrow()
   const recovered = await reader.read({ host: 'omp', file: 'after', asOf: 2 })
   expect(recovered.map((sample) => sample.key)).toEqual(['after'])
+})
+
+it('ignores a reply no read waits for', async () => {
+  const reader = lane()
+  expect(await reader.read({ host: 'claude', file: 'twice', asOf: 1 })).toEqual([])
+  expect((await reader.read({ host: 'claude', file: 'after', asOf: 2 })).map((sample) => sample.key)).toEqual(['after'])
+})
+
+it('rejects the read in flight at close, before the thread has ended, and refuses every read after it', async () => {
+  const reader = lane()
+  const order: string[] = []
+  const waiting = reader.read({ host: 'claude', file: 'silent', asOf: 1 }).catch((error: unknown) => { order.push('rejected'); return error })
+  const closing = reader.close().then(() => { order.push('closed') })
+  expect(await waiting).toBeInstanceOf(DomainError)
+  await closing
+  expect(order).toEqual(['rejected', 'closed'])
+  await expect(reader.read({ host: 'claude', file: 'after', asOf: 2 })).rejects.toThrow('The session reader is closed.')
+})
+
+it('refuses a read after closing a reader that never started', async () => {
+  const reader = lane()
+  await reader.close()
+  await expect(reader.read({ host: 'omp', file: 'after', asOf: 1 })).rejects.toThrow('The session reader is closed.')
 })

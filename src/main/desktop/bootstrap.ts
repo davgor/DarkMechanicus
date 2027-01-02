@@ -121,9 +121,8 @@ import { inspectExecutable, runProcess } from './agentProbeNode'
 import { currentCodexPath, locateCodex, locateCodexDesktop, type CodexLocatorDeps } from './codexLocator'
 import { openAppDatabase } from './appDatabase'
 import { createUsageLedger, type UsageLedger } from '../usage/usageLedger'
-import { createSessionUsage } from '../usage/sessionUsage'
+import { type ChatUsageDeps, startChatUsage } from '../usage/chatUsage'
 import { openSessionSamplesLane } from '../usage/sessionSamplesLane'
-import { startUsageCollection } from '../usage/usageCollection'
 import { createAppSettings, type AppSettings } from './appSettings'
 import { createAgentRegistry, type AgentRegistry } from './agentRegistry'
 import { importLegacyAgents } from './agentRegistryImport'
@@ -412,6 +411,11 @@ function desktopWorkspace(folders: Pick<FolderRegistry, 'resolve'>, workspaces: 
   return background ? workspaces.background(tracked) : workspaces.get(tracked)
 }
 
+/** Looks an attempt's ticket key up in the desktop workspace of a chat's folder. */
+function attemptTicketKeys(folders: Pick<FolderRegistry, 'resolve'>, workspaces: Pick<WorkspacePool, 'get' | 'background'>): (folder: string, attemptId: string) => Promise<string | null> {
+  return (folder, attemptId) => ticketKeyOfAttempt(desktopWorkspace(folders, workspaces, folder), attemptId)
+}
+
 /** The agent chats: their records, and the terminals (one PTY per chat) over the same store and one set of grants. */
 interface ChatProcesses {
   /** The chat records, with deleting a chat also stopping its GUI process and killing its terminal. */
@@ -599,7 +603,7 @@ function createChatBrowser(
     images: chatImages,
     chatFor: (ref) => late.store().getChat({ folder: ref.folder, id: ref.chatId }),
     bindings: activity,
-    ticketKeyOfAttempt: (folder, attemptId) => ticketKeyOfAttempt(desktopWorkspace(folders, workspaces, folder), attemptId),
+    ticketKeyOfAttempt: attemptTicketKeys(folders, workspaces),
     push: createBrowserPush(() => BrowserWindow.getAllWindows()),
     onSitePrompt: (event) => late.owners().sitePrompt(event),
     log: (line) => logger.warn(line)
@@ -1410,60 +1414,10 @@ function createChatMail(services: {
   })
 }
 
-interface ChatUsageDeps {
-  ledger: UsageLedger
-  folders: Pick<FolderRegistry, 'list'>
-  sanctums: Pick<SanctumRegistry, 'list'>
-  gates: Pick<FolderRegistry, 'resolve'>
-  workspaces: Pick<WorkspacePool, 'get' | 'background'>
-  agents: Pick<AgentRegistry, 'get'>
-  store: Pick<ChatStore, 'listChats'>
-  terminals: Pick<TerminalSessions, 'activeChats' | 'onExit'>
-  agentChats: Pick<AgentChatSessions, 'onTurnEnd' | 'onChatExit'>
-}
-
-/** Every chat of every tracked, initialized folder, every cult sanctum and the project-less ones; an unreadable folder is logged and skipped. */
-function startupChats(deps: ChatUsageDeps): ChatRecord[] {
-  const chats = new Map<string, ChatRecord>()
-  for (const chat of deps.store.listChats(null)) chats.set(chat.id, chat)
-  const folders = [...deps.folders.list().filter(folder => folder.initialized && folder.available).map(folder => folder.path), ...deps.sanctums.list()]
-  for (const folder of folders) {
-    try {
-      for (const chat of deps.store.listChats(folder)) chats.set(chat.id, chat)
-    } catch (error) {
-      logger.warn(`A folder of the startup usage pass could not be read (${error instanceof Error && 'code' in error ? String(error.code) : 'error'}).`)
-    }
-  }
-  return [...chats.values()]
-}
-
-/** Collects chat usage at each turn end, at each chat exit, every five minutes for running terminals, and once at startup. */
-function startChatUsage(deps: ChatUsageDeps, quit: DesktopBridge['chats']): DesktopBridge['chats'] {
+/** The quit with chat usage collected until it begins, on this process's environment and the built session reader. */
+function collectingUsage(deps: Omit<ChatUsageDeps, 'userData' | 'env' | 'platform' | 'reader' | 'now' | 'log'>, quit: DesktopBridge['chats']): DesktopBridge['chats'] {
   const reader = openSessionSamplesLane(join(__dirname, 'sessionSamplesWorker.js'))
-  const usage = createSessionUsage({
-    ledger: deps.ledger,
-    userData: app.getPath('userData'),
-    env: process.env,
-    platform: process.platform,
-    read: session => reader.read(session),
-    agentKind: chat => deps.agents.get(chat.agent)?.kind ?? 'custom',
-    ticketKeyOfAttempt: (folder, attemptId) => ticketKeyOfAttempt(desktopWorkspace(deps.gates, deps.workspaces, folder), attemptId),
-    now: Date.now,
-    log: { warn: line => logger.warn(line) }
-  })
-  const collection = startUsageCollection({
-    collect: chat => usage.collect(chat),
-    onTurnEnd: listener => deps.agentChats.onTurnEnd(listener),
-    onExit: listener => {
-      const stopTerminal = deps.terminals.onExit(listener), stopChat = deps.agentChats.onChatExit(listener)
-      return () => { stopTerminal(); stopChat() }
-    },
-    running: () => deps.terminals.activeChats(),
-    startupChats: () => startupChats(deps),
-    now: Date.now,
-    log: { warn: line => logger.warn(line) }
-  })
-  return { busy: quit.busy, dispose: async () => { await collection.close(); await reader.close(); await quit.dispose() } }
+  return startChatUsage({ ...deps, userData: app.getPath('userData'), env: process.env, platform: process.platform, reader, now: Date.now, log: logger }, quit)
 }
 
 /** The bridge's quit and close with the mail monitors stopped first: before the chats are disposed and before any workspace closes. */
@@ -1819,8 +1773,7 @@ function desktopLock(): { locked: () => boolean; settled: () => Promise<void>; b
 }
 
 export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick<IpcMain, 'handle'>): DesktopBridge {
-  const appDb = openAppDatabase(app.getPath('userData'))
-  const usage = createUsageLedger({ db: appDb, log: logger })
+  const appDb = openAppDatabase(app.getPath('userData')), usage = createUsageLedger({ db: appDb, log: logger })
   const registry = openFolderRegistry()
   // Cult sanctums pass the untracked-folder gates through `gates.resolve`; Folders, reach and forge lists stay registry-only.
   // The cult launcher (`startCults`) prepares and starts runs over these same sanctums.
@@ -1866,5 +1819,6 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, mailboxes, setCultDispatcher, setCultWake } })
   const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
-  return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(startChatUsage({ ledger: usage, folders: registry, sanctums, gates, workspaces: pool, agents, store, terminals, agentChats }, quit), cults), approvals), stores), github, usage, locked: lock.locked, lockSettled: lock.settled }
+  const ending = collectingUsage({ ledger: usage, folders: registry, sanctums, agents, store, terminals, agentChats, ticketKeyOfAttempt: attemptTicketKeys(gates, pool) }, drainingApprovals(endingCults(quit, cults), approvals))
+  return { ...stoppingMailFirst(mail, ending, stores), github, usage, locked: lock.locked, lockSettled: lock.settled }
 }

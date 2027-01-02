@@ -8,7 +8,7 @@ export type SessionReadReply = { id: number } & ({ ok: true; samples: SessionSam
 
 export interface SessionSamplesLane {
   read(session: SessionRead): Promise<SessionSample[]>
-  /** Stops the reader's thread; a read after it reopens the thread. */
+  /** Ends the reader: a read in flight rejects at once and every later read is refused. Resolves once its thread has stopped. */
   close(): Promise<void>
 }
 
@@ -19,12 +19,15 @@ interface Waiting {
 
 const stopped = () => new DomainError('internal', 'The session reader stopped before answering. Read the session again.')
 
-/** `entry` is the built reader script; the thread starts on the first read and restarts after it stops. */
+/** `entry` is the built reader script; the thread starts on the first read and, until `close`, restarts after it stops. */
 export function openSessionSamplesLane(entry: string): SessionSamplesLane {
   let worker: Worker | undefined
   let sequence = 0
+  let closed = false
   const waiting = new Map<number, Waiting>()
-  function fail(error: unknown): void {
+  /** Rejects every waiting read because `thread` ended, unless the lane has let that thread go already. */
+  function ended(thread: Worker | undefined, error: unknown): void {
+    if (worker !== thread) return
     worker = undefined
     for (const pending of waiting.values()) pending.reject(error)
     waiting.clear()
@@ -34,29 +37,31 @@ export function openSessionSamplesLane(entry: string): SessionSamplesLane {
     const thread = new Worker(entry)
     thread.on('message', (reply: SessionReadReply) => {
       const pending = waiting.get(reply.id)
+      if (pending === undefined) return
       waiting.delete(reply.id)
-      if (reply.ok) pending?.resolve(reply.samples)
-      else pending?.reject(new DomainError(reply.error.code, reply.error.message, reply.error.details))
+      if (reply.ok) pending.resolve(reply.samples)
+      else pending.reject(new DomainError(reply.error.code, reply.error.message, reply.error.details))
     })
-    thread.on('error', error => { if (worker === thread) fail(error) })
-    thread.on('exit', () => { if (worker === thread) fail(stopped()) })
+    thread.on('error', error => ended(thread, error))
+    thread.on('exit', () => ended(thread, stopped()))
     worker = thread
     return thread
   }
   return {
-    read(session) {
+    async read(session) {
+      if (closed) throw new DomainError('internal', 'The session reader is closed.')
       const thread = start()
       const id = ++sequence
-      return new Promise<SessionSample[]>((resolve, reject) => {
+      return await new Promise<SessionSample[]>((resolve, reject) => {
         waiting.set(id, { resolve, reject })
         thread.postMessage({ id, session })
       })
     },
     async close() {
+      closed = true
       const thread = worker
-      worker = undefined
-      if (thread) await thread.terminate()
-      fail(stopped())
+      ended(thread, stopped())
+      await thread?.terminate()
     }
   }
 }

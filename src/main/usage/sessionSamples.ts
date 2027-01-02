@@ -39,8 +39,8 @@ export interface SessionSample {
 export function readSessionSamples({ host, file, asOf }: SessionRead): SessionSample[] {
   const { sessionId, threads } = host === 'omp' ? ompSession(file) : claudeSession(file, asOf, true)
   const byName = new Map(threads.map((thread) => [thread.name, thread]))
-  // A forked OMP session starts with a copy of the history it was forked from, which the first session's file records.
-  const since = host === 'omp' ? (byName.get('main')?.startedAt ?? 0) : 0
+  // The main thread comes first. A forked OMP session starts with a copy of the history it was forked from, which the first session's file records.
+  const since = host === 'omp' ? threads[0].startedAt : 0
   return threads.flatMap((thread) =>
     thread.usage
       .filter(({ at, model }) => at >= since && model !== SYNTHETIC_MODEL)

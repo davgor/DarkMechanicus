@@ -114,6 +114,21 @@ it('tells every launch and exit listener past a failing one, and no listener onc
   expect(late).not.toHaveBeenCalled()
 })
 
+it('tells every chat-exit listener past a failing one the record of a GUI chat once per exit, and none once it unsubscribes', async () => {
+  const r = rig('omp'), chat = r.newChat()
+  r.sessions.onChatExit(() => { throw new Error('chat exit listener failed') })
+  const exited = vi.fn()
+  const stop = r.sessions.onChatExit(exited)
+  expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+  expect(exited).not.toHaveBeenCalled()
+  await r.sessions.stop(chat)
+  expect(exited).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: chat.id, folder: chat.folder }))
+  stop()
+  expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+  await r.sessions.stop(chat)
+  expect(exited).toHaveBeenCalledTimes(1)
+})
+
 it('tells every turn-end listener past a failing one, once per idle of a Claude or OMP chat and never for Codex', async () => {
   for (const kind of ['claude', 'omp'] as const) {
     const r = rig(kind), chat = r.newChat()

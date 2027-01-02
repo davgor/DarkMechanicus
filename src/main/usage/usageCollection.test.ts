@@ -16,7 +16,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve }
 }
 
-function rig(options: { running?: ChatRecord[]; startup?: ChatRecord[]; collect?: (chat: ChatRecord) => Promise<unknown> } = {}) {
+function rig(options: { running?: ChatRecord[]; startup?: ChatRecord[]; collect?: (chat: ChatRecord) => Promise<unknown>; getChat?: (chat: ChatRecord) => ChatRecord | null } = {}) {
   const turnListeners: Array<(chat: ChatRecord) => void> = []
   const exitListeners: Array<(chat: ChatRecord) => void> = []
   const collect = vi.fn(options.collect ?? (async () => ({ recorded: 0, skipped: 0 })))
@@ -26,7 +26,8 @@ function rig(options: { running?: ChatRecord[]; startup?: ChatRecord[]; collect?
     onTurnEnd: (listener: (chat: ChatRecord) => void) => { turnListeners.push(listener); return () => undefined },
     onExit: (listener: (chat: ChatRecord) => void) => { exitListeners.push(listener); return () => undefined },
     running: () => options.running ?? [],
-    startupChats: () => options.startup ?? [],
+    startupChats: async function* () { yield options.startup ?? [] },
+    getChat: options.getChat ?? ((chat: ChatRecord) => chat),
     now: () => NOW,
     log: { warn }
   }
@@ -106,6 +107,64 @@ describe('usage collection: ordering and startup', () => {
     startUsageCollection(r.deps)
     await vi.advanceTimersByTimeAsync(0)
     expect(r.collect.mock.calls.map(([chat]) => chat.id)).toEqual(['newest', 'fresh'])
+  })
+})
+
+describe('usage collection: fresh records', () => {
+  it('collects the stored record of a chat as it is when the collect starts, and nothing for a deleted chat', async () => {
+    const chat = chatOf('gui'), gone = chatOf('gone')
+    let stored = chat
+    const r = rig({ getChat: ref => (ref.id === 'gone' ? null : stored) })
+    startUsageCollection(r.deps)
+    r.turn(chat)
+    r.exit(gone)
+    await vi.advanceTimersByTimeAsync(1000)
+    stored = { ...chat, epicId: 'ep_saved', sessionId: 'new-session' }
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(r.collect.mock.calls).toEqual([[stored]])
+    expect(r.warn).not.toHaveBeenCalled()
+  })
+
+  it('logs a chat whose record cannot be read, by id and error code', async () => {
+    const r = rig({ getChat: () => { throw new Error('bad folder /Users/x') } })
+    startUsageCollection(r.deps)
+    r.exit(chatOf('gui'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.warn.mock.calls).toEqual([['Usage of chat gui was not collected (error).']])
+    expect(r.collect).not.toHaveBeenCalled()
+  })
+})
+
+describe('usage collection: the startup pass at quit and on failure', () => {
+  it('begins only after startup has returned, and never when the app quits first', async () => {
+    const r = rig({ startup: [chatOf('recent')] })
+    const startupChats = vi.fn(r.deps.startupChats)
+    const collection = startUsageCollection({ ...r.deps, startupChats })
+    expect(startupChats).not.toHaveBeenCalled()
+    await collection.close()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(startupChats).not.toHaveBeenCalled()
+  })
+
+  it('collects no further chat of the pass once the app quits during it', async () => {
+    const gate = deferred()
+    const r = rig({ startup: [chatOf('first', NOW), chatOf('second', NOW - DAY)], collect: () => gate.promise })
+    const collection = startUsageCollection(r.deps)
+    await vi.advanceTimersByTimeAsync(0)
+    const closing = collection.close()
+    gate.resolve()
+    await closing
+    expect(r.collect.mock.calls.map(([chat]) => chat.id)).toEqual(['first'])
+  })
+
+  it('logs a pass whose chats cannot be listed by its code only, and keeps the other triggers', async () => {
+    const r = rig()
+    startUsageCollection({ ...r.deps, startupChats: () => { throw Object.assign(new Error('/Users/x'), { code: 'EIO' }) } })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.warn.mock.calls).toEqual([['The startup usage pass stopped (EIO).']])
+    r.exit(chatOf('gui'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.collect).toHaveBeenCalledTimes(1)
   })
 })
 

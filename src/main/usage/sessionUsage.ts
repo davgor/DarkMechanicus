@@ -20,7 +20,6 @@ import { ompFilePaths } from '../terminals/ompSession'
 import type { UsageLedger } from './usageLedger'
 import { readSessionSamples, type SessionHost, type SessionRead, type SessionSample } from './sessionSamples'
 
-
 interface SessionUsageOptions {
   ledger: Pick<UsageLedger, 'record'>
   userData: string
@@ -34,6 +33,8 @@ interface SessionUsageOptions {
   log: { warn: (line: string) => void }
   /** Reads one session. Default: `readSessionSamples`, in this thread. */
   read?: (session: SessionRead) => SessionSample[] | Promise<SessionSample[]>
+  /** True once nothing more may be recorded (the app is quitting); the next collect finds the rest again. */
+  stopped?: () => boolean
 }
 
 interface CollectResult {
@@ -47,7 +48,6 @@ interface SessionUsage {
   /** Records the chat's finished requests that are not in the ledger yet. Collects of one chat run one after another. */
   collect: (chat: ChatRecord) => Promise<CollectResult>
 }
-
 
 function namesIn(folder: string): string[] {
   try {
@@ -85,7 +85,7 @@ function dedupeKeyOf({ host, sessionId, thread, key }: SessionSample): string {
   return `${host}:${sessionId}:${createHash('sha256').update(thread).digest('hex').slice(0, 16)}:${key}`
 }
 
-function rowOf(chat: ChatRecord, sample: SessionSample, ticketKey: string | null): UsageRecordInput {
+function rowOf(chat: ChatRecord, sample: SessionSample, ticketKeys: ReadonlyMap<string, string>): UsageRecordInput {
   return {
     ...usageFieldsOf(sample.breakdown),
     at: new Date(sample.at).toISOString(),
@@ -94,7 +94,7 @@ function rowOf(chat: ChatRecord, sample: SessionSample, ticketKey: string | null
     epicId: chat.epicId ?? null,
     runId: chat.runId ?? null,
     attemptId: sample.attemptId,
-    ticketKey,
+    ticketKey: sample.attemptId === null ? null : (ticketKeys.get(sample.attemptId) ?? null),
     cardId: chat.cardId ?? null,
     host: sample.host,
     source: 'session_file',
@@ -153,15 +153,15 @@ async function resolveTicketKeys(options: SessionUsageOptions, known: Map<string
 const RECORD_BATCH = 100
 
 /** Records every sample, yielding to the event loop between batches so one long chat does not hold the main thread; one the ledger refuses does not stop the rest. */
-async function recordAll({ ledger, log }: SessionUsageOptions, ticketKeys: ReadonlyMap<string, string>, chat: ChatRecord, samples: readonly SessionSample[]): Promise<CollectResult> {
+async function recordAll({ ledger, log, stopped }: SessionUsageOptions, ticketKeys: ReadonlyMap<string, string>, chat: ChatRecord, samples: readonly SessionSample[]): Promise<CollectResult> {
   let recorded = 0
   let refused = 0
   let refusal = ''
   for (const [index, sample] of samples.entries()) {
     if (index > 0 && index % RECORD_BATCH === 0) await new Promise(resolve => setImmediate(resolve))
-    const ticketKey = sample.attemptId === null ? null : (ticketKeys.get(sample.attemptId) ?? null)
+    if (stopped?.()) break
     try {
-      if (ledger.record(rowOf(chat, sample, ticketKey)).recorded) recorded += 1
+      if (ledger.record(rowOf(chat, sample, ticketKeys)).recorded) recorded += 1
     } catch (error) {
       refused += 1
       refusal = codeOf(error)

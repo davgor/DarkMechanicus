@@ -866,7 +866,7 @@ class SessionManager {
     void entry.ending.then(entry.completeClose, entry.rejectClose)
     // Told once per process, after `ending` is set, so a listener already sees the chat not running.
     this.tell(this.exitListeners, entry.chat.id)
-    this.chatExited(entry)
+    this.tell(this.chatExitListeners, entry.chat)
     // Natural close can precede the transport's retained process-tree cleanup.
     void this.awaitCleanup(entry).catch(() => undefined)
     // Auth may require user/network time; it must never hold process shutdown open.
@@ -1242,28 +1242,15 @@ class SessionManager {
     this.firstTurn(entry, firstMessage)
     this.tell(this.launchListeners, entry.chat.id)
   }
-  /** A listener that throws never stands in the way of the exit or launch it is told of. */
-  private tell(listeners: ReadonlySet<(chatId: string) => void>, chatId: string): void {
+  /** A listener that throws never stands in the way of the exit, launch or turn end it is told of. */
+  private tell<T>(listeners: ReadonlySet<(told: T) => void>, told: T): void {
     for (const listener of listeners) {
-      try { listener(chatId) } catch { /* A listener's failure is its own. */ }
+      try { listener(told) } catch { /* A listener's failure is its own. */ }
     }
   }
-  /** Tells every turn-end listener the chat whose Claude or OMP turn just went idle; a throwing listener stands alone. */
+  /** Tells the turn-end listeners of a Claude or OMP chat; a Codex turn end is never told. */
   private turnEnded(entry: Entry): void {
-    if (entry.protocol === 'codex') return
-    for (const listener of this.turnListeners) {
-      try { listener(entry.chat) } catch { /* A listener's failure is its own. */ }
-    }
-  }
-  /** Tells every chat-exit listener the chat whose process has exited; a throwing listener stands alone. */
-  private chatExited(entry: Entry): void {
-    for (const listener of this.chatExitListeners) {
-      try { listener(entry.chat) } catch { /* A listener's failure is its own. */ }
-    }
-  }
-  private listenTurn(listener: (chat: ChatRecord) => void): () => void {
-    this.turnListeners.add(listener)
-    return () => { this.turnListeners.delete(listener) }
+    if (entry.protocol !== 'codex') this.tell(this.turnListeners, entry.chat)
   }
   /** A desktop-control launch is a Skitarii chat's own fresh launch: never one already starting or running. */
   private assertComputerLaunch(chat: ChatRecord, computer: ComputerLaunch | undefined, reserved: Entry | undefined, previous: Entry | undefined): void {
@@ -1564,17 +1551,14 @@ class SessionManager {
     entry.grantIds.splice(index, 1)
     return true
   }
-  private listen(listeners: Set<(chatId: string) => void>, listener: (chatId: string) => void): () => void {
+  private listen<T>(listeners: Set<(told: T) => void>, listener: (told: T) => void): () => void {
     listeners.add(listener)
     return () => { listeners.delete(listener) }
   }
   onExit(listener: (chatId: string) => void): () => void { return this.listen(this.exitListeners, listener) }
   onLaunch(listener: (chatId: string) => void): () => void { return this.listen(this.launchListeners, listener) }
-  onTurnEnd(listener: (chat: ChatRecord) => void): () => void { return this.listenTurn(listener) }
-  onChatExit(listener: (chat: ChatRecord) => void): () => void {
-    this.chatExitListeners.add(listener)
-    return () => { this.chatExitListeners.delete(listener) }
-  }
+  onTurnEnd(listener: (chat: ChatRecord) => void): () => void { return this.listen(this.turnListeners, listener) }
+  onChatExit(listener: (chat: ChatRecord) => void): () => void { return this.listen(this.chatExitListeners, listener) }
   async deleteChat(ref: ChatRef, remove: () => Promise<void>): Promise<void> {
     const chat = this.deps.store.getChat(ref)
     if (chat === null) return remove()
