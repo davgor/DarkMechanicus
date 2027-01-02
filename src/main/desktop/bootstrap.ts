@@ -243,14 +243,9 @@ function agentLocatorDeps(): AgentLocatorDeps {
   return { environment: nodeInstallEnvironment(), env: process.env, run: runProcess, inspect: inspectExecutable }
 }
 
-/** What finding Codex reads of this machine: the agent locator's reads plus the Codex Desktop package. */
-function codexLocatorDeps(): AgentLocatorDeps {
-  return agentLocatorDeps()
-}
-
 /** A Codex Desktop row re-resolved to the installed package (and the row updated) before each sign-in check and launch. */
 function codexPathResolver(agents: Pick<AgentRegistry, 'upsert'>): (agent: AgentView) => Promise<string> {
-  return (agent) => currentCodexPath(agent, { locateDesktop: () => locateCodexDesktop(codexLocatorDeps()), agents })
+  return (agent) => currentCodexPath(agent, { locateDesktop: () => locateCodexDesktop(agentLocatorDeps()), agents })
 }
 
 /**
@@ -1682,7 +1677,7 @@ function bridgeHandlers(options: BridgeHandlerOptions) {
       return mode === 'forge-world' ? forge.openWorld(source) : forge.openProject(source)
     },
     pickExecutable,
-    locateCodex: () => locateCodex(codexLocatorDeps()),
+    locateCodex: () => locateCodex(agentLocatorDeps()),
     locateAgent: (kind) => locateAgent(kind, agentLocatorDeps(), kind === 'codex' ? locateCodexDesktop : null),
     probeAgent: probeExecutable,
     installAgent: (kind) => installer.download(kind),
