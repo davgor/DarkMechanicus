@@ -45,7 +45,7 @@ export function isChordKey(key: string): boolean {
 }
 
 /** The keyboard event fields a chord reads; a DOM `KeyboardEvent` has them all. */
-interface KeyboardEventLike {
+export interface KeyboardEventLike {
   code: string
   metaKey: boolean
   ctrlKey: boolean
