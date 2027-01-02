@@ -113,10 +113,11 @@ async function switchMode(_h, on) {
   return { ok: saved.ok, error: saved.error?.message }
 }
 
-/** The covers xterm drew, in page pixels. */
+/** The covers xterm drew, in pixels from the terminal's own corner: the chat's header above it may change its height. */
 function covers(_h, count) {
+  const origin = document.querySelector('section.terminal-pane [data-testid="terminal-host"] .xterm-screen')?.getBoundingClientRect()
   const shown = [...document.querySelectorAll('.xterm-decoration')].filter((element) => element.style.display !== 'none')
-  const rects = shown.map((element) => element.getBoundingClientRect()).map(({ x, y, width, height }) => ({ x, y, width, height })).sort((a, b) => a.y - b.y)
+  const rects = shown.map((element) => element.getBoundingClientRect()).map(({ x, y, width, height }) => ({ x: x - origin.x, y: y - origin.y, width, height })).sort((a, b) => a.y - b.y)
   return { ok: rects.length === count, rects }
 }
 
@@ -134,13 +135,6 @@ async function typeLine(session, line) {
 async function click(session, { x, y, width, height }) {
   const at = { x: x + width / 2, y: y + height / 2, button: 'left', clickCount: 1 }
   for (const type of ['mousePressed', 'mouseReleased']) await session.page.call('Input.dispatchMouseEvent', { type, ...at })
-}
-
-async function shot(session, name) {
-  await delay(400)
-  const { data } = await session.page.call('Page.captureScreenshot', { format: 'png' })
-  writeFileSync(join(session.out, name), Buffer.from(data, 'base64'))
-  return name
 }
 
 /** The PNG predictor of a byte from its left, upper and upper-left neighbors. */
@@ -195,16 +189,39 @@ function flat(image, scale, { x, y, width, height }) {
   return true
 }
 
-/** Fails unless each rectangle of the saved image is covered (one flat color) or, with `covered` false, shows letters. */
+/** A rectangle of the terminal, in page pixels, by where the terminal was in the last image. */
+const onPage = (session, rect) => ({ ...rect, x: rect.x + session.view.x, y: rect.y + session.view.y })
+
+/**
+ * Fails unless each rectangle of the terminal is covered in the saved image (one flat color) or, with `covered` false,
+ * shows letters.
+ */
 function assertDrawn(session, name, rects, covered) {
   const image = decodePng(join(session.out, name))
-  const wrong = rects.filter((rect) => flat(image, image.width / session.view.width, rect) !== covered)
-  if (wrong.length > 0) throw new Error(`${name}: ${wrong.length} of ${rects.length} places ${covered ? 'are not covered' : 'show no letters'}: ${JSON.stringify(wrong)}`)
+  const wrong = rects.filter((rect) => flat(image, image.width / session.view.width, onPage(session, rect)) !== covered)
+  if (wrong.length > 0) throw new Error(`${name}: ${wrong.length} of ${rects.length} places ${covered ? 'are not covered' : 'show no letters'}: ${JSON.stringify({ view: session.view, wrong })}`)
 }
 
 function view(_h) {
   const screen = document.querySelector('section.terminal-pane [data-testid="terminal-host"] .xterm-screen')?.getBoundingClientRect()
   return { ok: !!screen, width: innerWidth, x: screen?.x, y: screen?.y }
+}
+
+/**
+ * Saves the page as `name`, and keeps where the terminal was in it as `session.view`: measured before and after the
+ * image, and taken again if the terminal moved in between, as it does when the chat's header gains or loses a line.
+ */
+async function shot(session, name) {
+  await delay(400)
+  for (;;) {
+    const before = await harness.page(session, view)
+    const { data } = await session.page.call('Page.captureScreenshot', { format: 'png' })
+    const after = await harness.page(session, view)
+    if (!before.ok || JSON.stringify(before) !== JSON.stringify(after)) continue
+    writeFileSync(join(session.out, name), Buffer.from(data, 'base64'))
+    session.view = after
+    return name
+  }
 }
 
 /**
@@ -215,7 +232,7 @@ async function redrawn(session, signal, cell) {
   await typeLine(session, REDRAW)
   await delay(WINDOWS ? 6_000 : 4_000, undefined, { signal })
   const name = await shot(session, 'terminal-alternate-redrawn.png')
-  const row = (number, index, from, length) => ({ x: session.view.x + from * cell.width, y: session.view.y + index * cell.height, width: length * cell.width, height: cell.height })
+  const row = (number, index, from, length) => ({ x: from * cell.width, y: index * cell.height, width: length * cell.width, height: cell.height })
   assertDrawn(session, name, REDRAWN.map((number, index) => row(number, index, `${number} `.length, `mail${number}@ex.com`.length)), true)
   assertDrawn(session, name, REDRAWN.map((number, index) => row(number, index, 0, `${number}`.length)), false)
   await typeLine(session, LEAVE)
@@ -241,10 +258,9 @@ async function terminal(session, signal) {
     session.lastProbe = found
     return found.rects.length >= 4 && found
   }, signal)
-  session.view = await harness.until(session, signal, view)
   const files = [await shot(session, 'terminal-on.png')]
   assertDrawn(session, 'terminal-on.png', on.rects, true)
-  await click(session, on.rects[1])
+  await click(session, onPage(session, on.rects[1]))
   const revealed = await harness.until(session, signal, covers, on.rects.length - 1)
   files.push(await shot(session, 'terminal-revealed.png'))
   assertDrawn(session, 'terminal-revealed.png', [on.rects[1]], false)
