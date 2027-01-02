@@ -14,6 +14,8 @@ import {
   removeAlwaysAsk,
   validForm
 } from './notificationSettingsForm'
+import { TelegramSettings } from './TelegramSettings'
+import { useSettled } from './useSettled'
 
 type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number]
 type Arbitration = Settings['arbitration']
@@ -134,30 +136,32 @@ function useNotificationForm(): NotificationFormState {
 }
 
 /**
- * The "Notifications & approvals" section: edits main's settings and saves the whole object at once. While desktop
- * control is on, a save that loosens a security setting is locked with the note; a tightening save stays open (D §5.6).
+ * The "Notifications & approvals" section: the OS notification and approval settings, then the Telegram subsection.
  */
-export function NotificationSettings(): JSX.Element {
+export function NotificationSettings({ onSettled }: { onSettled?(): void }): JSX.Element {
+  return (
+    <div className="notification-settings">
+      <DesktopSettings onSettled={onSettled} />
+      <TelegramSettings />
+    </div>
+  )
+}
+
+/**
+ * Edits main's settings and saves the whole object at once. While desktop control is on, a save that loosens a security
+ * setting is locked with the note; a tightening save stays open (D §5.6).
+ */
+function DesktopSettings({ onSettled }: { onSettled?(): void }): JSX.Element {
   const state = useNotificationForm()
   const lock = useDesktopLock()
+  useSettled(state.kind === 'loading', onSettled)
   if (state.kind === 'loading') return <p className="settings-empty">Loading…</p>
-  if (state.kind === 'failed') {
-    return (
-      <div className="settings-load-failed">
-        <p className="form-error" role="alert">
-          Could not load the notification settings. {state.message}
-        </p>
-        <Button size="sm" onClick={state.retry}>
-          Retry
-        </Button>
-      </div>
-    )
-  }
+  if (state.kind === 'failed') return <LoadFailed message={state.message} retry={state.retry} />
   const { baseline, form, notice, saving, generation, edit, revert, save } = state
   const dirty = isDirty(form, baseline)
   const locked = lock !== null && looseningChanges(baseline, form).length > 0
   return (
-    <div className="notification-settings">
+    <>
       <EventsGroup form={form} edit={edit} />
       <FocusedGroup form={form} edit={edit} />
       <ArbitrationGroup
@@ -184,6 +188,19 @@ export function NotificationSettings(): JSX.Element {
           Revert
         </button>
       </div>
+    </>
+  )
+}
+
+function LoadFailed({ message, retry }: { message: string; retry(): void }): JSX.Element {
+  return (
+    <div className="settings-load-failed">
+      <p className="form-error" role="alert">
+        Could not load the notification settings. {message}
+      </p>
+      <Button size="sm" onClick={retry}>
+        Retry
+      </Button>
     </div>
   )
 }

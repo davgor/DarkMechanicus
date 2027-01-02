@@ -515,6 +515,12 @@ describe('links from other screens', () => {
     expect(recorder.landings).toEqual([{ kind: 'thread', chatId: 'chat_1', threadId: 'claude_thread_toolu_1' }])
   })
 
+  it('opens Settings and asks for its Notifications & approvals section', () => {
+    recorder.actions().openNotificationSettings()
+    expect(recorder.selections).toMatchObject([{ agentPane: { kind: 'settings' } }])
+    expect(recorder.landings).toEqual([{ kind: 'notificationSettings' }])
+  })
+
   it('forgets the request once a view took it, and when the person goes somewhere else', () => {
     const actions = recorder.actions()
     actions.landed()

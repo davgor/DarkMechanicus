@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { TelegramOptions, TelegramStatus } from '../../shared/desktop/api'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AppHarness } from './__mocks__/appHarness'
 import { EPIC_A, epicDetail, epicSummary, folderView, storageStatus } from './__mocks__/fixtures'
 import { settle } from './__mocks__/settle'
@@ -188,8 +187,48 @@ describe('App GitHub account', () => {
   })
 })
 
-describe('footer notification controls', () => {
-  it('remembers collapse across mounts and pairs the bot without rendering credentials', async () => {
+const settingsHeading = (): HTMLElement => screen.getByRole('heading', { level: 2, name: 'Notifications & approvals' })
+
+async function openNotifications(): Promise<void> {
+  fireEvent.click(sidebar().getByRole('button', { name: 'Notifications' }))
+  await settle()
+}
+
+describe('footer Notifications link', () => {
+  it('opens Settings on the Notifications & approvals section, with no dialog', async () => {
+    const scrolled: Element[] = []
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push(this) }
+    try {
+      await start()
+      await openNotifications()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeTruthy()
+      expect(screen.getByRole('region', { name: 'Telegram' })).toBeTruthy()
+      expect(document.activeElement).toBe(settingsHeading())
+      expect(scrolled).toEqual([settingsHeading()])
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    }
+  })
+
+  it('returns to the section when pressed while Settings is already open', async () => {
+    await start()
+    await openNotifications()
+    const link = sidebar().getByRole('button', { name: 'Notifications' })
+    link.focus()
+    expect(document.activeElement).toBe(link)
+    await openNotifications()
+    expect(document.activeElement).toBe(settingsHeading())
+  })
+
+  it('leaves the Settings link opening the screen without moving focus to a section', async () => {
+    await start()
+    fireEvent.click(sidebar().getByRole('button', { name: 'Settings' }))
+    await settle()
+    expect(document.activeElement).not.toBe(settingsHeading())
+  })
+
+  it('stays hidden while the footer is collapsed, across mounts', async () => {
     await start()
     fireEvent.click(sidebar().getByRole('button', { name: /Collapse footer/ }))
     expect(sidebar().queryByText('Notifications')).toBeNull()
@@ -197,123 +236,6 @@ describe('footer notification controls', () => {
     await start()
     expect(sidebar().queryByText('Notifications')).toBeNull()
     fireEvent.click(sidebar().getByRole('button', { name: /Expand footer/ }))
-    fireEvent.click(sidebar().getByRole('button', { name: 'Notifications' }))
-    await settle()
-    const modal = within(screen.getByRole('dialog', { name: 'Notifications' }))
-    expect(modal.getByText('Connect your bot to receive agent questions.')).toBeTruthy()
-    fireEvent.click(modal.getByRole('button', { name: 'Pair from clipboard' }))
-    await settle()
-    expect(modal.getByText('/start pair-code')).toBeTruthy()
-    expect(modal.getByText('Token configured, awaiting pairing')).toBeTruthy()
-    fireEvent.click(modal.getByRole('button', { name: 'Close' }))
-    expect(screen.queryByRole('dialog')).toBeNull()
-    let enabled = true
-    h.dm.setTelegramEnabled = async value => { enabled = value }
-    h.dm.telegramStatus = async () => ({ configured: true, enabled, paired: true, issue: '', preview: 'masked', events: { blocking: true, agent: true } })
-    fireEvent.click(sidebar().getByRole('button', { name: 'Notifications' }))
-    await settle()
-    expect(screen.getByText('Recipient paired')).toBeTruthy()
-    expect(screen.queryByText('/start pair-code')).toBeNull()
-    const toggle = screen.getByRole('switch', { name: 'Telegram notifications' })
-    expect(toggle.getAttribute('aria-checked')).toBe('true')
-    fireEvent.click(toggle)
-    await settle()
-    expect(toggle.getAttribute('aria-checked')).toBe('false')
-  })
-})
-
-const STORED: TelegramStatus = { configured: true, enabled: true, paired: true, issue: '', preview: 'generic', events: { blocking: false, agent: true } }
-
-async function openDialog(): Promise<void> {
-  await start()
-  fireEvent.click(sidebar().getByRole('button', { name: 'Notifications' }))
-  await settle()
-}
-const radio = (name: string): HTMLInputElement => screen.getByRole<HTMLInputElement>('radio', { name })
-const box = (name: string): HTMLInputElement => screen.getByRole<HTMLInputElement>('checkbox', { name })
-const group = (name: string): HTMLFieldSetElement => screen.getByRole<HTMLFieldSetElement>('group', { name })
-
-/** A promise the test settles by hand. */
-function deferred<T = void>(): { promise: Promise<T>; resolve(value: T): void } {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => { resolve = done })
-  return { promise, resolve }
-}
-
-describe('footer Telegram options', () => {
-  it('shows the stored options and saves the full object on each change', async () => {
-    const saved: TelegramOptions[] = []
-    let status = STORED
-    h.dm.telegramStatus = async () => status
-    h.dm.setTelegramOptions = async (options) => { saved.push(options); status = { ...status, ...options } }
-    await openDialog()
-    expect(screen.getByRole('dialog').textContent).toContain('Telegram also receives blocking events and agent notices.')
-    expect(group('Preview').disabled).toBe(false)
-    expect([radio('Masked preview').checked, radio('Generic only').checked]).toEqual([false, true])
-    expect([box('Blocking events').checked, box('Agent notices').checked]).toEqual([false, true])
-    fireEvent.click(box('Agent notices'))
-    await settle()
-    fireEvent.click(radio('Masked preview'))
-    await settle()
-    expect(saved).toEqual([
-      { preview: 'generic', events: { blocking: false, agent: false } },
-      { preview: 'masked', events: { blocking: false, agent: false } }
-    ])
-    expect([radio('Masked preview').checked, box('Agent notices').checked]).toEqual([true, false])
-  })
-
-  it('disables the controls until a recipient is paired', async () => {
-    await openDialog()
-    expect([group('Preview').disabled, group('Categories').disabled]).toEqual([true, true])
-    expect([radio('Masked preview').checked, box('Blocking events').checked, box('Agent notices').checked]).toEqual([true, true, true])
-  })
-
-})
-
-describe('footer Telegram options while saving', () => {
-  afterEach(() => vi.useRealTimers())
-
-  it('is not undone by a status refresh during or across a save', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-    let status = STORED
-    let held: Promise<TelegramStatus> | undefined
-    h.dm.telegramStatus = () => held ?? Promise.resolve(status)
-    const save = deferred()
-    h.dm.setTelegramOptions = () => save.promise
-    await openDialog()
-    fireEvent.click(box('Agent notices'))
-    await act(() => vi.advanceTimersByTimeAsync(2000))
-    expect(box('Agent notices').checked).toBe(false)
-    const stale = deferred<TelegramStatus>()
-    held = stale.promise
-    await act(() => vi.advanceTimersByTimeAsync(2000))
-    status = { ...STORED, events: { blocking: false, agent: false } }
-    held = undefined
-    await act(async () => save.resolve())
-    await act(async () => stale.resolve(STORED))
-    expect(box('Agent notices').checked).toBe(false)
-  })
-
-  it('keeps the newest choice shown until every overlapping save has finished', async () => {
-    h.dm.telegramStatus = async () => STORED
-    const saves: ReturnType<typeof deferred<void>>[] = []
-    h.dm.setTelegramOptions = () => { saves.push(deferred()); return saves.at(-1)!.promise }
-    await openDialog()
-    fireEvent.click(box('Agent notices'))
-    fireEvent.click(box('Blocking events'))
-    await act(async () => saves[0].resolve())
-    expect([box('Blocking events').checked, box('Agent notices').checked]).toEqual([true, false])
-    await act(async () => saves[1].resolve())
-    expect([box('Blocking events').checked, box('Agent notices').checked]).toEqual([true, false])
-  })
-
-  it('reports a failed save and shows the stored value again', async () => {
-    h.dm.telegramStatus = async () => STORED
-    h.dm.setTelegramOptions = async () => { throw new Error('no store') }
-    await openDialog()
-    fireEvent.click(box('Agent notices'))
-    await settle()
-    expect(screen.getByRole('alert').textContent).toBe('Could not save Telegram settings.')
-    expect(box('Agent notices').checked).toBe(true)
+    expect(sidebar().getByRole('button', { name: 'Notifications' })).toBeTruthy()
   })
 })

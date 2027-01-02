@@ -1,4 +1,3 @@
-import { Notifications } from './Notifications'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import type { StorageStatusView } from '../../../shared/domain/views'
@@ -19,6 +18,8 @@ interface SidebarFooterProps {
   /** The app Settings screen is open: its link is the current page. */
   settingsOpen: boolean
   onOpenSettings(): void
+  /** Opens Settings on its Notifications & approvals section. */
+  onOpenNotifications(): void
   onFlush(): void
   onReconcile(): void
   children?: ReactNode
@@ -54,6 +55,17 @@ function GithubLine(): JSX.Element | null {
           />
         </>
       )}
+    </div>
+  )
+}
+
+function NotificationsLine({ onOpen }: { onOpen(): void }): JSX.Element {
+  return (
+    <div className="footer-line">
+      <Icon name="bell" size={15} />
+      <button type="button" className="footer-link" onClick={onOpen}>
+        Notifications
+      </button>
     </div>
   )
 }
@@ -98,7 +110,7 @@ export function SidebarFooter(props: SidebarFooterProps): JSX.Element {
           Settings
         </button>
       </div>
-      <Notifications />
+      <NotificationsLine onOpen={props.onOpenNotifications} />
       <GithubLine />
       <BranchWarning warning={warning} props={props} />
       {props.children}

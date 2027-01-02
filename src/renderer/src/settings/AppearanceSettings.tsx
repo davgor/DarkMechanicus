@@ -4,6 +4,7 @@ import { Button } from '../components/Button'
 import { CommandError } from '../api/dm'
 import { useToasts } from '../app/toasts'
 import { useAppearance } from './appearance'
+import { useSettled } from './useSettled'
 
 const BACKDROP_CHOICES: readonly { value: Backdrop; label: string; help: string }[] = [
   {
@@ -18,10 +19,11 @@ const BACKDROP_CHOICES: readonly { value: Backdrop; label: string; help: string 
  * The "Appearance" section: the backdrop behind folder GUI chats and the epic Agent tab. A choice saves at once through
  * main and switches every open chat.
  */
-export function AppearanceSettings(): JSX.Element {
+export function AppearanceSettings({ onSettled }: { onSettled?(): void }): JSX.Element {
   const { load, retry, save } = useAppearance()
   const toasts = useToasts()
   const [saving, setSaving] = useState(false)
+  useSettled(load.kind === 'loading', onSettled)
   if (load.kind === 'loading') return <p className="settings-empty">Loading…</p>
   if (load.kind === 'failed') {
     return (

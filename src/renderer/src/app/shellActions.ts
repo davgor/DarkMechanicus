@@ -117,6 +117,8 @@ export interface ShellActions {
   openAddAgent(): void
   /** Opens the app Settings screen in place of the folder or epic view. */
   openSettings(): void
+  /** Opens the app Settings screen, focused and scrolled to its Notifications & approvals section. */
+  openNotificationSettings(): void
   /** Opens one connected agent's page in place of the folder or epic view. */
   openAgent(id: AgentId): void
   /** Opens a cult's page in place of the folder or epic view; with a member, its comms pane shows that member's terminal. */
@@ -164,7 +166,7 @@ async function whileBusy(deps: ShellDeps, key: BusyKey, work: () => Promise<void
 
 type SelectionActions = Pick<
   ShellActions,
-  'selectFolder' | 'selectEpic' | 'selectKanban' | 'selectMetrics' | 'selectLearnings' | 'selectChat' | 'openAddAgent' | 'openSettings' | 'openAgent' | 'openCult' | 'changed'
+  'selectFolder' | 'selectEpic' | 'selectKanban' | 'selectMetrics' | 'selectLearnings' | 'selectChat' | 'openAddAgent' | 'openSettings' | 'openNotificationSettings' | 'openAgent' | 'openCult' | 'changed'
 >
 
 function showEpic(deps: ShellDeps, path: string, epicId: string): void {
@@ -175,6 +177,11 @@ function showEpic(deps: ShellDeps, path: string, epicId: string): void {
 function showChat(deps: ShellDeps, path: string, chatId: string): void {
   deps.select({ folderPath: path, epicId: null, chatId })
   deps.revealAgents(path)
+}
+
+function openSettingsScreen(deps: ShellDeps, request: Landing | null = null): void {
+  deps.land(request)
+  deps.select({ folderPath: deps.selectedPath, epicId: null, agentPane: { kind: 'settings' } })
 }
 
 /** Going anywhere the person chose forgets a request no screen has taken yet. */
@@ -217,10 +224,8 @@ function selectionActions(deps: ShellDeps): SelectionActions {
       deps.land(null)
       deps.select({ folderPath: deps.selectedPath, epicId: null, agentPane: { kind: 'agent', agent } })
     },
-    openSettings: () => {
-      deps.land(null)
-      deps.select({ folderPath: deps.selectedPath, epicId: null, agentPane: { kind: 'settings' } })
-    },
+    openSettings: () => openSettingsScreen(deps),
+    openNotificationSettings: () => openSettingsScreen(deps, { kind: 'notificationSettings' }),
     openCult: (cultId, memberChatId) => {
       deps.land(null)
       deps.select({ folderPath: deps.selectedPath, epicId: null, agentPane: { kind: 'cult', cultId, ...(memberChatId === undefined ? {} : { memberChatId }) } })
