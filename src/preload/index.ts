@@ -230,9 +230,8 @@ const settings: SettingsApi = {
   setAppearance: (next) => ipcRenderer.invoke(SETTINGS_CHANNELS.setAppearance, next)
 }
 
-/** OS notifications: `raise` sends ids only (main reads every title); a navigate push that is not a valid target is dropped. */
+/** OS notifications: a navigate push that is not a valid target is dropped. */
 const notifications: NotificationsApi = {
-  raise: (request) => ipcRenderer.invoke(NOTIFICATION_CHANNELS.raise, request),
   onNavigate: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, target: unknown): void => {
       const parsed = navigateTargetSchema.safeParse(target)

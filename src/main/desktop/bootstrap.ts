@@ -181,7 +181,7 @@ import { openUtilityWorkspace } from './utilityWorkspace'
 import { createChatGamedevGuidance } from '../gamedev/chatGamedevGuidance'
 import { createSettingsHandlers, registerSettingsIpc } from './settingsIpc'
 import { createNotifier, type NotificationEvent } from '../notify/notifier'
-import { createNotifyHandlers, registerNotifyIpc } from '../notify/notifyIpc'
+import { startOsChannel } from '../notify/osChannel'
 import type { ProjectWorkspace } from './workspaceClient'
 
 /** How often each open desktop session is marked alive. */
@@ -723,23 +723,16 @@ function chatAttention(store: ChatStore, notify: (event: NotificationEvent) => v
 }
 
 /**
- * The OS notifier over Electron's `Notification`, the app windows and main's notification settings, and the guarded
- * `notifications:raise` channel the renderer reports run events on.
+ * The OS notifier over Electron's `Notification`, the app windows and main's notification settings, and the OS side of
+ * the notice queue that feeds it. Disposing stops the queue first, so no notice is taken by a disposed notifier.
  */
-function startNotifications(
-  ipc: Pick<IpcMain, 'handle'>, registry: Pick<FolderRegistry, 'resolve'>, pool: Pick<WorkspacePool, 'get'>, settings: Pick<AppSettings, 'notifications'>
-): ReturnType<typeof createNotifier> {
+function startNotifications(settings: Pick<AppSettings, 'notifications'>): Pick<ReturnType<typeof createNotifier>, 'notify' | 'dispose'> {
   const notifier = createNotifier({
     Notification, windows: () => BrowserWindow.getAllWindows(), settings: () => settings.notifications(), push: sendToWindows,
     logger, now: () => Date.now()
   })
-  registerNotifyIpc(ipc, createNotifyHandlers({
-    registry, workspaces: pool, notify: event => notifier.notify(event),
-    onUnexpectedError: (error) => {
-      logger.error('Notification request failed:', error)
-    }
-  }))
-  return notifier
+  const stopOsChannel = startOsChannel(darkMechanicusHome(), notifier)
+  return { notify: notifier.notify, dispose: () => { stopOsChannel(); notifier.dispose() } }
 }
 
 /** How GUI chats verify a worker's claim token; the bindings and ticket-key lookup come with the Magos wiring. */
@@ -1774,7 +1767,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   const activity = createActivityBindings({ file: join(app.getPath('userData'), 'agents', 'activity-bindings.jsonl') })
   const sourceCheckouts = startSourceCheckout(ipc, registry)
   const settings = createAppSettings({ db: appDb, confirm: confirmUnlessLocked(lock.locked, confirmNotificationSettings), logger })
-  const notifier = startNotifications(ipc, registry, pool, settings)
+  const notifier = startNotifications(settings)
   let verifySetup: TerminalSessionsDeps['assertForgeSetupLaunch']
   const chatImages = createChatImages({ root: join(app.getPath('userData'), 'agents', 'chat-images') })
   const { chats, quit, store, terminals, agentChats, desktopControl, logins, mail, mailboxes, grants, deliveries, contextDelivery, resumeChat, recovery, releaseFolder, endAgent, suspendChatMail, setCultDispatcher, setCultWake } = createChatProcesses({

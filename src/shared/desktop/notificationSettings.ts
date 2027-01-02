@@ -9,7 +9,10 @@ import type { CommandResult } from './api'
 import type { AppearanceSettings } from './appearanceSettings'
 
 /** The events that can raise an OS notification. `desktop_control`: desktop control ended without the person (D §5.4). */
-export const NOTIFICATION_EVENTS = ['approval_needed', 'question', 'checkpoint_ready', 'run_failed', 'run_stalled', 'browser_site', 'desktop_control'] as const
+export const NOTIFICATION_EVENTS = [
+  'approval_needed', 'question', 'checkpoint_ready', 'run_failed', 'run_stalled', 'browser_site', 'desktop_control',
+  'card_review', 'retries_exhausted', 'agent_notice'
+] as const
 
 type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number]
 
@@ -33,7 +36,10 @@ export const notificationSettingsSchema = z.strictObject({
     run_failed: z.boolean(),
     run_stalled: z.boolean(),
     browser_site: z.boolean(),
-    desktop_control: z.boolean()
+    desktop_control: z.boolean(),
+    card_review: z.boolean(),
+    retries_exhausted: z.boolean(),
+    agent_notice: z.boolean()
   }) satisfies z.ZodType<Record<NotificationEvent, boolean>>,
   sound: z.boolean(),
   whenFocused: z.enum(['skip', 'notify']),
@@ -45,7 +51,10 @@ export type NotificationSettings = z.infer<typeof notificationSettingsSchema>
 /** Every event on, with sound, skipped while the app is focused; the Magos arbiter on with nothing always asked. */
 export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   version: 1,
-  events: { approval_needed: true, question: true, checkpoint_ready: true, run_failed: true, run_stalled: true, browser_site: true, desktop_control: true },
+  events: {
+    approval_needed: true, question: true, checkpoint_ready: true, run_failed: true, run_stalled: true, browser_site: true, desktop_control: true,
+    card_review: true, retries_exhausted: true, agent_notice: true
+  },
   sound: true,
   whenFocused: 'skip',
   arbitration: { enabled: true, alwaysAsk: [], autoHandleNotes: '' }

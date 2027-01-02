@@ -1,6 +1,6 @@
 /**
  * Where a clicked OS notification lands. Main pushes a validated `NavigateTarget` (`window.dm.notifications.onNavigate`);
- * the shell subscribes once and opens the chat that holds the card, the epic's Agent tab or its checkpoint.
+ * the shell subscribes once and opens the chat, the epic's Agent tab or checkpoint, the Kanban card or the folder.
  */
 import { useEffect } from 'react'
 import type { ChatRecord } from '../../../shared/agents/chat'
@@ -10,7 +10,7 @@ import { sameFolder } from '../../../shared/git/paths'
 import type { ShellActions } from './shellActions'
 import { useLatest } from './useLatest'
 
-type NavigateActions = Pick<ShellActions, 'selectFolder' | 'selectEpic' | 'selectChat' | 'openThread' | 'openChat' | 'openEpicAgent' | 'openEpicCheckpoint'>
+type NavigateActions = Pick<ShellActions, 'selectFolder' | 'selectEpic' | 'selectKanban' | 'selectChat' | 'openThread' | 'openChat' | 'openEpicAgent' | 'openEpicCheckpoint'>
 
 interface NavigateContext {
   folders: readonly TrackedFolderView[]
@@ -60,7 +60,10 @@ function routeNavigate(target: NavigateTarget, context: NavigateContext): void {
   const path = trackedPath(context.folders, target.folder)
   if (path === null) return
   if (target.kind === 'checkpoint') context.actions.openEpicCheckpoint(path, target.epicId)
-  else context.actions.selectEpic(path, target.epicId)
+  else if (target.kind === 'epic') context.actions.selectEpic(path, target.epicId)
+  // A card deleted since the alert still opens its board, where the card panel says it cannot be read.
+  else if (target.kind === 'card') context.actions.selectKanban(path, target.cardId)
+  else context.actions.selectFolder(path)
 }
 
 /** Subscribes once to clicked-notification pushes, routing each with the newest shell state, and unsubscribes on unmount. */

@@ -26,7 +26,9 @@ export function notificationDecision(
 
 /** What the notifier needs of Electron's `Notification` instance. */
 interface NativeNotification {
-  on(event: 'click' | 'close' | 'failed', listener: () => void): unknown
+  on(event: 'click' | 'close', listener: () => void): unknown
+  /** macOS reports a refused show here, after `show()` returned. */
+  on(event: 'failed', listener: (event: unknown, error: string) => void): unknown
   show(): void
 }
 
@@ -109,8 +111,13 @@ function land(deps: Pick<NotifierDeps, 'windows' | 'push'>, target: NavigateTarg
   deps.push([window], NOTIFICATION_CHANNELS.navigate, target)
 }
 
+/** What became of an event: `duplicate` is a key shown in the last 10 minutes, `skipped` focus or a switched-off event. */
+export type NotifyOutcome = 'shown' | 'duplicate' | 'skipped' | 'unsupported'
+
 interface Notifier {
-  notify(event: NotificationEvent): void
+  notify(event: NotificationEvent): NotifyOutcome
+  /** Whether this system can show OS notifications at all. */
+  supported(): boolean
   /** How many shown notifications are still held, awaiting their click, close or failure. */
   held(): number
   dispose(): void
@@ -121,6 +128,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
   /** Held until click, close or failure: on Windows an unreferenced notification can be collected before its click arrives. */
   const live = new Set<NativeNotification>()
   let loggedUnsupported = false
+  let loggedFailure = false
   let disposed = false
 
   const show = (event: NotificationEvent, sound: boolean): void => {
@@ -136,23 +144,30 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       if (!disposed) land(deps, event.target)
     })
     notification.on('close', release)
-    notification.on('failed', release)
+    notification.on('failed', (_event, error) => {
+      release()
+      if (!loggedFailure) deps.logger.info(`An OS notification could not be shown: ${error}`)
+      loggedFailure = true
+    })
     notification.show()
   }
 
   return {
     notify(event) {
-      if (disposed) return
+      if (disposed) return 'skipped'
       const settings = deps.settings()
       const focused = deps.windows().some(window => !window.isDestroyed() && window.isFocused())
-      if (notificationDecision(event, settings, focused).action === 'skip') return
+      if (notificationDecision(event, settings, focused).action === 'skip') return 'skipped'
       if (!deps.Notification.isSupported()) {
         if (!loggedUnsupported) deps.logger.info('OS notifications are not supported on this system; skipping them.')
         loggedUnsupported = true
-        return
+        return 'unsupported'
       }
-      if (!dedupe.seen(event.key, deps.now())) show(event, settings.sound)
+      if (dedupe.seen(event.key, deps.now())) return 'duplicate'
+      show(event, settings.sound)
+      return 'shown'
     },
+    supported: () => deps.Notification.isSupported(),
     held: () => live.size,
     dispose() {
       disposed = true

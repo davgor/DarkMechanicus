@@ -293,8 +293,6 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
   'github:signOut': OPEN,
   'github:listRepositories': OPEN,
 
-  'notifications:raise': OPEN,
-
   'telegram:status': OPEN,
   // A paired phone answers the person's questions: pairing, and turning it on, are refused.
   'telegram:pair': LOCKED,

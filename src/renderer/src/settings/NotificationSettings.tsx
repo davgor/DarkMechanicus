@@ -25,7 +25,10 @@ const EVENT_LABELS: Record<NotificationEvent, string> = {
   run_failed: 'A run failed',
   run_stalled: 'A run went quiet (5 minutes)',
   browser_site: 'A site needs your approval',
-  desktop_control: 'Desktop control ended without you'
+  desktop_control: 'Desktop control ended without you',
+  card_review: 'Card ready for review',
+  retries_exhausted: 'Retries exhausted',
+  agent_notice: 'Agent notices'
 }
 
 const ARBITRATE_HELP =

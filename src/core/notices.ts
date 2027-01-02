@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Db } from './db/database'
 import { fail } from './errors'
-import { available, questionStore } from './humanQuestions'
+import { noticeAvailable, questionStore } from './humanQuestions'
 import { holdsSecretText, maskSecretText } from './storedSecrets'
 
 export const NOTICE_GUIDANCE = 'Send a one-way notice to the person only for a milestone they would want to hear about while away: a release published, an epic or sprint delivered, or a long requested task finished. Never send routine progress, and never a notice that needs an answer; use ask_human for that. Keep routine progress updates in the conversation. A key is used once per 24 hours per repository, even if that notice was not delivered; a repeat answers duplicate. The person cannot reply to a notice.'
@@ -49,7 +49,11 @@ export function noticeStore(home: string): Db {
   return questionStore(home)
 }
 
-interface NoticeRecord { repo: string; source: 'agent' | 'workflow'; category: string; key?: string; title: string; body: string }
+interface NoticeRecord {
+  repo: string; source: 'agent' | 'workflow'; category: string; key?: string; title: string; body: string
+  /** Where a clicked OS alert lands. */
+  epicId?: string | null; cardId?: string | null; chatId?: string | null
+}
 
 /** Sanitizes and inserts a notice. Callers on the store from `noticeStore` own availability, dedupe and the cap. */
 export function enqueueNotice(db: Db, notice: NoticeRecord): string {
@@ -57,8 +61,9 @@ export function enqueueNotice(db: Db, notice: NoticeRecord): string {
   const body = cleanText(notice.body, BODY_MAX)
   if (title === '' || body === '') fail('invalid_input', 'A notice needs a title and a body after control characters and secrets are removed.')
   const id = randomUUID()
-  db.run('INSERT INTO notices(id,repo,source,category,key,title,body,created) VALUES (?,?,?,?,?,?,?,?)',
-    id, notice.repo, notice.source, notice.category, notice.key ?? null, title, body, Date.now())
+  db.run('INSERT INTO notices(id,repo,source,category,key,title,body,created,epicId,cardId,chatId) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+    id, notice.repo, notice.source, notice.category, notice.key ?? null, title, body, Date.now(),
+    notice.epicId ?? null, notice.cardId ?? null, notice.chatId ?? null)
   return id
 }
 
@@ -74,7 +79,7 @@ export function notifyHuman(home: string, repo: string, input: NoticeInput): { n
   const db = noticeStore(home)
   try {
     return db.tx(() => {
-      if (!available(db)) fail('operation_unavailable', UNAVAILABLE)
+      if (!noticeAvailable(db)) fail('operation_unavailable', UNAVAILABLE)
       const now = Date.now()
       if (input.key !== undefined) {
         const prior = db.get<{ id: string }>('SELECT id FROM notices WHERE repo=? AND key=? AND created>? ORDER BY created DESC LIMIT 1', repo, input.key, now - DAY)
