@@ -336,6 +336,8 @@ function prepareDestination(deps: MigrationDeps, paths: MigrationPaths, project:
     } finally { rebuilt.close() }
 
   })
+  // The copy's one flush, after the source's write lock is released: a slow disk must not hold up the source's writers.
+  deps.fs.fsyncFile(paths.staging.dbFile)
 }
 
 function copyKnowledge(fs: FsAdapter, source: RepoLayout, staging: RepoLayout): void {

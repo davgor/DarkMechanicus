@@ -35,6 +35,12 @@ describe('rebuildCheckpoint', () => {
     db.close()
   })
 
+  it('does not flush each commit of the unpublished copy', () => {
+    const db = rebuildCheckpoint(':memory:', JSON.stringify(sourceCheckpoint()))
+    expect(db.get<{ synchronous: number }>('PRAGMA synchronous')?.synchronous).toBe(0)
+    db.close()
+  })
+
   it('refuses a checkpoint whose tables are not the current schema', () => {
     const checkpoint = sourceCheckpoint()
     const text = JSON.stringify({ ...checkpoint, tables: checkpoint.tables.filter((table) => table.name !== 'comments') })

@@ -56,10 +56,14 @@ function restoreTable(db: Db, table: Checkpoint['tables'][number]): void {
   }
 }
 
-/** The destination is newly created; SQL identifiers come only from its own migrated schema. */
+/**
+ * The destination is newly created; SQL identifiers come only from its own migrated schema. Its commits are not flushed
+ * one by one, since nothing reads the copy until it is complete: the caller closes it, then flushes the file once
+ * (`fsyncFile`) before publishing it or removing what it replaces.
+ */
 export function rebuildCheckpoint(path: string, text: string): Db {
   const checkpoint = checkpointSchema.parse(JSON.parse(text))
-  const db = openDatabase(path)
+  const db = openDatabase(path, { synchronous: 'off' })
   try {
     migrate(db)
     const names = tableNames(db)

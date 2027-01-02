@@ -156,6 +156,19 @@ describe('openDatabase pragmas', () => {
     expect(open(tempDbPath(), { synchronous: 'full' }).get<{ synchronous: number }>('PRAGMA synchronous')?.synchronous).toBe(2)
   })
 
+  it('turns synchronous off before the switch to WAL, which flushes a new database', () => {
+    const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+    try {
+      open(tempDbPath(), { synchronous: 'off' })
+      const statements = exec.mock.calls.map(([sql]) => sql)
+      expect(statements).toContain('PRAGMA journal_mode = WAL')
+      expect(statements.indexOf('PRAGMA synchronous = OFF')).toBeLessThan(statements.indexOf('PRAGMA journal_mode = WAL'))
+      expect(statements).toContain('PRAGMA synchronous = OFF')
+    } finally {
+      exec.mockRestore()
+    }
+  })
+
   it('uses a custom busy timeout, flooring fractions and clamping negatives to zero', () => {
     const timeout = (options: OpenDatabaseOptions): number | undefined =>
       open(':memory:', options).get<{ timeout: number }>('PRAGMA busy_timeout')?.timeout

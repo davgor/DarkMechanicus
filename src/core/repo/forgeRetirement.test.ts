@@ -1,13 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createHarness, type Harness } from '../../test/workspaceHarness'
 import { withForgeTransfer } from './forgeBinding'
 import { archiveRetiredForgeStore, retireForcedStore } from './forgeRetirement'
+import { nodeFs } from './nodeFs'
 
 let h: Harness
 beforeEach(() => { h = createHarness() })
-afterEach(() => h.cleanup())
+afterEach(() => { vi.restoreAllMocks(); h.cleanup() })
 
 async function exported() {
   const source = h.open('desktop', { transport: 'desktop', mode: 'repo' })
@@ -33,6 +34,19 @@ it.each(['source', 'mode'] as const)('refuses a mismatched retirement %s without
   expect(() => retireForcedStore(h.homeDir, h.root, f.member, mismatch === 'mode' ? 'db' : 'repo')).toThrow(mismatch === 'source' ? 'another source' : 'different storage mode')
   expect(readFileSync(join(f.backup, 'kanban', f.card.id, 'card.json'), 'utf8')).toBe(before)
   expect(existsSync(join(h.root, '.darkmechanicus/local/state.sqlite'))).toBe(true)
+})
+
+it('flushes the rebuilt backup database before it moves any original record', async () => {
+  const f = await exported()
+  const events: string[] = []
+  const { fsyncFile, rename } = nodeFs
+  vi.spyOn(nodeFs, 'fsyncFile').mockImplementation(path => { events.push('flush ' + path); fsyncFile(path) })
+  vi.spyOn(nodeFs, 'rename').mockImplementation((from, to) => { events.push('move ' + from); rename(from, to) })
+  retireForcedStore(h.homeDir, h.root, f.member, 'repo')
+  const flushed = events.indexOf('flush ' + join(f.backup, 'local/state.sqlite'))
+  const moved = events.findIndex(event => event.startsWith('move ' + join(h.root, '.darkmechanicus/kanban')))
+  expect(flushed).toBeGreaterThanOrEqual(0)
+  expect(moved).toBeGreaterThan(flushed)
 })
 
 it('preserves both copies when a portable backup path already exists', async () => {

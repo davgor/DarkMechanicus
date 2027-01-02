@@ -68,6 +68,8 @@ export function retireForcedStore(home: string, source: string, member: string, 
   assertContained(destination, fs, checkpoint)
   assertContained(destination, fs, backup.dbFile)
   rebuildCheckpoint(backup.dbFile, fs.readFile(checkpoint)).close()
+  // On disk before any original record moves.
+  fs.fsyncFile(backup.dbFile)
   if (fs.exists(original.machineFile)) {
     assertContained(original, fs, original.machineFile)
     writeFileSafely(env, backup.machineFile, fs.readFile(original.machineFile))
