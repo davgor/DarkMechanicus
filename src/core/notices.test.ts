@@ -62,10 +62,30 @@ describe('notify_human masking', () => {
     ['a two-character escape', '\u001bM'],
     ['a charset escape', '\u001b(B'],
     ['a bidi override', '\u202e'],
-    ['a bidi isolate', '\u2066']
+    ['a bidi isolate', '\u2066'],
+    ['a zero-width space', '\u200b'],
+    ['a soft hyphen', '\u00ad'],
+    ['a left-to-right mark', '\u200e'],
+    ['a byte order mark', '\ufeff'],
+    ['a word joiner', '\u2060'],
+    ['a combining grapheme joiner', '\u034f'],
+    ['a variation selector', '\ufe0f'],
+    ['several invisible characters in a row', '\u200b\u00ad\u{e0061}\u2060'],
+    ['invisible characters around a control character', '\u200b\u0007\u00ad']
   ])('masks a token that %s splits', (_name, split) => {
     notifyHuman(home, REPO, { title: 'Key', body: `Key dmg_${'a1'.repeat(4)}${split}${'a1'.repeat(6)} rotated` })
     expect(stored()[0]?.body).toBe('Key [grant token masked] rotated')
+  })
+})
+
+describe('notify_human invisible characters outside ASCII', () => {
+  it.each([
+    ['a family emoji', '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}'],
+    ['a keycap', '1\ufe0f\u20e3'],
+    ['a Persian zero-width non-joiner', '\u0645\u06cc\u200c\u0631\u0648\u0645']
+  ])('keeps %s as written', (_name, text) => {
+    notifyHuman(home, REPO, { title: 'Done', body: `ok ${text} ok` })
+    expect(stored()[0]?.body).toBe(`ok ${text} ok`)
   })
 })
 

@@ -23,13 +23,19 @@ const LINE_BREAKS = /\r\n|[\t\n\v\f\r]/g
 /** Every control character except the line feed `maskedText` keeps when asked to. */
 const CONTROL = /(?!\n)\p{Cc}/gu
 const BIDI = /[\u202a-\u202e\u2066-\u2069]/g
+/**
+ * Invisible characters between two printable ASCII characters, where they can only split text a reader sees as whole;
+ * beside other characters they may join emoji or shape Persian and Arabic text. The lookbehind rejects every start
+ * inside a run, so each run is scanned once and it is linear.
+ */
+const HIDDEN = /(?<=[ -~])[\p{Cf}\p{Default_Ignorable_Code_Point}]+(?=[ -~])/gu
 
 /**
- * Strips escapes, controls and bidi overrides before masking, so a secret split by them is still masked. Each line break
- * becomes `lineBreak`, and a tab a space.
+ * Strips escapes, controls, bidi overrides and invisible characters before masking, so a secret split by them is still
+ * masked. Each line break becomes `lineBreak`, and a tab a space.
  */
 export function maskedText(text: string, lineBreak: ' ' | '\n'): string {
-  const stripped = text.replace(ANSI, '').replace(LINE_BREAKS, found => found === '\t' ? ' ' : lineBreak).replace(CONTROL, '').replace(BIDI, '')
+  const stripped = text.replace(ANSI, '').replace(LINE_BREAKS, found => found === '\t' ? ' ' : lineBreak).replace(CONTROL, '').replace(BIDI, '').replace(HIDDEN, '')
   return maskSecretText(stripped)
 }
 

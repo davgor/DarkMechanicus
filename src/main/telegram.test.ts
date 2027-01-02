@@ -321,6 +321,18 @@ it('masks a token in a question after removing controls, keeping line breaks and
   } finally { stop() }
 })
 
+it('masks a token in a question that invisible characters split, and keeps a family emoji', async () => {
+  const { bot, start } = pairedBot()
+  const stop = start()
+  try {
+    const token = 'dmg_' + 'ab'.repeat(32)
+    const family = '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}'
+    askHuman(env.dir, 'demo', `Use ${token.slice(0, 3)}\u200b${token.slice(3, 20)}\u00ad\u2060${token.slice(20)}? ${family}`)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(bot.outbound.map(message => message.text)).toEqual([`demo\n\nUse [grant token masked]? ${family}`])
+  } finally { stop() }
+})
+
 it('refuses options with extra keys or bad values, and any options before pairing', async () => {
   const { handlers, start } = pairedBot()
   const stop = start()
