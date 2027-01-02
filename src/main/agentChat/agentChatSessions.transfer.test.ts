@@ -395,4 +395,19 @@ describe('moving a chat right after a switch of its own', () => {
     const terminal = r.store.createChat({ folder: r.repo, agent: 'antigravity', model: null, role: 'worker', allowSave: false, surface: 'terminal' })
     expect(await r.sessions.setSurface(terminal, 'gui')).toMatchObject({ surface: 'gui', ...movable })
   })
+
+  it('tells the window when a turn ends, a prompt is answered or a move settles, so the other host is offered without a new snapshot', async () => {
+    const r = hostRig(), chat = await idleSkitariiChat(r)
+    const told = () => r.pushes.flatMap(event => event.type === 'transfer' && event.chatId === chat.id ? [event] : [])
+    expect(told().at(-1)).toMatchObject({ allowed: true, reason: null })
+    const from = told().length
+    await sendAndSettle(r, chat, 'hello')
+    expect(told().slice(from).map(event => event.allowed)).toEqual([false, true])
+    await r.move(chat, { agent: 'antigravity', model: 'gemini-4-neon' })
+    expect(told().at(-1)).toMatchObject({ allowed: true })
+    await r.sessions.setMode(chat, 'default')
+    await r.sessions.send(chat, { text: 'Create approved.txt (approval_allow)' })
+    await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    expect(told().at(-1)).toMatchObject({ allowed: false, reason: expect.stringMatching(/pending prompt/) })
+  })
 })

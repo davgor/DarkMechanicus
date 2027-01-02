@@ -136,6 +136,15 @@ afterEach(cleanup)
     expect(view.result.current.state).toMatchObject({ model: 'gemini-4-neon', thinking: 'high' })
   })
 
+  it('offers the move again once main says the turn that refused it is over', async () => {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: snapshot({ status: 'busy', transfer: { allowed: false, reason: 'Wait for the current turn to end.' } }) }
+    const view = mount(api)
+    await settle()
+    act(() => { api.emit({ ...ref, type: 'status', status: 'idle' }); api.emit({ ...ref, type: 'transfer', allowed: true, reason: null }) })
+    expect(view.result.current.state).toMatchObject({ status: 'idle', transfer: { allowed: true, reason: null } })
+  })
+
   it('starts an exited GUI session once on mount, retaining snapshot todos', async () => {
     const api = new FakeAgentChat()
     const todos = [{ threadId: null, phases: [{ name: 'Work', tasks: [] }] }]

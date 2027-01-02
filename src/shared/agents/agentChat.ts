@@ -181,6 +181,8 @@ export const attentionItemSchema = z.strictObject({
 })
 export type AttentionItem = z.infer<typeof attentionItemSchema>
 
+const transferStateSchema = z.strictObject({ allowed: z.boolean(), reason: z.string().nullable() })
+
 /** Item pushes upsert by item.id; deltas and per-thread to-dos are ephemeral. */
 export const agentChatEventSchema = z.discriminatedUnion('type', [
   z.strictObject({ ...chatRef, type: z.literal('item'), item: chatItemSchema }),
@@ -190,6 +192,8 @@ export const agentChatEventSchema = z.discriminatedUnion('type', [
   z.strictObject({ ...chatRef, type: z.literal('pending'), prompt: pendingPromptSchema.nullable() }),
   z.strictObject({ ...chatRef, type: z.literal('queued'), count: z.number().int().nonnegative() }),
   z.strictObject({ ...chatRef, type: z.literal('todos'), ...threadTodos }),
+  /** Whether the chat may move to the other host now (the snapshot's `transfer`) changed, as its turn, queue, prompt or start did. */
+  z.strictObject({ ...chatRef, type: z.literal('transfer'), ...transferStateSchema.shape }),
   /** The chat's whole attention list, on every queue or arbitration change; `[]` once it empties or the chat exits. */
   z.strictObject({ ...chatRef, type: z.literal('attention'), items: z.array(attentionItemSchema) }),
   /** The chat's desktop control changed: each phase, and `off` with the reason once control ended. */
@@ -223,7 +227,7 @@ export const agentChatSnapshotSchema = z.strictObject({
    * Whether the chat can move to another host now (`transfer`), and why not. The target's sign-in, its model and a run
    * Magos's run state are checked when the move is asked for.
    */
-  transfer: z.strictObject({ allowed: z.boolean(), reason: z.string().nullable() }).optional(),
+  transfer: transferStateSchema.optional(),
   /** The chat's desktop control phase (main's memory only, never stored); `off` when it holds none. */
   desktopControl: desktopControlPhaseSchema.optional()
 })
