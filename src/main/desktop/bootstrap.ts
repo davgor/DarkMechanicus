@@ -39,6 +39,7 @@ import { DomainError } from '../../core/errors'
 import { nodeFs } from '../../core/repo/nodeFs'
 import { resolveHomeDir } from '../../core/repo/storageMode'
 import { startTelegram } from '../telegram'
+import { startAttentionFeed } from '../notify/attentionFeed'
 import { boundForgeRoot, currentForgeTransfer } from '../../core/repo/forgeBinding'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { AgentDownloadProgress, AgentId, AgentView, BuiltInAgentKind, McpConfigView } from '../../shared/desktop/api'
@@ -1585,8 +1586,13 @@ function telegramLifecycle(ipc: Pick<IpcMain, 'handle'>, registry: FolderRegistr
   const stopTelegram = startTelegram(ipc,
     () => registry.list().filter(folder => folder.initialized && folder.available).map(folder => folder.path),
     folder => desktopWorkspace(registry, pool, folder), darkMechanicusHome())
+  // Polls as background work, so it never takes a workspace process from the screen.
+  const stopAttentionFeed = startAttentionFeed({
+    folders: () => registry.list().filter(folder => folder.initialized && folder.available).map(folder => folder.path),
+    workspace: folder => desktopWorkspace(registry, pool, folder, true), home: darkMechanicusHome()
+  })
   const closeStores = runLifecycle(pool, appDb)
-  return async () => { stopTelegram(); await closeStores() }
+  return async () => { stopAttentionFeed(); stopTelegram(); await closeStores() }
 }
 
 type ForgeBridgeOptions = Pick<ChatProcesses, 'chats' | 'store' | 'terminals' | 'agentChats' | 'contextDelivery' | 'suspendChatMail'> & {
