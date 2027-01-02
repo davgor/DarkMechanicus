@@ -42,6 +42,7 @@ import type { EpicWorkspaceProps } from './epic/EpicWorkspace'
 import type { OrchestrationHost } from './epic/orchestration'
 import { CloneDialog } from './clone/CloneDialog'
 import { DeliveryStandards } from './folder/DeliveryStandards'
+import { FirstLaunchWizard } from './firstLaunch/FirstLaunchWizard'
 import { ForgeOpen } from './folder/ForgeOpen'
 import { ProjectSetupPanel } from './forge/ProjectSetupPanel'
 import { ProvisionDialog, type ForgeProvisionAttempt } from './forge/ProvisionDialog'
@@ -81,7 +82,8 @@ interface PaneProps {
   EpicView: EpicView
   terminalKit: TerminalKit
   onRequestUntrack(folder: TrackedFolderView): void
-  onClone(): void
+  onClone(mode?: 'forge-world'): void
+  onCreateForgeWorld?(): void
   onProvision(world: TrackedFolderView): void
 }
 
@@ -310,9 +312,15 @@ function FolderTabContent({ shell, folder, tab, scheduler, sourceTarget, onProvi
   return <EpicsPanel shell={shell} folder={folder} />
 }
 
+function FirstLaunchPane({ shell, onClone, onCreateForgeWorld }: PaneProps): JSX.Element {
+  return <FirstLaunchWizard agents={shell.agents} hasFolders={shell.folders.length > 0} onTrack={shell.actions.track} onClone={onClone}
+    onCreateForgeWorld={onCreateForgeWorld} onFinish={(state) => void shell.finishFirstLaunch(state)} />
+}
+
 function MainPane(props: PaneProps): JSX.Element | null {
   const view = props.shell.view
   if (view.kind === 'settings') return <SettingsView />
+  if (view.kind === 'first-launch') return <FirstLaunchPane {...props} />
   if (view.kind === 'cult') {
     return <CultPage cultId={view.cultId} agentName={agentName('omp', props.shell.agents.agents)} scheduler={props.scheduler}
       openMember={view.memberChatId === null ? null : { chatId: view.memberChatId }} onOpenEpic={props.shell.actions.selectEpic} />
@@ -355,7 +363,7 @@ function MainContent(props: PaneProps): JSX.Element | null {
     case 'loading':
       return <LoadingView what={view.what} />
     case 'welcome':
-      return <WelcomeView onTrack={() => void actions.track()} onClone={props.onClone} />
+      return <WelcomeView onTrack={() => void actions.track()} onClone={() => props.onClone()} />
     case 'add-agent':
       return <AddAgentPane agents={shell.agents} />
     case 'agent':
@@ -589,6 +597,15 @@ function EpicCleanupHost({ shell, scheduler }: { shell: ShellModel; scheduler: S
   return <EpicCleanupDialog key={current.epicId} prompt={current} cleanUp={request => window.dm.chats.cleanUpEpic(request)} onDone={cleanup.done} />
 }
 
+function useShellCommands(shell: ShellModel, signIn: SignInViewState): void {
+  useCommand('settings.open', shell.actions.openSettings)
+  useCommand('firstLaunch.open', () => {
+    // The sign-in view covers the main view, so it would hide the wizard.
+    signIn.close()
+    shell.openFirstLaunch()
+  })
+}
+
 function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; EpicView: EpicView; terminalKit: TerminalKit }): JSX.Element {
   const update = useAppUpdate()
   const shell = useShell(scheduler)
@@ -605,7 +622,9 @@ function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; Epi
   const [provision, setProvision] = useState<{ world?: TrackedFolderView } | null>(null)
   const provisionRecovery = useRef<ForgeProvisionAttempt | null>(null)
   const { actions } = shell
-  useCommand('settings.open', actions.openSettings)
+  useShellCommands(shell, signIn)
+  const openClone = (mode?: 'forge-world'): void => setCloning(mode ?? 'repository')
+  const createForgeWorld = window.dm.forgeSetup === undefined ? undefined : () => setProvision({})
   return (
     <SignInContext.Provider value={signIn.open}>
       <AgentMailContext.Provider value={shell.mail}>
@@ -614,13 +633,12 @@ function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; Epi
               if (folder !== null && firstPrompt === null) void startNewChat(shell, folder, startingChats.current, (agent) => setFirstPrompt({ folder, agent }))
             }} onSummon={(agent) => {
               if (firstPrompt === null) setFirstPrompt({ folder: null, agent })
-            }} onClone={mode => setCloning(mode ?? 'repository')} onRequestUntrack={setPending}
-            onCreateForgeWorld={window.dm.forgeSetup === undefined ? undefined : () => setProvision({})} />
+            }} onClone={openClone} onRequestUntrack={setPending} onCreateForgeWorld={createForgeWorld} />
           <main className="app-main" aria-label="Workspace">
             {signIn.request === null ? null : <SignInView request={signIn.request} kit={terminalKit} scheduler={scheduler} onBack={signIn.close} />}
             {/* Kept while the sign-in view shows, hidden, so Back returns to the screen (and any dialog on it) as it was. */}
             <div className="main-view" hidden={signingIn}>
-              <MainPane shell={shell} EpicView={EpicView} scheduler={scheduler} terminalKit={terminalKit} onRequestUntrack={setPending} onClone={() => setCloning('repository')}
+              <MainPane shell={shell} EpicView={EpicView} scheduler={scheduler} terminalKit={terminalKit} onRequestUntrack={setPending} onClone={openClone} onCreateForgeWorld={createForgeWorld}
                 onProvision={world => setProvision({ world })} />
             </div>
           </main>

@@ -1747,7 +1747,9 @@ function startSettings(ipc: Pick<IpcMain, 'handle'>, settings: AppSettings, firs
       logger.error('Settings request failed:', error)
     }
   }))
-  registerFirstLaunchIpc(ipc, createFirstLaunch({ ...firstLaunch, logger }))
+  registerFirstLaunchIpc(ipc, createFirstLaunch({ ...firstLaunch, logger }), (error) => {
+    logger.error('First-launch request failed:', error)
+  })
 }
 
 /**
