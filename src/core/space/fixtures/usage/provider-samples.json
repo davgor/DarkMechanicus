@@ -137,6 +137,23 @@
       }
     },
     {
+      "name": "codex-app-server-recorded-cached-inside-input",
+      "format": "codex_app_server",
+      "usage": { "totalTokens": 17468, "inputTokens": 17415, "cachedInputTokens": 13952, "cacheWriteInputTokens": 0, "outputTokens": 53, "reasoningOutputTokens": 0 },
+      "expect": {
+        "input": 17415,
+        "cachedInput": 13952,
+        "cacheWrite": 0,
+        "output": 53,
+        "reasoning": 0,
+        "total": 17468,
+        "totalBasis": "reported",
+        "includesCachedInput": true,
+        "includesReasoning": true,
+        "unknown": []
+      }
+    },
+    {
       "name": "omp-recorded",
       "format": "omp",
       "usage": {

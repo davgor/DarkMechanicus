@@ -9,6 +9,9 @@ import type { ChatModelOption } from '../../shared/agents/models'
 import type { AgentId, AgentView } from '../../shared/desktop/api'
 import { SIGNED_OUT_PAUSE_REASON } from '../../shared/domain/status'
 import type { AllowanceReading } from '../../shared/usage/allowance'
+import { usageFieldsOf } from '../../shared/usage/usage'
+import { cumulativeDeltas, type UsageBreakdown } from '../../core/space/hostUsage'
+import type { UsageLedger } from '../usage/usageLedger'
 import type { ActivityBinding, ActivityBindings } from '../agents/activityBindings'
 import { reachTargets, type ReachTarget } from '../agents/chatReach'
 import { mailboxChat } from '../agents/chatMailboxOperations'
@@ -31,7 +34,7 @@ import { createOmpState, encodeOmpCommand, initLines, translateOmpLine, type Omp
 import { PendingPrompts, type ArbitrationGate, type AttentionEvent } from './pendingPrompts'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 import { desktopEndText } from '../../shared/agents/desktopControlEnd'
-import type { CommandResultEvent, ThreadClaimEvent } from './translatorEvents'
+import type { CodexUsageEvent, CommandResultEvent, ThreadClaimEvent } from './translatorEvents'
 import type { ChatImages, ChatImagesRef } from './chatImages'
 import type { TurnImage } from './toolResultImages'
 
@@ -56,6 +59,8 @@ export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
   arbitrate?: (input: { ref: ChatRef; chat: ChatRecord; agent: AgentView; prompt: PendingPrompt; inputClipped: boolean }) => ArbitrationGate
   /** Plan allowance readings the CLIs report in their own stream (Claude `rate_limit_event`, Codex `account/rateLimits/updated`). */
   allowances?: { ingest(reading: AllowanceReading): void }
+  /** The app-wide usage ledger, which takes a Codex chat's tokens as its stream reports them. */
+  usage?: Pick<UsageLedger, 'record'>
   /** One line with no reading content. */
   log?: (message: string) => void
   /** Verified worker attempts of a chat's threads, kept next to the chats; never a claim token. */
@@ -239,6 +244,8 @@ interface Entry {
   claude: ClaudeProtocolState
   omp: OmpState
   codex: CodexProtocolState
+  /** Each Codex thread's last running token total in this process: the base of the next delta. */
+  codexTotals: Map<string, UsageBreakdown>
   /** Main's own requests awaiting their reply: OMP ones by command id (`ompRequest`), Codex listings by `listing`. */
   requests: Map<string, { resolve(data: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout; listing?: number }>
   grantIds: string[]
@@ -350,7 +357,7 @@ function newEntry(chat: ChatRecord, previous?: Entry): Entry {
   for (const pending of [cancellation, ready, closed]) void pending.catch(() => undefined)
   return { chat, status: 'starting', queued: 0, turnActive: false, todos: previous?.todos ?? new Map(), protocol: 'claude', attention: '[]',
     claude: createClaudeProtocolState(), omp: createOmpState(`${randomUUID()}:`), codex: createCodexProtocolState(`${randomUUID()}:`),
-    requests: new Map(), grantIds: [], cancelled: false,
+    codexTotals: new Map(), requests: new Map(), grantIds: [], cancelled: false,
     cancellation, cancel, ready, admit, rejectReady, closed, completeClose, rejectClose, toolCalls: new Map(), toolImages: new Map(),
     // A restarted chat still waits for (and chains after) the old process's tool images, so deleteChat sees them land.
     imageWork: previous?.imageWork }
@@ -948,6 +955,30 @@ class SessionManager {
     }
   }
   /**
+   * Records what each running total adds to the thread's last one. A total before any turn of this process is a resumed
+   * thread's history: only a base. A refused row leaves the base as it was, so the next total makes up for it.
+   */
+  private recordCodexUsage(entry: Entry, events: readonly CodexUsageEvent[]): void {
+    for (const event of events) {
+      const previous = entry.codexTotals.get(event.threadId)
+      try {
+        if (previous !== undefined || entry.codex.turnStarted) this.recordCodexDelta(entry, event, previous)
+        entry.codexTotals.set(event.threadId, event.total)
+      } catch {
+        this.deps.log?.('codex usage was not recorded')
+      }
+    }
+  }
+  private recordCodexDelta({ chat, codex }: Entry, { threadId, turnId, total }: CodexUsageEvent, previous: UsageBreakdown | undefined): void {
+    const delta = cumulativeDeltas(previous === undefined ? [total] : [previous, total]).at(-1)
+    if (!delta?.total) return
+    this.deps.usage?.record({
+      ...usageFieldsOf(delta), at: this.now(), folder: chat.folder, chatId: chat.id, epicId: chat.epicId ?? null, runId: chat.runId ?? null,
+      attemptId: null, ticketKey: null, cardId: chat.cardId ?? null, host: 'codex', source: 'chat_stream', model: codex.model,
+      billing: 'unknown', dedupeKey: `codex:${threadId}:${turnId}:${total.total}`
+    })
+  }
+  /**
    * Codex's replies and requests owed (`lines`) are written at once. The chat is admitted only once the `thread/start` or
    * `thread/resume` response gave the thread id, which is then the chat's stored session: a later start resumes it.
    */
@@ -958,6 +989,7 @@ class SessionManager {
     this.write(entry, result.lines)
     for (const event of result.events) this.emit(entry, event)
     this.ingestAllowances(result.allowances)
+    this.recordCodexUsage(entry, result.internalEvents)
     entry.prompts?.update(this.stampedPrompts(entry))
     const { threadId } = entry.codex
     if (entry.codex.ready && threadId !== null && threadId !== entry.chat.sessionId) this.update(entry, { sessionId: threadId, sessionStarted: true })

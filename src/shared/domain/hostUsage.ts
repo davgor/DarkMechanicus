@@ -16,9 +16,10 @@ import type { BuiltInAgentKind } from '../desktop/api'
  * - `openai_responses`: Responses API `usage` (`input_tokens`, `output_tokens`, details).
  * - `gemini`: `usageMetadata` (`promptTokenCount`, `candidatesTokenCount`, `thoughtsTokenCount`, …).
  * - `codex`: Codex CLI `TokenUsage` (`token_count` events' `total_token_usage` and `last_token_usage`).
+ * - `codex_app_server`: the same counts in camelCase, as `codex app-server` reports them (`thread/tokenUsage/updated`).
  * - `omp`: OMP (Skitarii) session `usage` (`input`, `output`, `cacheRead`, `cacheWrite`, `totalTokens`, `cost`).
  */
-export const USAGE_FORMATS = ['anthropic_messages', 'openai_chat', 'openai_responses', 'gemini', 'codex', 'omp'] as const
+export const USAGE_FORMATS = ['anthropic_messages', 'openai_chat', 'openai_responses', 'gemini', 'codex', 'codex_app_server', 'omp'] as const
 export type UsageFormat = (typeof USAGE_FORMATS)[number]
 
 /**
@@ -57,7 +58,7 @@ export const HOST_USAGE_SUPPORT: Readonly<Record<BuiltInAgentKind, HostUsageSupp
   codex: {
     tokens: 'unavailable',
     activeTime: 'unavailable',
-    detail: 'The in-app Codex chat does not know its rollout file; relay its token_count totals over MCP.'
+    detail: 'GUI chats are recorded in Settings → Usage. dm usage cannot read them (the chat does not know its rollout file): relay its token_count totals over MCP.'
   },
   cursor: { tokens: 'unavailable', activeTime: 'unavailable', detail: 'Cursor Agent writes no token usage.' },
   autonomous: { tokens: 'unavailable', activeTime: 'unavailable', detail: 'Autonomous exposes no usage to Dark Mechanicus.' }
