@@ -113,7 +113,8 @@ describe('DM-1382 c1, c2: a Claude Code chat', () => {
     expect(t.rows()[0]).toMatchObject({
       at: '2026-11-15T10:00:02.400Z', host: 'claude', source: 'session_file', model: 'claude-opus-4-1', billing: 'unknown',
       inputTokens: 3, cachedInputTokens: 12_000, cacheWriteTokens: 2048, outputTokens: 410, reasoningTokens: null, totalTokens: 14_461,
-      costUsd: null, costSource: null
+      // Opus 4.1 per million: 3 x $15 + 12,000 x $1.50 + 2,048 x $18.75 + 410 x $75 = 87,195 millionths of a dollar.
+      costUsd: expect.closeTo(0.087195, 10), costSource: 'price_table'
     })
   })
 
