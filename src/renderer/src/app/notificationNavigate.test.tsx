@@ -88,6 +88,13 @@ describe('DM-825: a clicked notification lands where it names', () => {
     expect(workspace().getByRole('heading', { level: 1, name: 'Plain folder chat' })).toBeTruthy()
   })
 
+  it('opens a folder chat at the thread a target names', async () => {
+    await mount()
+    await click({ kind: 'chat', folder: '/a', chatId: PLAIN.id, threadId: 'thread-1' })
+
+    expect(selection()).toEqual({ folderPath: '/a', epicId: null, chatId: PLAIN.id })
+  })
+
   it('opens a project-less chat on its own', async () => {
     await mount()
     await click({ kind: 'chat', folder: null, chatId: FREE.id })
