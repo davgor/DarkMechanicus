@@ -94,6 +94,8 @@ it got `tool computer_status is not enabled for server …` as a failed call, wi
 
 - An approval names the server of every MCP call, `darkmechanicus` included, and the command from `CommandLine`. Its detail
   lists every field agy sent, a sandbox bypass first, then the command or the server and tool; a cut is marked with `…`.
+  The one server left unnamed is the computer server of the launch itself: its calls show as the bare tool, and its random
+  name reads `dm_computer` in everything shown or stored, since agy's model repeats server names in its replies.
 - A subagent is recognised by the call's `name`. Its thread runs until the turn ends, in whatever way, or the process exits.
   That it works until then is an inference, since no end was recorded.
 - A subagent's permission request names nobody: its id cannot be tied to a thread.

@@ -56,6 +56,11 @@
  * and with `antigravity-wait` the ten-minute wait lasts 3 s. On macOS the wrapper ends the app at Electron's `quit` event
  * (`endAtQuit`) and the harness ends a helper that outlives it; each forced end is in the verdict's `forcedEnds`. The
  * verdict also names the `commit` the harness ran at and how many files were `uncommitted`.
+ * `antigravity-desktop-border` (DM-1249) runs only when named, on Windows and without the other antigravity steps: an
+ * Antigravity chat takes desktop control through the real native dialog, the toggle, the badge and the border with its
+ * note are captured, and Stop takes the border away. CI Checks runs it on a dispatch (`antigravity-desktop-windows`), with
+ * `--overlay-bound-not-judged`: the hosted runner misses the 10 ms overlay bound for every host, so there the overlay only
+ * has to be gone within the tree's 150 ms, and the verdict says whether 10 ms was met. Never pass it on a real machine.
  *
  * The `polish-*` steps (the polished GUI chat: role picker, composer, Copy, multi-question forms, `Worked for`, untrack)
  * run only when named: `polish-picker` starts the chat the others drive, and `polish-untrack` seeds a second fixture
@@ -566,9 +571,9 @@ function createSession(out, exe, agent = 'claude', { keys = [], rehearse = false
   }
 }
 
-/** An antigravity run's dialog and clock seams (`installSeams`); null for any other run. */
+/** An antigravity run's dialog and clock seams (`installSeams`); null for any other run, and for its desktop step, which answers the real native dialog. */
 function antigravitySeams(root, keys) {
-  if (!keys.some((key) => STEPS[key].antigravity)) return null
+  if (!keys.some((key) => STEPS[key].antigravity && !STEPS[key].desktop)) return null
   return { log: join(root, 'dialogs.jsonl'), plans: join(root, 'dialog-plans.jsonl'), waitMs: keys.includes('antigravity-wait') ? SHORT_WAIT_MS : null }
 }
 
@@ -6128,7 +6133,8 @@ export function computerEnabled(overlay) {
 
 /**
  * The controlling chat's processes in the app's process tree (the helper's `tree` answer): the job supervisor main
- * spawned over the fake OMP process `fakePid` with everything under it, and main's ESC hook helpers and mutex probes.
+ * spawned over the fake agent process `fakePid` with everything under it, and main's ESC hook helpers, mutex probes and
+ * desktop helpers (an Antigravity owner's).
  */
 export function ownerProcesses(processes, { appPid, fakePid }) {
   const byPid = new Map(processes.map((entry) => [entry.pid, entry]))
@@ -6138,11 +6144,11 @@ export function ownerProcesses(processes, { appPid, fakePid }) {
     seen.add(supervisor.pid)
     supervisor = byPid.get(supervisor.ppid)
   }
-  if (supervisor === undefined || seen.has(supervisor.pid)) throw new Error(`The fake OMP process ${fakePid} runs under no job supervisor of the app ${appPid}.`)
+  if (supervisor === undefined || seen.has(supervisor.pid)) throw new Error(`The fake agent process ${fakePid} runs under no job supervisor of the app ${appPid}.`)
   const tree = [supervisor.pid]
   for (let index = 0; index < tree.length; index++) tree.push(...processes.filter((entry) => entry.ppid === tree[index]).map((entry) => entry.pid))
   const of = (kind) => processes.filter((entry) => entry.kind === kind && entry.ppid === appPid).map((entry) => entry.pid)
-  return { supervisor: supervisor.pid, tree, hooks: of('esc-hook'), probes: of('mutex-probe') }
+  return { supervisor: supervisor.pid, tree, hooks: of('esc-hook'), probes: of('mutex-probe'), helpers: of('desktop-helper') }
 }
 
 const tenth = (ms) => Math.round(ms * 10) / 10
@@ -6196,10 +6202,12 @@ export function killTimings(end, watch, { overlays, tree, triggerAtMs }) {
 /**
  * Each kill bound the timings miss, said in words; none when all hold. D §6.2's bounds after main's kill decision
  * always apply: main's own close and tree exit, and the tree's end on the watch's clock after the decision. With
- * `fromTrigger` the overlay's and the tree's end are also bounded from the trigger itself, measured outside the app.
+ * `fromTrigger` the overlay's and the tree's end are also bounded from the trigger itself, measured outside the app, and
+ * an Antigravity owner's desktop helper (`helperMs`) has the tree's bound from the trigger.
  */
-export function killBoundMisses(timings, { bounds = DESKTOP_BOUNDS, fromTrigger = null } = {}) {
+export function killBoundMisses(timings, { bounds = DESKTOP_BOUNDS, fromTrigger = null, helperMs = null } = {}) {
   return [
+    ['the desktop helper ended after the trigger', helperMs ?? 0, bounds.treeMs],
     ['the overlay closed (main) after the kill decision', timings.main.overlayClosedMs, bounds.overlayMs],
     ['the tree exited (main) after the kill decision', timings.main.treeExitedMs, bounds.treeMs],
     ['the tree ended (its pids) after the kill decision', timings.treeAfterDecisionMs, bounds.treeMs],
@@ -6208,6 +6216,26 @@ export function killBoundMisses(timings, { bounds = DESKTOP_BOUNDS, fromTrigger 
       ['the tree ended (its pids) after the trigger', timings.treeEndedMs, fromTrigger.treeMs]
     ])
   ].filter(([, ms, bound]) => ms > bound).map(([what, ms, bound]) => `${what}: ${ms} ms (bound ${bound} ms)`)
+}
+
+/**
+ * The overlay's times against D §6.2's 10 ms, for the verdict. Not judged (`--overlay-bound-not-judged`), a miss does not
+ * fail the step; the tree's 150 ms then bounds the overlay too, by main's own figure and from the trigger.
+ */
+export function overlayBound(timings, judged) {
+  const boundMs = DESKTOP_BOUNDS.overlayMs, closedMs = timings.main.overlayClosedMs, goneMs = timings.overlayGoneMs
+  return {
+    boundMs, closedMs, goneMs, met: closedMs <= boundMs && goneMs <= boundMs, judged,
+    ...(judged ? {} : { note: `The ${boundMs} ms overlay bound was not judged on this machine; the overlay had to be gone within ${DESKTOP_BOUNDS.treeMs} ms.` })
+  }
+}
+
+/** When the owner's desktop helper ended after the trigger, by the kill watch; null for an owner without one. */
+export function helperEndedMs(watch, helpers, triggerAtMs) {
+  if (helpers.length === 0) return null
+  const exits = helpers.map((pid) => watch.exits[String(pid)])
+  if (exits.some((at) => !Number.isFinite(at))) throw new Error(`The kill watch did not see the desktop helper exit: ${JSON.stringify(watch.exits)}`)
+  return tenth(Math.max(...exits) - triggerAtMs)
 }
 
 /** How uncertain (ms, either way) the measured page-to-helper clock offset may be before a click step fails. */
@@ -6533,21 +6561,63 @@ function fakeOwnerLaunch(session, chat) {
 }
 
 /**
- * The controlling chat's processes once control is active: its one live agent (the fake's log names it, or the
- * session's `agentLaunches.owner` for the live desktop smoke's real omp), whose `--config` overlay must turn computer
- * use on as main wrote it; the job supervisor over it and everything under it; main's ESC hook helper and mutex probe.
- * The helper watches each, so its exit time stays readable.
+ * Splits launches whose pid is in use by the process now behind it (`startedMs` by pid): a fake logs its launch once it
+ * runs, so a process that started after the log entry is another one on a reused pid, and the launch has ended.
  */
-async function ownerOf(session, chat) {
-  const launch = (session.agentLaunches?.owner ?? fakeOwnerLaunch)(session, chat)
+export function splitReusedPids(launches, startedMs) {
+  const later = (launch) => startedMs.get(launch.pid) > launch.at
+  return { running: launches.filter((launch) => startedMs.has(launch.pid) && !later(launch)), reused: launches.filter(later) }
+}
+
+/**
+ * When the process behind each of `pids` started, by pid, as `watch` answers it. One that cannot be watched has ended only
+ * when it is no longer `alive`; else its error is thrown, so a leftover never drops out of the count.
+ */
+export async function startTimes(pids, watch, alive = isAlive) {
+  const startedMs = new Map()
+  for (const pid of pids.filter((candidate) => alive(candidate))) {
+    const answer = await watch(pid).catch((error) => {
+      if (alive(pid)) throw new Error(`Process ${pid} still runs and could not be watched: ${messageOf(error)}`)
+      return null
+    })
+    if (answer !== null) startedMs.set(pid, answer.startedMs)
+  }
+  return startedMs
+}
+
+/** The run's one running `agy acp` fake, which serves its one GUI chat (agy's argv names no chat): any other is a leftover. */
+async function agyOwnerLaunch(session) {
+  const launches = antigravityLaunches(readLog(session)).gui
+  const startedMs = await startTimes(launches.map(({ pid }) => pid), (pid) => session.dialogs.request({ op: 'watch', pid }))
+  const { running, reused } = splitReusedPids(launches, startedMs)
+  if (running.length !== 1) throw new Error(`Expected one running agy acp: ${JSON.stringify({ running, reused })}`)
+  return { ...running[0], reusedPids: reused.map(({ pid, at }) => ({ pid, launchedAt: at, startedMs: startedMs.get(pid) })) }
+}
+
+/** The chat's computer folder beside the `--config` overlay of an OMP launch, which must turn computer use on as main wrote it. */
+function ompComputerDir(launch) {
   const config = launch.argv[launch.argv.indexOf('--config') + 1]
   if (!computerEnabled(readFileSync(config, 'utf8'))) throw new Error(`The controlling launch's --config overlay ${config} does not turn computer use on.`)
+  return join(dirname(config), 'computer')
+}
+
+/**
+ * The controlling chat's processes once control is active: its one live agent (the fake's log names it, or the
+ * session's `agentLaunches.owner` for the live desktop smoke's real omp); the job supervisor over it and everything
+ * under it; main's ESC hook helper and mutex probe; and for Antigravity main's one desktop helper, where an OMP launch
+ * has its computer folder instead. The helper watches each, so its exit time stays readable.
+ */
+async function ownerOf(session, chat) {
+  const agy = session.agent === 'antigravity'
+  const launch = await (session.agentLaunches?.owner ?? (agy ? agyOwnerLaunch : fakeOwnerLaunch))(session, chat)
+  const computerDir = agy ? null : ompComputerDir(launch)
   const appPid = session.child.pid
   const { processes } = await session.dialogs.request({ op: 'tree', pid: appPid })
   const owner = ownerProcesses(processes, { appPid, fakePid: launch.pid })
-  if (owner.hooks.length !== 1) throw new Error(`Expected one ESC hook helper under the app: ${JSON.stringify(processes)}`)
-  for (const pid of [...owner.tree, ...owner.hooks, ...owner.probes]) await session.dialogs.request({ op: 'watch', pid }).catch(() => null)
-  return { fakePid: launch.pid, computerDir: join(dirname(config), 'computer'), ...owner }
+  const helpers = agy ? 1 : 0
+  if (owner.hooks.length !== 1 || owner.helpers.length !== helpers) throw new Error(`Expected one ESC hook helper and ${helpers} desktop helpers under the app: ${JSON.stringify(processes)}`)
+  for (const pid of [...owner.tree, ...owner.hooks, ...owner.probes, ...owner.helpers]) await session.dialogs.request({ op: 'watch', pid }).catch(() => null)
+  return { fakePid: launch.pid, computerDir, reusedPids: launch.reusedPids, ...owner }
 }
 
 /**
@@ -6569,7 +6639,7 @@ async function enableControl(session, signal, { chat, via }) {
   await until(session, signal, desktopPhase, chat.folder, chat.id, 'active')
   const owner = await ownerOf(session, chat)
   desktop.owner = { chat, since, ...owner }
-  return { dialog: { buttons: dialog.buttons, clicked: dialog.clicked, png }, owner: { fakePid: owner.fakePid, supervisor: owner.supervisor, tree: owner.tree, hooks: owner.hooks } }
+  return { dialog: { buttons: dialog.buttons, clicked: dialog.clicked, png }, owner: { fakePid: owner.fakePid, supervisor: owner.supervisor, tree: owner.tree, hooks: owner.hooks, helpers: owner.helpers, reusedPids: owner.reusedPids } }
 }
 
 /** `promise`, or the step's abort once its deadline passes. */
@@ -6581,14 +6651,14 @@ function orAbort(promise, signal) {
 }
 
 /**
- * A kill watch (`watchKill`) of the owner's overlay windows and process tree, with `extra` pids, that hides, kills or
+ * A kill watch (`watchKill`) of the owner's overlay windows, process tree and desktop helper, with `extra` pids, that hides, kills or
  * clicks one at its time 0 when told to. It resolves once the helper wrote its armed line (time 0 as a precise epoch
  * time): only then may the harness trigger an end itself. A watched window or process already gone at its first poll
  * fails the step. The helper answers one request at a time, so nothing else may be asked of it until the watch's
  * answer, which is wrapped (`{ watch }`): an async function returning the promise itself would wait for it.
  */
 async function startKillWatch(session, signal, { overlays, extra = [], hide = null, kill = null, click = null, watchMs = KILL_WATCH_MS }) {
-  const pids = [...new Set([...session.desktop.owner.tree, ...extra])]
+  const pids = [...new Set([...session.desktop.owner.tree, ...session.desktop.owner.helpers, ...extra])]
   let onArmed = null
   const armedLine = new Promise((resolveArmed) => { onArmed = resolveArmed })
   const watch = session.dialogs.request({ op: 'watchKill', hwnds: overlays, pids, hide, kill, click, timeoutMs: watchMs }, onArmed)
@@ -6650,17 +6720,19 @@ async function clickTarget(session, signal, target, label) {
  * The end of control with `reason` at or after `since` (the page's epoch ms): main's end record and the kill's timings
  * from it and the kill watch, with `triggerAtMs` the trigger on the watch's clock. A missed D §6.2 bound fails the
  * step (`fromTrigger`: also the bounds from the trigger itself), with every figure and the step's `context` (from the
- * timings) in the error. With `clicked` the trigger is a click's mapped arrival in the page, which must also hold
+ * timings) in the error. `bounds` are D §6.2's unless given, and the tree's also holds an Antigravity owner's desktop
+ * helper. With `clicked` the trigger is a click's mapped arrival in the page, which must also hold
  * `clickMappingMisses`.
  */
-async function measuredEnd(session, signal, { reason, since, watch, overlays, triggerAtMs, fromTrigger = null, clicked = false, context = () => ({}) }) {
-  const { chat, tree } = session.desktop.owner
+async function measuredEnd(session, signal, { reason, since, watch, overlays, triggerAtMs, bounds = DESKTOP_BOUNDS, fromTrigger = null, clicked = false, context = () => ({}) }) {
+  const { chat, tree, helpers } = session.desktop.owner
   const end = await waitFor(() => desktopEnd(desktopRecordsOf(session), chat.id, since), signal)
   if (end.reason !== reason) throw new Error(`Control ended with ${end.reason}, not ${reason}: ${JSON.stringify(end)}`)
   const watched = await watch
   const timings = killTimings(end, watched, { overlays, tree, triggerAtMs })
-  const measured = { end: { reason: end.reason, overlayClosedMs: end.overlayClosedMs, treeExitedMs: end.treeExitedMs }, timings, ...context(timings), watch: { actionMs: tenth(watched.actionMs), polls: watched.polls, elapsedMs: tenth(watched.elapsedMs) } }
-  const misses = [...(clicked ? clickMappingMisses(timings) : []), ...killBoundMisses(timings, { fromTrigger })]
+  const helperMs = helperEndedMs(watched, helpers, triggerAtMs)
+  const measured = { end: { reason: end.reason, overlayClosedMs: end.overlayClosedMs, treeExitedMs: end.treeExitedMs }, timings, helperEndedMs: helperMs, ...context(timings), watch: { actionMs: tenth(watched.actionMs), polls: watched.polls, elapsedMs: tenth(watched.elapsedMs) } }
+  const misses = [...(clicked ? clickMappingMisses(timings) : []), ...killBoundMisses(timings, { bounds, fromTrigger, helperMs })]
   if (misses.length > 0) throw new Error(`${reason}: ${misses.join('; ')}: ${JSON.stringify(measured)}`)
   return measured
 }
@@ -6679,21 +6751,23 @@ export function fakeShotsIn(dir, since = 0) {
 
 /** Screenshots the fake left: the chat's computer folder, and any `omp-computer-*.png` in the run's isolated TEMP. */
 function computerLeftovers(session, owner) {
-  return [...(existsSync(owner.computerDir) ? [owner.computerDir] : []), ...fakeShotsIn(session.env.TEMP)]
+  return [...(owner.computerDir !== null && existsSync(owner.computerDir) ? [owner.computerDir] : []), ...fakeShotsIn(session.env.TEMP)]
 }
 
 /**
- * After an end: no overlay window is listed; the hook helper has exited; no key reached the fixture after the kill was
+ * After an end: no overlay window is listed; the hook helper and any desktop helper have exited; no key reached the fixture after the kill was
  * triggered (`since`), so none after the tree ended; main logged no injected key after the exit; the chat's computer
  * folder and every fake screenshot are gone; and the lock is lifted. The owner is then cleared.
  */
 async function afterEnd(session, signal, since) {
   const owner = session.desktop.owner
   await windowsWhere(session, signal, (list) => ({ ok: overlayRows(list, session.child.pid).length === 0 }))
-  const hook = await waitFor(async () => {
-    const answer = await session.dialogs.request({ op: 'exitTime', pid: owner.hooks[0] })
+  const exitOf = (pid) => waitFor(async () => {
+    const answer = await session.dialogs.request({ op: 'exitTime', pid })
     return answer.exited && answer
   }, signal)
+  const hook = await exitOf(owner.hooks[0])
+  for (const pid of owner.helpers) await exitOf(pid)
   const late = keysAfter(session.desktop.fixture.read(), since)
   if (late.length > 0) throw new Error(`Keys reached the fixture after the kill: ${JSON.stringify(late)}`)
   if (injectedAfterExit(session)) throw new Error('Main logged an injected key after the controlling process exited.')
@@ -6717,7 +6791,8 @@ async function ensureOff(session, signal) {
 
 /**
  * The whole desktop (`screen.ps1`) cropped to the fixture window at the top centre, where the overlay's border and
- * note lie over it. The full capture is deleted unread: it may show other windows.
+ * note lie over it. The full capture is deleted unread, as it may show a person's other windows; on a GitHub runner,
+ * whose desktop is nobody's, it is kept beside the crop as `<name>-full.png` and shows the whole border.
  */
 async function captureOverlay(session, signal, name) {
   const full = join(session.root, 'desktop-full.png')
@@ -6726,6 +6801,7 @@ async function captureOverlay(session, signal, name) {
   const { x, y, width, height } = session.desktop.fixture.read().bounds.physical
   const area = ['-X', String(x - shot.virtual.x), '-Y', String(y - shot.virtual.y), '-W', String(width), '-H', String(height)]
   const cropped = await desktopProbe(session, 'crop.ps1', ['-In', full, '-Out', join(session.out, name), ...area], signal)
+  if (process.env.GITHUB_ACTIONS === 'true') copyFileSync(full, join(session.out, name.replace(/\.png$/, '-full.png')))
   rmSync(full, { force: true })
   return { file: name, png: `${cropped.width}x${cropped.height}`, fixture: { x, y, width, height }, captureMs: shot.captureMs }
 }
@@ -6738,7 +6814,11 @@ async function captureOverlay(session, signal, name) {
  */
 async function desktopEnable(session, signal) {
   const fixture = await desktopFixture(session, signal)
-  const chat = await desktopChat(session, signal)
+  return enabledFromHeader(session, signal, { fixture, chat: await desktopChat(session, signal) })
+}
+
+/** Control turned on from the shown chat's header toggle, with the toggle, the overlay over `fixture` and the badge captured. */
+async function enabledFromHeader(session, signal, { fixture, chat }) {
   await page(session, installDesktopRecorder)
   const off = await until(session, signal, desktopHeaderShows, chat.id, 'off')
   const offShots = await captureBothSizes(session, signal, 'e2e-desktop-off')
@@ -6750,6 +6830,27 @@ async function desktopEnable(session, signal) {
     chat, fixture: { pid: fixture.pid, title: fixture.title }, header: { off: off.off, badge: header.badge, stop: header.stop }, ...enabled,
     windows: { overlays: listed.overlays, fixtureZ: listed.fixtureZ }, overlay, screenshots: [...offShots, ...await captureBothSizes(session, signal, 'e2e-desktop-on')]
   }
+}
+
+/**
+ * Antigravity desktop border (DM-1249): an Antigravity GUI chat takes control from its header toggle as desktop 1 does,
+ * with main's desktop helper running, and the overlay names an Antigravity agent. Stop then ends control as desktop 5
+ * measures it, within the same bounds unless `--overlay-bound-not-judged`, no input reaches the fixture, and the same part
+ * of the screen is captured without the border.
+ */
+async function antigravityDesktopBorder(session, signal) {
+  const fixture = await desktopFixture(session, signal)
+  await lockCheckFree(session, signal)
+  const { chat: opened } = await openAntigravityChat(session, signal, DESKTOP_CHAT_PROMPT)
+  const chat = { id: opened.id, folder: session.folderPath, sessionId: opened.sessionId }
+  const enabled = await enabledFromHeader(session, signal, { fixture, chat })
+  // The fixture may be writing its state: a read is null until the file is whole.
+  const input = async () => { const { clicks, text, keys, mouse } = await waitFor(() => fixture.read(), signal); return JSON.stringify({ clicks, text, keys, mouse }) }
+  const before = await input()
+  const stopped = await desktopStop(session, signal, { judgeOverlay: session.judgeOverlay })
+  const after = await input()
+  if (after !== before) throw new Error(`Input reached the fixture while control ended: ${before} became ${after}`)
+  return { enabled, stopped, inputAfterStop: 0, overlayGone: await captureOverlay(session, signal, 'e2e-desktop-overlay-gone.png') }
 }
 
 /**
@@ -6822,9 +6923,10 @@ async function desktopLock(session, signal) {
  * `stop`. Measured outside the app from the click's arrival in the page (its trusted click event, before main's kill
  * decision), the overlay was gone within 10 ms and the tree ended within 150 ms; main's own figures after its decision
  * hold the same bounds. The click's whole way (the input's delivery to the page, then the Stop IPC hop to main's
- * decision) is reported. No key after, the lock lifted, and the header's end line with both times.
+ * decision) is reported. No key after, the lock lifted, and the header's end line with both times. Without `judgeOverlay`
+ * the overlay has the tree's bound instead of its own (`overlayBound`).
  */
-async function desktopStop(session, signal) {
+async function desktopStop(session, signal, { judgeOverlay = true } = {}) {
   const { chat } = activeOwner(session)
   const overlays = await overlayHwnds(session, signal)
   const click = await clickTarget(session, signal, { chatId: chat.id }, 'Stop desktop control')
@@ -6832,8 +6934,9 @@ async function desktopStop(session, signal) {
   const { watch, armed } = await startKillWatch(session, signal, { overlays, click })
   const since = Math.floor(armed.startedAt)
   const pageAtMs = await clickReachedPage(session, signal, armed, clock)
-  const fromTrigger = { overlayMs: DESKTOP_BOUNDS.overlayMs, treeMs: DESKTOP_BOUNDS.treeMs }
-  const measured = await measuredEnd(session, signal, { reason: 'stop', since, watch, overlays, triggerAtMs: pageAtMs, fromTrigger, clicked: true, context: clickWay(armed, clock) })
+  const bounds = { ...DESKTOP_BOUNDS, overlayMs: judgeOverlay ? DESKTOP_BOUNDS.overlayMs : DESKTOP_BOUNDS.treeMs }
+  const way = clickWay(armed, clock), context = (timings) => ({ ...way(timings), overlayBound: overlayBound(timings, judgeOverlay) })
+  const measured = await measuredEnd(session, signal, { reason: 'stop', since, watch, overlays, triggerAtMs: pageAtMs, bounds, fromTrigger: bounds, clicked: true, context })
   const after = await afterEnd(session, signal, since)
   const header = await until(session, signal, desktopHeaderShows, chat.id, 'Ended: ')
   return { ...measured, ...after, header: header.ended, screenshots: await captureBothSizes(session, signal, 'e2e-desktop-ended') }
@@ -8171,6 +8274,8 @@ const STEPS = {
     ]
   },
   'antigravity-terminal-tools': { name: 'antigravity-terminal-tools', run: antigravityTerminalTools, antigravity: true, deadlineMs: 20_000 },
+  // Only when named, on Windows and alone: it answers the real native dialog, which the other steps' seams replace (DM-1249).
+  'antigravity-desktop-border': { name: 'antigravity-desktop-border', run: antigravityDesktopBorder, antigravity: true, desktop: true, deadlineMs: 90_000 },
   // The live Codex smoke (DM-1104): run only with --live, on the person's real, signed-in Codex Desktop CLI, which
   // live-codex-find connects. Fixed bounds that together stay inside the run's 30 minutes; never raised, never retried.
   'live-codex-find': { name: 'live-codex-find', run: liveFind, codex: true, live: true, deadlineMs: 60_000 },
@@ -8366,6 +8471,8 @@ function refuseOwnKind(keys, agent, kind) {
   if (other.length > 0) throw new Error(`--agent ${kind} runs only ${['ready', ...ownSteps(kind)].join(', ')}; ${other.join(', ')} drive another fake.`)
   const own = agent === kind ? [] : keys.filter((key) => STEPS[key][kind])
   if (own.length > 0) throw new Error(`${own.join(', ')} drive the ${kind} fake: use --agent ${kind}.`)
+  const desktop = agent === kind ? keys.filter((key) => STEPS[key].desktop) : []
+  if (desktop.length > 0 && keys.some((key) => key !== 'ready' && !STEPS[key].desktop)) throw new Error(`${desktop.join(', ')} answers the real native dialog: run it without the other ${kind} steps.`)
 }
 
 /**
@@ -8386,14 +8493,14 @@ function refuseOtherKind(keys, agent) {
 
 /**
  * The steps to run: `--steps`, else every step but the polish, image, coord, model, browser, repair, antics, codex,
- * antigravity and desktop ones (only OMP_STEPS for `--agent omp`, every step of its kind for `--agent codex` or
- * `antigravity`); unknown ones are refused, as are those the selected fake cannot drive. A list that neither starts the
+ * antigravity and desktop ones (only OMP_STEPS for `--agent omp`, every step of its kind but a desktop one for
+ * `--agent codex` or `antigravity`); unknown ones are refused, as are those the selected fake cannot drive. A list that neither starts the
  * app nor names `ready` gets `ready` first.
  */
 function stepKeys(requested, agent) {
   const groups = ['polish', 'image', 'skitarii', 'browser', 'repair', 'antics', 'codex', 'antigravity', 'desktop']
   const unnamed = Object.keys(STEPS).filter((key) => !groups.some((group) => STEPS[key][group]))
-  const defaults = { claude: unnamed, omp: OMP_STEPS, codex: ownSteps('codex'), antigravity: ownSteps('antigravity') }[agent]
+  const defaults = { claude: unnamed, omp: OMP_STEPS, codex: ownSteps('codex'), antigravity: ownSteps('antigravity').filter((key) => !STEPS[key].desktop) }[agent]
   const keys = requested?.split(',') ?? defaults
   const unknown = keys.filter((key) => !Object.hasOwn(STEPS, key))
   if (unknown.length > 0) throw new Error(`Unknown step(s) ${unknown.join(', ')}; known: ${Object.keys(STEPS).join(', ')}`)
@@ -8439,8 +8546,15 @@ export function parseArgs(argv) {
   const live = rehearse || argv.includes('--live')
   const requested = value('--steps') ?? (live ? Object.keys(STEPS).filter((key) => STEPS[key].live).join(',') : undefined)
   const agent = agentOf(argv, requested)
-  const exe = value('--exe')
-  return { out: resolve(out), exe: exe === undefined ? null : resolve(exe), agent, keys: liveKeys(stepKeys(requested, agent), live), rehearse }
+  const exe = value('--exe'), keys = liveKeys(stepKeys(requested, agent), live)
+  return { out: resolve(out), exe: exe === undefined ? null : resolve(exe), agent, keys, rehearse, judgeOverlay: overlayJudged(argv, keys) }
+}
+
+/** Whether the 10 ms overlay bound fails a run: always, unless `--overlay-bound-not-judged` is given for the step that takes it. */
+function overlayJudged(argv, keys) {
+  const judged = !argv.includes('--overlay-bound-not-judged')
+  if (!judged && !keys.includes('antigravity-desktop-border')) throw new Error('--overlay-bound-not-judged is only for antigravity-desktop-border.')
+  return judged
 }
 
 /** The commit this checkout is at and how many files differ from it; the app is the one last built here. */
@@ -8450,10 +8564,10 @@ function sourceRevision() {
 }
 
 async function main(argv) {
-  const { out, exe, agent, keys, rehearse } = parseArgs(argv)
+  const { out, exe, agent, keys, rehearse, judgeOverlay } = parseArgs(argv)
   mkdirSync(out, { recursive: true })
   const revision = sourceRevision()
-  const session = createSession(out, exe, agent, { keys, rehearse })
+  const session = Object.assign(createSession(out, exe, agent, { keys, rehearse }), { judgeOverlay })
   const steps = []
   let ends = []
   try {

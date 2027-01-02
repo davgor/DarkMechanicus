@@ -258,7 +258,7 @@ export interface DmClientDescriptor {
   mailbox?: true
   /** Set for the main chat of a launch that may summon agents on other hosts: no parent, not a cult member. */
   summon?: true
-  /** Set for an Antigravity chat launched with desktop control: its chat bridge then serves the computer tools. */
+  /** Set for an Antigravity chat launched with desktop control: its computer server then serves the computer tools. */
   computer?: true
 }
 

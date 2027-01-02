@@ -168,6 +168,18 @@ describe('verifyCi dispatch and report', () => {
   })
 })
 
+describe('verifyCi and the jobs behind no check', () => {
+  it('exits 1 when a job behind no check failed, naming it apart from the checks, and ignores a skipped one', async () => {
+    const withDesktop = (conclusion) => cleanHead({ ...RUN_VIEW, jobs: [...RUN_VIEW.jobs, job('antigravity-desktop-windows', conclusion)] })
+    const failed = await verify(withDesktop('failure'))
+    expect(failed.code).toBe(1)
+    expect(failed.output).toContain('fireguard: passed\nother failed jobs: antigravity-desktop-windows (failure)\nmerged coverage:')
+    const skipped = await verify(withDesktop('skipped'))
+    expect(skipped.code).toBe(0)
+    expect(skipped.output).not.toContain('antigravity-desktop-windows')
+  })
+})
+
 describe('verifyCi after the dispatch', () => {
   const notFound = { status: 1, stdout: '', stderr: 'HTTP 404: Not Found (https://api.github.com/repos/davgor/DarkMechanicus/actions/runs/46184627904)\n' }
   const readable = 'gh run view 46184627904 --json status'

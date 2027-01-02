@@ -20,7 +20,7 @@ import { TodoCard } from './TodoCard'
 import { ChatComposer } from './ChatComposer'
 import { ModeChip } from './ModeChip'
 import { ModelPicker } from './ModelPicker'
-import { ChatDesktopControl } from './DesktopControlHeader'
+import { ChatDesktopControl, desktopHost } from './DesktopControlHeader'
 import type { ChatModelCatalog } from '../../../shared/agents/models'
 import { ChatImageAttachButton, ChatImageChips } from './ChatImageChips'
 import { ChatEvidenceProvider, useChatEvidence, type ChatEpic, type ChatImageSrc } from './ChatImages'
@@ -50,8 +50,10 @@ interface Props {
   scheduler?: Scheduler
   /** `toggle` offers an Agents rail listing this chat's subagents; the epic panel keeps the default `none`. */
   rail?: 'none' | 'toggle'
-  /** The chat record's role and run, which alone can name the tree's root. */
+  /** The chat record's role and run, which alone can name the tree's root, and whether it was summoned or is a cult member's. */
   chat?: RailChat
+  /** The chat's folder is a Forge World, whose Antigravity chats cannot control the desktop. */
+  forgeWorld?: boolean
   /** A thread (a `thread` item's id) to open and scroll to once the chat has loaded. */
   revealThreadId?: string | null
   /** Called once the requested thread was revealed. */
@@ -174,7 +176,7 @@ function ChatStage(props: { folder: string | null; chatId: string; chat: RailCha
 
 function ChatView({
   folder, folderKey = null, chatId, agentLabel, agentChip, context, api, scheduler, rail = 'none', chat = ORDINARY_CHAT, revealThreadId, onRevealed,
-  epic, modelCatalog, browser, shareImages, backdrop, watchOnly, terminal
+  epic, modelCatalog, browser, shareImages, backdrop, watchOnly, terminal, forgeWorld
 }: Props): JSX.Element {
   const { state, send, stageImage, interrupt, setSurface, answer, models, setModel, setMode, transfer, setDesktopControl } = useAgentChat({ folder, chatId, api, scheduler }, { autoStart: !watchOnly })
   const transcript = useMailTranscript(folder, chatId, state.items)
@@ -194,7 +196,7 @@ function ChatView({
       <ChatStage folder={folder} chatId={chatId} chat={chat} state={state} api={api} backdrop={surface} />
       <ChatHeader state={state} agentLabel={agentLabel} acting={command.acting}
         terminal={controls.terminal} watchOnly={controls.watchOnly === true}
-        desktop={<ChatDesktopControl api={api} chatId={chatId} catalog={modelCatalog} watchOnly={watchOnly === true}
+        desktop={<ChatDesktopControl api={api} chatId={chatId} host={desktopHost(modelCatalog, folder, chat, forgeWorld)} watchOnly={watchOnly === true}
           phase={state.desktopControl} ended={state.desktopEnded} set={setDesktopControl} />}
         agents={rail === 'toggle' ? { open: agentsOpen, toggle: () => agents.setCollapsed(agentsOpen), controls: railId } : null} />
       <ChatImagesContext.Provider value={images}><div className="agent-chat-body">
@@ -341,7 +343,7 @@ function Composer({ chatId, folderKey, agentLabel, agentChip, context, state, co
 }
 
 /**
- * The chat's header: its desktop control (an OMP chat's), the Terminal button when `terminal` is given, or a Watch only
+ * The chat's header: its desktop control (a Skitarii or Antigravity chat's), the Terminal button when `terminal` is given, or a Watch only
  * badge for a watch-only chat.
  */
 function ChatHeader({ state, agentLabel, acting, terminal, watchOnly, desktop, agents }: {

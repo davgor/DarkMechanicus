@@ -5,6 +5,7 @@ import { MCP_SERVER_NAME } from '../../core/version'
 import type { ChatPermissionMode, ChatRecord, DarkMechanicusCli } from '../../shared/agents/chat'
 import { CODEX_EFFORTS, isSafeModelId } from '../../shared/agents/models'
 import type { AgentView } from '../../shared/desktop/api'
+import { COMPUTER_SERVER_ARG } from '../../shared/desktop/desktopActions'
 import { pinnedCliScript } from '../terminals/dmLauncher'
 import { terminalEnv } from '../terminals/terminalEnv'
 import type { TerminalFiles } from '../terminals/terminalFiles'
@@ -30,7 +31,7 @@ export interface AgentChatLaunchInput {
   shimFs?: TerminalLaunchInput['shimFs']
   /**
    * Antigravity's global `darkmechanicus` entry is registered and current (`antigravityMcp.ts`): agy starts it with this
-   * process's environment, and ignores a session's server of the same name (P8), so the launch leaves its own entry out.
+   * process's environment, and it keeps its name from a session's server (P8), so the launch leaves its own bridge out.
    */
   globalBridge?: true
   /**
@@ -39,6 +40,8 @@ export interface AgentChatLaunchInput {
    * `%TEMP%` (`docs/reports/desktop-control-live-facts.md`, fact 1).
    */
   computer?: { tempDir: string }
+  /** Only an Antigravity desktop-control launch: the name of its computer server, made for this launch alone. */
+  computerServer?: string
 }
 
 export interface AgentChatLaunchSpec {
@@ -183,25 +186,31 @@ function antigravityArgs(mode: ChatPermissionMode): string[] {
 }
 
 /**
- * The chat bridge's ACP `McpServer` entry (`src/mcp/chatBridge.ts`, built beside the pinned `cli.js`), run by the `dm`
- * CLI's own runtime. Its `env` holds only the runtime switch: agy stores that field in plaintext, so the grant and the
- * descriptor path reach the bridge only by inheritance from agy's environment (`environmentFor`).
+ * An ACP `McpServer` entry that runs the chat bridge script (`src/mcp/chatBridge.ts`, built beside the pinned `cli.js`)
+ * with the `dm` CLI's own runtime. Its `env` holds only the runtime switch: agy stores that field in plaintext, so the
+ * grant and the descriptor path reach the bridge only by inheritance from agy's environment (`environmentFor`).
  */
-function chatBridgeServer(grant: DarkMechanicusCli, cliScript: string): Record<string, unknown> {
-  return {
-    name: MCP_SERVER_NAME, command: grant.command, args: [join(dirname(cliScript), 'chatBridge.js')],
-    env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }]
-  }
+function bridgeServer(name: string, command: string, cliScript: string, args: readonly string[] = []): Record<string, unknown> {
+  return { name, command, args: [join(dirname(cliScript), 'chatBridge.js'), ...args], env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }] }
 }
 
 /**
- * The bridge is passed on every start and resume (agy starts none on a resume without it), and only when the launch
- * has a descriptor for it to read: a project-less chat gets none. Secrets never go in an entry's `env`.
+ * The launch's servers, passed on every start and resume (agy starts none on a resume without them), and only when it has
+ * a descriptor for them to read: a project-less chat gets none. The chat bridge, unless agy's global entry runs it; and
+ * for a desktop-control launch its computer server, which no global entry replaces.
  */
+function mcpServersFor({ paths, globalBridge, grant, computerServer }: AgentChatLaunchInput, cliScript: string): Record<string, unknown>[] {
+  if (paths.antigravity === undefined) return []
+  return [
+    ...(globalBridge === true ? [] : [bridgeServer(MCP_SERVER_NAME, grant.command, cliScript)]),
+    ...(computerServer === undefined ? [] : [bridgeServer(computerServer, grant.command, cliScript, [COMPUTER_SERVER_ARG])])
+  ]
+}
+
 function acpSessionFor(input: AgentChatLaunchInput, session: { cwd: string; mode: ChatPermissionMode; sessionId: string | null; cliScript: string }): AcpSession {
-  const { cwd, mode, sessionId, cliScript } = session
-  const mcpServers = input.paths.antigravity === undefined || input.globalBridge === true ? [] : [chatBridgeServer(input.grant, cliScript)]
-  return { cwd, sessionId, mcpServers, systemPromptAppend: readFileSync(input.paths.instructions, 'utf8'), mode }
+  const { cwd, mode, sessionId, cliScript } = session, { computerServer } = input
+  return { cwd, sessionId, mcpServers: mcpServersFor(input, cliScript), systemPromptAppend: readFileSync(input.paths.instructions, 'utf8'), mode,
+    ...(computerServer === undefined ? {} : { computerServer }) }
 }
 
 function protocolOf(kind: AgentView['kind']): AgentChatLaunchSpec['protocol'] {

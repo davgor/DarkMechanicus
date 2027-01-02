@@ -378,3 +378,47 @@ describe('startEscHook mutex ownership', () => {
     expect(helper.kill).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('releasing a mouse button a terminated desktop helper left pressed', () => {
+  async function running() {
+    const helper = fakeHelper(), kills: EscKill[] = []
+    const starting = startWith(helper, kills)
+    await ready(helper)
+    return { helper, kills, hook: await starting }
+  }
+
+  it.each([[1, true], [0, false]])('asks the helper and answers once it did (count %i)', async (count, released) => {
+    const { helper, hook, kills } = await running()
+    const releasing = hook.releaseButton('right')
+    await helper.line({ type: 'released', count, error: 0 })
+    expect(await releasing).toBe(released)
+    expect(helper.stdin).toEqual(['release right\n'])
+    expect(kills).toEqual([])
+    await hook.stop()
+  })
+
+  it('still asks it after its decision, while control ends', async () => {
+    const { helper, hook, kills } = await running()
+    await helper.line(PHYSICAL_ESC)
+    expect(kills).toHaveLength(1)
+    const releasing = hook.releaseButton('left')
+    await helper.line({ type: 'released', count: 1, error: 0 })
+    expect(await releasing).toBe(true)
+    await hook.stop()
+  })
+
+  it('answers false when the helper is gone, ends meanwhile or stays silent', async () => {
+    const ends = await running()
+    const releasing = ends.hook.releaseButton('left')
+    ends.helper.exit()
+    expect(await releasing).toBe(false)
+    expect(await ends.hook.releaseButton('left')).toBe(false)
+    expect(ends.helper.stdin).toEqual(['release left\n'])
+    fake()
+    const silent = await running()
+    const waiting = silent.hook.releaseButton('left')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(await waiting).toBe(false)
+    silent.helper.exit()
+  })
+})

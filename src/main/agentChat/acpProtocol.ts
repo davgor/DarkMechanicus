@@ -2,8 +2,9 @@
  * Antigravity `agy acp`: the Agent Client Protocol v1 (docs/reports/antigravity-acp.md), newline-delimited JSON-RPC 2.0
  * both ways. A pure translator: no I/O, clocks or raw lines in events. Only `events` are safe for storage and IPC;
  * `lines` are stdin lines main writes at once; `blobs` are tool-result image bytes that travel beside the events.
- * Nothing is ever auto-approved: a request from agy this module does not handle is refused with -32601.
- * Every approval and question is held until a person answers (or Stop cancels it); a request that cannot be shown is refused.
+ * This module approves nothing: a request from agy it does not handle is refused with -32601, one that cannot be shown
+ * too, and every approval and question is held until an answer is encoded (or Stop cancels it). The person answers; only
+ * while a chat controls the desktop does main answer for them, for the computer tools (`DesktopControl.allowsTool`).
  * The shapes are those of the live agy 1.6.7 recordings (`__fixtures__/antigravity`); only `auth_required` is synthetic.
  */
 import { pendingPromptSchema, type AgentChatAnswer, type AgentTodoPhase, type ChatEvent, type PendingPrompt } from '../../shared/agents/agentChat'
@@ -41,6 +42,8 @@ interface HeldPrompt {
   prompt: PendingPrompt
   choices: Partial<Record<Decision, string>>
   fields: QuestionField[]
+  /** The call a permission is asked for, as agy sent it: never shown, stored or logged. */
+  rawInput?: unknown
 }
 
 /**
@@ -53,6 +56,8 @@ export interface AcpSessionSpec {
   mcpServers: JsonObject[]
   /** `_meta.antigravity.systemPrompt.append`; null leaves the system prompt alone. */
   systemPromptAppend: string | null
+  /** The name of a desktop-control launch's computer server, whose calls are shown under the bare tool name; never sent on its own. */
+  computerServer?: string
 }
 
 /** Main-private state. */
@@ -166,6 +171,15 @@ function notification(method: string, params: JsonObject): string { return JSON.
 function safeEnd(text: string): number {
   return /(?:at_\S*|ka_\S*|dmg_\S*|at?|ka?|dm?g?)$/i.exec(text)?.index ?? text.length
 }
+/** What stands for the live computer server's name in everything shown or stored. */
+const COMPUTER_SERVER_SHOWN = 'dm_computer'
+/** `value` without the name of this launch's computer server, which only main and agy may know; agy's model can repeat it anywhere. */
+export function withoutComputerServer<T>({ session }: AcpProtocolState, value: T): T {
+  const name = session?.computerServer
+  if (name === undefined) return value
+  const text = JSON.stringify(value)
+  return text.includes(name) ? JSON.parse(text.replaceAll(name, COMPUTER_SERVER_SHOWN)) as T : value
+}
 function summaryValue(key: string, value: unknown): JsonObject[string] {
   if (typeof value === 'number' || typeof value === 'boolean' || value === null) return value
   const text = typeof value === 'string' ? value : JSON.stringify(value) ?? ''
@@ -179,6 +193,7 @@ function summaryInput(input: JsonObject): Tool['input'] {
 
 function flush({ events }: Reduction, id: string, stream: Stream, final: boolean): void {
   const held = stream.text.slice(stream.emitted)
+  // `offloadSafeEnd` holds back the last word, so the computer server's name split over two chunks is whole when it is removed.
   const end = final ? held.length : offloadSafeEnd(held.slice(0, safeEnd(held)))
   stream.emitted += end
   const text = withoutOffload(held.slice(0, end))
@@ -229,10 +244,13 @@ function diffs(call: JsonObject): { path: string; old_string: string; new_string
     .map(entry => ({ path: string(entry.path), old_string: string(entry.oldText), new_string: string(entry.newText) }))
 }
 const BRIDGE_SERVER = 'darkmechanicus'
-/** An MCP call as agy sends it: an `execute` call titled `MCP Tool <tool>` whose input is `{ServerName, ToolName, Arguments}`. */
-function mcpCall(raw: JsonObject): { server: string; tool: string; input: JsonObject } | null {
-  const server = string(raw.ServerName), tool = string(raw.ToolName)
-  return server && tool ? { server, tool, input: object(raw.Arguments) ?? {} } : null
+/**
+ * An MCP call as agy sends it: an `execute` call titled `MCP Tool <tool>` whose input is `{ServerName, ToolName, Arguments}`.
+ * `whole` is those three alone, so neither an argument nor a further field reads as a command.
+ */
+function mcpCall(raw: JsonObject): { server: string; tool: string; input: JsonObject; whole: JsonObject } | null {
+  const server = string(raw.ServerName), tool = string(raw.ToolName) || 'unnamed tool'
+  return server ? { server, tool, input: object(raw.Arguments) ?? {}, whole: { ServerName: server, ToolName: tool, Arguments: raw.Arguments ?? {} } } : null
 }
 function diffShape(changed: ReturnType<typeof diffs>): { name: string; input: JsonObject } {
   const [first, ...rest] = changed
@@ -254,13 +272,17 @@ function shownCall(call: JsonObject): JsonObject {
   const short = (value: unknown) => typeof value === 'string' ? offloadedFileName(value) : value
   return { ...call, title: short(call.title), rawInput: Object.fromEntries(Object.entries(raw).map(([key, value]) => [key, short(value)])) }
 }
-/** The card's name and input: a bridge call is its bare tool, another server's `<server>.<tool>`, a command is `shell`, a diff is an `edit` (or a `write` for a new file) the Changes card reads. */
-function toolShape(call: JsonObject): { name: string; input: JsonObject } {
+/**
+ * The card's name and input: a call to the bridge or to this launch's own computer server is its bare tool, a command is
+ * `shell`, a diff is an `edit` (or a `write` for a new file) the Changes card reads. Another server's call is
+ * `<server>.<tool>` and shown whole, so none of its arguments reads as a command.
+ */
+function toolShape(call: JsonObject, { session }: AcpProtocolState): { name: string; input: JsonObject } {
   const raw = object(call.rawInput) ?? {}, changed = diffs(call)
   if (changed.length) return diffShape(changed)
   if (call.name === SUBAGENT_TOOL) return { name: SUBAGENT_TOOL, input: raw }
   const mcp = mcpCall(raw)
-  if (mcp) return { name: mcp.server === BRIDGE_SERVER ? mcp.tool : `${mcp.server}.${mcp.tool}`, input: mcp.input }
+  if (mcp) return mcp.server === BRIDGE_SERVER || mcp.server === session?.computerServer ? { name: mcp.tool, input: mcp.input } : { name: `${mcp.server}.${mcp.tool}`, input: mcp.whole }
   if (string(call.kind) !== 'execute') return plainShape(call, raw)
   return shellShape(call, raw)
 }
@@ -269,14 +291,19 @@ function shellShape(call: JsonObject, raw: JsonObject): { name: string; input: J
   return { name: 'shell', input: { command, ...(cwd ? { cwd } : {}), ...(raw.BypassSandbox ? { BypassSandbox: raw.BypassSandbox } : {}) } }
 }
 /**
- * What an approval names; its detail lists every field agy sent. An MCP call always names its server, the bridge's too,
- * since a configured server can hold that name; its arguments stay below `Arguments`, so none of them reads as the command.
+ * What an approval shows: the tool, its input and every field agy sent, for the detail. An MCP call names its server, the
+ * bridge's too, since a configured server can hold that name; only this launch's own computer server goes unnamed. The
+ * arguments stay below `Arguments`, so none of them reads as the command.
  */
-function approvalShape(call: JsonObject): { name: string; input: JsonObject } {
+function approvalShape(call: JsonObject, state: AcpProtocolState): { name: string; input: JsonObject; fields: JsonObject } {
   const raw = object(call.rawInput) ?? {}, mcp = mcpCall(raw)
-  if (mcp) return { name: `${mcp.server}.${mcp.tool}`, input: { ServerName: mcp.server, ToolName: mcp.tool, Arguments: mcp.input } }
-  const { name, input } = toolShape(call)
-  return { name, input: { ...raw, ...input } }
+  if (mcp && mcp.server === state.session?.computerServer) {
+    const { ServerName: _call, ...input } = mcp.whole, { ServerName: _raw, ...fields } = raw
+    return { name: mcp.tool, input, fields }
+  }
+  if (mcp) return { name: `${mcp.server}.${mcp.tool}`, input: mcp.whole, fields: raw }
+  const { name, input } = toolShape(call, state)
+  return { name, input: { ...raw, ...input }, fields: raw }
 }
 /** The fields a person must see before any cut: a sandbox bypass, then the command, or the server and its tool. */
 const DETAIL_FIRST = ['BypassSandbox', 'CommandLine', 'command', 'ServerName', 'ToolName']
@@ -300,7 +327,8 @@ function toolCall(context: Reduction, update: JsonObject, created: boolean): voi
   const merged = mask({ ...state.tools.get(id), ...Object.fromEntries(Object.entries(update).filter(([, value]) => value !== undefined && value !== null)) })
   state.tools.set(id, merged)
   const status = TOOL_STATUS[string(merged.status)] ?? 'running'
-  const output = outputText(merged), { name, input } = toolShape(shownCall(merged))
+  // Before any cut, so none leaves part of the computer server's name.
+  const { output, name, input } = withoutComputerServer(state, { output: outputText(merged), ...toolShape(shownCall(merged), state) })
   const images = liftImages(context, id, status, merged)
   const summary = [output.slice(0, OUTPUT_KEEP), ...images.notes].filter(Boolean).join('\n')
   const previous = state.toolItems.get(id)
@@ -425,7 +453,7 @@ function hold(context: Reduction, held: HeldPrompt, { category, tool, input }: S
   if (context.state.pending.has(prompt.id)) return
   // The person reads what was said so far, held-back text too, before answering.
   closeStreams(context)
-  context.state.pending.set(prompt.id, { ...held, prompt: mask(prompt) })
+  context.state.pending.set(prompt.id, { ...held, prompt: withoutComputerServer(context.state, mask(prompt)) })
   item(context.events, { kind: 'approval_request', id: `approval:${prompt.id}`, at: context.at, requestId: prompt.id, category, tool, summary: prompt.title,
     ...(input ? { input: input as Tool['input'] } : {}), ...(prompt.kind === 'question' ? { question: true } : {}) })
   pendingEvent(context)
@@ -440,6 +468,7 @@ function promptBase(context: Reduction, id: RequestId, toolCallId: string) {
     attributed: context.state.tools.has(toolCallId) && !SUBAGENT_CALL.test(toolCallId), arbitration: { state: 'off' as const, reason: null } }
 }
 function category(call: JsonObject, name: string): ApprovalCategory {
+  if (mcpCall(object(call.rawInput) ?? {})) return 'other'
   if (name === 'shell') return 'command'
   return name === 'edit' || name === 'write' || ['edit', 'delete', 'move'].includes(string(call.kind)) ? 'file_edit' : 'other'
 }
@@ -449,12 +478,12 @@ function permissionRequest(context: Reduction, id: RequestId, params: JsonObject
   const pick = (...kinds: string[]) => offered.filter(option => kinds.includes(string(option.kind))).map(option => string(option.optionId)).find(Boolean)
   const choices: HeldPrompt['choices'] = { allow_once: pick('allow_once'), allow_chat: pick('allow_always'), deny: pick('reject_once', 'reject_always') }
   if (!choices.allow_once) { unsupported(context, id, 'session/request_permission'); return }
-  const { name, input } = approvalShape(call), shown = summaryInput(input)
+  const { name, input, fields } = withoutComputerServer(context.state, approvalShape(call, context.state)), shown = summaryInput(input)
   const options: Extract<PendingPrompt, { kind: 'approval' }>['options'] = [{ id: 'allow_once', label: 'Allow' },
     ...(choices.allow_chat ? [{ id: 'allow_chat' as const, label: 'Allow for this chat' }] : []), { id: 'deny', label: 'Deny' }]
   const prompt: PendingPrompt = { ...promptBase(context, id, string(call.toolCallId)), kind: 'approval', title: clip(string(call.title) || name, 200),
-    detail: approvalDetail(mask(object(call.rawInput) ?? {})), tool: { name, input: shown }, options }
-  hold(context, { requestId: id, prompt, choices, fields: [] }, { category: category(call, name), tool: name, input: shown })
+    detail: approvalDetail(mask(fields)), tool: { name, input: shown }, options }
+  hold(context, { requestId: id, prompt, choices, fields: [], rawInput: call.rawInput }, { category: category(call, name), tool: name, input: shown })
 }
 
 // ---- Questions (D1) ------------------------------------------------------------------------------------------
@@ -666,6 +695,11 @@ function dispatch(context: Reduction, frame: JsonObject): void {
   else context.state.skipped++
 }
 
+/** What the caller gets: the events masked, without the live computer server's name. */
+function translated(context: Reduction): AcpTranslation {
+  return { ...context, events: withoutComputerServer(context.state, mask(context.events)) }
+}
+
 /** Translate one stdout line. An unknown notification or malformed line is skipped without throwing. */
 export function translateAcpLine(line: string, previous: AcpProtocolState, at: string): AcpTranslation {
   const context: Reduction = { state: structuredClone(previous), events: [], lines: [], internalEvents: [], blobs: [], at }
@@ -673,14 +707,14 @@ export function translateAcpLine(line: string, previous: AcpProtocolState, at: s
   try { frame = object(JSON.parse(line)) } catch { frame = null }
   if (frame) dispatch(context, frame)
   else context.state.skipped++
-  return { ...context, events: mask(context.events) }
+  return translated(context)
 }
 
 /** The process ended: nothing it was running goes on, so its open tool calls and subagent threads end. */
 export function acpProcessEnded(previous: AcpProtocolState, at: string): AcpTranslation {
   const context: Reduction = { state: structuredClone(previous), events: [], lines: [], internalEvents: [], blobs: [], at }
   cancelRunningTools(context)
-  return { ...context, events: mask(context.events) }
+  return translated(context)
 }
 
 /**
@@ -775,5 +809,5 @@ export function encodeAcpCommand(command: AcpCommand, previous: AcpProtocolState
     cancelHeld(context)
     if (state.turnActive && state.sessionId) context.lines.push(notification('session/cancel', { sessionId: state.sessionId }))
   }
-  return { ...context, events: mask(context.events) }
+  return translated(context)
 }

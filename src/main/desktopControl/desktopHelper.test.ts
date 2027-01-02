@@ -26,9 +26,10 @@ function fakeProcess() {
 
 async function started() {
   const fake = fakeProcess()
-  const starting = startDesktopHelper(() => fake.child)
+  const helper = startDesktopHelper(() => fake.child)
   fake.say({ ready: true })
-  return { ...fake, helper: await starting }
+  await helper.ready
+  return { ...fake, helper }
 }
 
 describe('startDesktopHelper', () => {
@@ -66,10 +67,35 @@ describe('startDesktopHelper', () => {
   })
 })
 
+describe('terminating a desktop helper', () => {
+  it.each([
+    ['in the middle of a drag', [{ held: 'left' }], 'left'],
+    ['in a later drag, with the buttons swapped', [{ held: 'left' }, { held: null }, { held: 'right' }], 'right'],
+    ['after a drag', [{ held: 'left' }, { held: null }], null],
+    ['with no drag', [], null]
+  ])('%s tells which mouse button it left pressed', async (_case, said, held) => {
+    const r = await started()
+    const drag = r.helper.request('drag', { x: 1, y: 1, toX: 2, toY: 2 })
+    for (const line of said) r.say(line)
+    r.say({ id: 1, ok: true, data: { window: null } })
+    await drag
+    expect(await r.helper.terminate()).toBe(held)
+  })
+
+  it('can end it before it is ready, and tells its listeners', async () => {
+    const fake = fakeProcess()
+    const helper = startDesktopHelper(() => fake.child), exits = vi.fn()
+    helper.onExit(exits)
+    expect(await helper.terminate()).toBeNull()
+    expect(exits).toHaveBeenCalledOnce()
+    await expect(helper.ready).rejects.toThrow('ended before it was ready')
+  })
+})
+
 describe('a desktop helper that does not start', () => {
   it('fails the start with what the process said when it ends before it is ready', async () => {
     const fake = fakeProcess()
-    const starting = expect(startDesktopHelper(() => fake.child)).rejects.toThrow('(exit 1): desktop helper setup failed: no assembly')
+    const starting = expect(startDesktopHelper(() => fake.child).ready).rejects.toThrow('(exit 1): desktop helper setup failed: no assembly')
     fake.stderr.write('desktop helper setup failed: no assembly\n')
     await vi.waitFor(() => expect(fake.stderr.readableLength).toBe(0))
     fake.exit(1)
@@ -78,16 +104,29 @@ describe('a desktop helper that does not start', () => {
 
   it('fails the start when the process cannot be spawned', async () => {
     const fake = fakeProcess()
-    const starting = expect(startDesktopHelper(() => fake.child)).rejects.toThrow('spawn ENOENT')
+    const starting = expect(startDesktopHelper(() => fake.child).ready).rejects.toThrow('spawn ENOENT')
     fake.emitter.emit('error', new Error('spawn ENOENT'))
     await starting
+  })
+
+  it('counts as ended when it was never spawned: its listeners hear it, and terminating it settles with no button held', async () => {
+    const fake = fakeProcess(), exits = vi.fn()
+    Object.assign(fake.child, { pid: undefined })
+    const helper = startDesktopHelper(() => fake.child)
+    helper.onExit(exits)
+    fake.kill.mockReturnValue(false)
+    fake.emitter.emit('error', new Error('spawn ENOENT'))
+    await expect(helper.ready).rejects.toThrow('spawn ENOENT')
+    expect(exits).toHaveBeenCalledOnce()
+    expect(await helper.terminate()).toBeNull()
+    await expect(helper.request('key', { codes: [13] })).rejects.toMatchObject({ code: 'computer_off' })
   })
 
   it('ends a process that never becomes ready', async () => {
     vi.useFakeTimers()
     try {
       const fake = fakeProcess()
-      const starting = expect(startDesktopHelper(() => fake.child)).rejects.toThrow('not ready within 30000 ms')
+      const starting = expect(startDesktopHelper(() => fake.child).ready).rejects.toThrow('not ready within 30000 ms')
       await vi.advanceTimersByTimeAsync(30_000)
       await starting
       expect(fake.kill).toHaveBeenCalledOnce()

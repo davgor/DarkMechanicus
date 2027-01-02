@@ -853,7 +853,8 @@ const CAPTURE_ORDER = [
       'model-menu-move-disabled-1024', 'model-menu-move-disabled-1440', 'transcript-host-change-1024', 'transcript-host-change-1440',
       'desktop-header-off-1024', 'desktop-header-off-1440', 'desktop-header-starting-1024', 'desktop-header-starting-1440',
       'desktop-header-on-1024', 'desktop-header-on-1440', 'desktop-header-ended-1024', 'desktop-header-ended-1440',
-      'desktop-tree-lock-1024', 'desktop-tree-lock-1440', 'desktop-locked-checkpoint-1024', 'desktop-locked-checkpoint-1440',
+      'desktop-tree-lock-1024', 'desktop-tree-lock-1440', 'desktop-antigravity-off-1024', 'desktop-antigravity-off-1440',
+      'desktop-antigravity-on-1024', 'desktop-antigravity-on-1440', 'desktop-locked-checkpoint-1024', 'desktop-locked-checkpoint-1440',
       'desktop-locked-kanban-1024', 'desktop-locked-kanban-1440', 'desktop-locked-origin-1024', 'desktop-locked-origin-1440',
       'desktop-locked-elsewhere-1024', 'desktop-locked-elsewhere-1440', 'summoned-agent-tree-1024',
       'summoned-agent-tree-1440', 'summoned-agent-open-1024', 'summoned-agent-open-1440', 'new-chat-model', 'start-run-model', 'start-run-agents',
@@ -867,9 +868,9 @@ const CAPTURE_ORDER = [
 ]
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 184 states once each, in capture order', () => {
+  it('lists the 188 states once each, in capture order', () => {
     expect(STATES).toEqual(CAPTURE_ORDER)
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([184, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([188, true])
   })
 })
 
@@ -974,11 +975,14 @@ const DESKTOP_PATCHES = {
   'desktop-tree-lock': {
     treeRows: [row('Magos'), row('Acolyte:DM-2', false, 2)],
     desktop: { toggle: null, badge: DESKTOP_BADGE, stop: true, note: null, ended: null, locks: [{ row: 'Magos', name: 'Desktop control on' }] }
-  }
+  },
+  'desktop-antigravity-off': { desktop: { toggle: DESKTOP_OFF, badge: null, stop: false, note: null, ended: null, locks: [] } },
+  'desktop-antigravity-on': { desktop: { toggle: null, badge: DESKTOP_BADGE, stop: true, note: null, ended: null, locks: [] } }
 }
 function desktopRecord(state, desktop = {}, patch = {}) {
   const base = DESKTOP_PATCHES[state.replace(/-(1024|1440)$/, '')]
-  return ready(state, { ...STANDALONE, ...base, desktop: { ...base.desktop, ...desktop }, ...patch })
+  // The Antigravity states are the epic Agent tab's; the others a folder chat's own.
+  return ready(state, { ...state.startsWith('desktop-antigravity-') ? {} : STANDALONE, ...base, desktop: { ...base.desktop, ...desktop }, ...patch })
 }
 function desktopControlRecords() {
   return {
@@ -1041,7 +1045,7 @@ describe('capture-agent-chat: desktop lock states (DM-1163)', () => {
 })
 
 describe('capture-agent-chat: desktop control states (DM-1165)', () => {
-  it('captures the five states at 1024x768 and at 1440x900 only, and passes each as the page reads it', () => {
+  it('captures the seven states at 1024x768 and at 1440x900 only, and passes each as the page reads it', () => {
     expect(DESKTOP_CONTROL_CAPTURES).toEqual(Object.keys(DESKTOP_PATCHES))
     expect(Object.isFrozen(DESKTOP_CONTROL_CAPTURES)).toBe(true)
     expect(STATES.filter((state) => state.startsWith('desktop-')))
@@ -1096,9 +1100,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 2775 s overall bound: 184 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 2835 s overall bound: 188 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(2_775_000)
+    expect(OVERALL_LIMIT_MS).toBe(2_835_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 

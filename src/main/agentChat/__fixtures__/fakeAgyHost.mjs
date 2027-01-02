@@ -5,7 +5,7 @@
  * terminal (`agy [--conversation <id>]`). Offline; the home folder is the run's own, so a test must isolate it.
  */
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -52,11 +52,22 @@ function saveServers(mcpServers) {
   writeFileSync(configFile(), `${JSON.stringify({ mcpServers }, null, 2)}\n`)
 }
 
-/** The server `name` as agy starts it: the global entry when there is one (it wins, P8), else the session's own. */
-export function serverNamed(name, sessionServers = []) {
-  const entry = globalServers()[name]
-  return entry === undefined ? sessionServers.find((server) => server.name === name)
-    : { name, command: entry.command, args: entry.args, env: Object.entries(entry.env ?? {}).map(([key, value]) => ({ name: key, value })) }
+/**
+ * Every server agy 1.6.7 starts for a session, as it names them: the global ones, then the session's own. A global one
+ * keeps its name; a session's server of that name becomes `<name>_<hash>`.
+ */
+export function startedServers(sessionServers = []) {
+  const configured = globalServers()
+  const hash = (server) => createHash('sha256').update(JSON.stringify(server)).digest('hex').slice(0, 8)
+  return [
+    ...Object.entries(configured).map(([name, { command, args, env }]) => ({ name, command, args, env: Object.entries(env ?? {}).map(([key, value]) => ({ name: key, value })) })),
+    ...sessionServers.map((server) => configured[server.name] === undefined ? server : { ...server, name: `${server.name}_${hash(server)}` })
+  ]
+}
+
+/** The started server named exactly `name`. */
+export function serverNamed(name, sessionServers) {
+  return startedServers(sessionServers).find((server) => server.name === name)
 }
 
 /** `agy mcp list|add|remove`: the output and exit code. Flags come before the name: `-e K=V` pairs, `<name>`, `--`, the command. */

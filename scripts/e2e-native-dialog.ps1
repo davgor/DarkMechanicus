@@ -1,14 +1,14 @@
 # Windows UI Automation helper for scripts/e2e-agent-chat.mjs. It reads one JSON request per stdin line and writes one
 # JSON answer per stdout line. It acts only on windows of the process id each request names (the harness's isolated
 # Electron app); nothing else on the desktop is captured or clicked.
-#   {"op":"watch","pid":N}      opens a handle on N so its exit time stays readable after it exits
+#   {"op":"watch","pid":N}      opens a handle on N so its exit time stays readable after it exits; answers when N started
 #   {"op":"exitTime","pid":N}   {"exited":bool,"exitMs":epoch ms|null} for a watched pid
 #   {"op":"dialog","pid":P,"title":T,"button":B,"png":F,"timeoutMs":M}
 #                               waits for P's top-level window named T, saves it (PrintWindow, not the screen) to F,
 #                               then invokes its button named B; answers with the buttons seen and the click time
 #   {"op":"tree","pid":P}       P's descendant processes (pid, parent, name, start), each Windows PowerShell child
 #                               classed by the bundled source its -EncodedCommand runs (`esc-hook`, `mutex-probe`,
-#                               `agent-job`, else `other`); no command line is ever answered
+#                               `desktop-helper`, `agent-job`, else `other`); no command line is ever answered
 #   {"op":"hide","pid":P,"hwnd":H}  hides P's top-level window H (ShowWindow SW_HIDE), as something outside the app
 #                               would; answers the epoch ms right after the call
 #   {"op":"activate","pid":P,"x":X,"y":Y}  one SendInput left click at physical point X,Y, only when the window under
@@ -211,6 +211,7 @@ function Kind-Of($process) {
   $source = [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1]))
   if ($source.Contains('DmEscHook')) { return 'esc-hook' }
   if ($source.Contains('DmMutexProbe')) { return 'mutex-probe' }
+  if ($source.Contains('DmDesktopHelper')) { return 'desktop-helper' }
   if ($source.Contains('OwnedAgentJob')) { return 'agent-job' }
   return 'other'
 }
@@ -304,7 +305,7 @@ function Handle($request) {
       $process = [System.Diagnostics.Process]::GetProcessById([int]$request.pid)
       [void]$process.Handle
       $watched[[int]$request.pid] = $process
-      return @{ ok = $true; pid = $request.pid }
+      return @{ ok = $true; pid = $request.pid; startedMs = ([DateTimeOffset]$process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() }
     }
     'exitTime' {
       $process = $watched[[int]$request.pid]

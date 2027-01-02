@@ -12,6 +12,7 @@
  * environment plus the entry's `env`), performs MCP `initialize`, `tools/list` and one `tools/call` of
  * `dm_call {command:'get_capabilities'}`, and reports that call as agy reports an MCP call, with the result's text. Unlike
  * agy, which asks the client before every MCP call, it runs these calls without a permission request.
+ * A `[computer]` prompt drives the desktop fixture through the server that lists the computer tools (`fakeAgyComputer.mjs`).
  *
  * With FAKE_AGENT_AGY_SESSIONS=1 (an e2e run) it also keeps sessions as agy does (`fakeAgyHost.mjs`): each `session/new`
  * gets its own UUID and transcript, a resume needs a recorded session, and every turn's tool calls and requests get ids
@@ -27,6 +28,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { computerAnswered, computerKeyword, computerTurn } from './fakeAgyComputer.mjs'
 import { agyTerminal, createSession, knownSession, mcpCall, mcpCommand, mcpKeyword, recordInput, resultText, serverNamed } from './fakeAgyHost.mjs'
 
 const GOLDENS = join(dirname(fileURLToPath(import.meta.url)), 'antigravity')
@@ -113,6 +115,8 @@ class FakeAcp {
     this.waitingOn = null
     /** How many requests of its own the process has sent: the last one's id. */
     this.requests = 0
+    /** The `[computer]` turn's permission requests the client has not answered, by id (`fakeAgyComputer.mjs`). */
+    this.asked = new Map()
     this.promptId = null
     /** The client's id of the running `session/prompt`; null while no turn runs. */
     this.currentId = null
@@ -148,6 +152,11 @@ class FakeAcp {
     this.write(body.jsonrpc === undefined ? { jsonrpc: '2.0', id, ...body } : { ...body, id })
   }
 
+  /** The id of the process's next request of its own, whichever turn sends it: agy counts them as strings. */
+  nextRequestId() {
+    return String(++this.requests)
+  }
+
   drain() {
     while (this.waitingOn === null && this.queue.length > 0) {
       const line = this.queue.shift()
@@ -157,7 +166,7 @@ class FakeAcp {
         continue
       }
       if (!isAgentRequest(line.value)) { this.write(line.raw); continue }
-      this.waitingOn = String(++this.requests)
+      this.waitingOn = this.nextRequestId()
       this.write({ ...line.value, id: this.waitingOn })
     }
   }
@@ -173,6 +182,7 @@ class FakeAcp {
 
   /** A client reply to the agent's own request resumes the paused turn, or ends it when the reply cancels the request. */
   receiveReply(message) {
+    if (computerAnswered(this, message)) return
     if (message.id === undefined || message.id !== this.waitingOn) return
     if (cancelsRequest(message)) { this.cancelTurn(); return }
     this.waitingOn = null
@@ -280,6 +290,8 @@ const REQUESTS = {
       acp.record(text)
       nameChat(acp)
     }
+    const computer = computerKeyword(text)
+    if (computer !== null) { void computerTurn(acp, { id, sessionId: params?.sessionId }, computer); return }
     const call = mcpTurnIn(text)
     if (call !== null) { mcpTurn(acp, { id, sessionId: params?.sessionId, ...call }); return }
     const turn = acp.turnLines(scenarioIn(text))

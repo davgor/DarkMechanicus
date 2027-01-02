@@ -11,6 +11,7 @@ import { setImmediate as tick } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { removeScratch } from '../../test/removeScratch'
 import { antigravityLog, antigravityMode, antigravityRun } from './__fixtures__/fakeAntigravity.mjs'
+import { stubComputerServer } from './__mocks__/stubComputerServer'
 import { stubMcpServer } from './__mocks__/stubMcpServer'
 
 const goldens = resolve('src/main/agentChat/__fixtures__/antigravity')
@@ -277,5 +278,89 @@ describe('fake Antigravity tools in a session', () => {
     expect(await run.open({ mcpServers: [{ name: 'any', command: stub.command, args: stub.args }] })).toBe('session-0001')
     await run.prompt(2, 'session-0001', 'try the bridge')
     expect([stub.calls().map(call => call.args), existsSync(join(home, '.gemini'))]).toEqual([[{ command: 'get_capabilities' }], false])
+  })
+})
+
+const TITLE = 'Probe window'
+/** Runs the turn on `servers`, answering every permission request with `optionId`; the requests and the finished calls. */
+async function computerRun(servers: object[], optionId = 'allow', text = `[computer title="${TITLE}"]`) {
+  const run = agy(), asked: unknown[] = []
+  const sessionId = await run.open({ mcpServers: servers })
+  const done = run.prompt(2, sessionId, text)
+  let ended = false
+  void done.then(() => { ended = true })
+  for (let next = 0; !ended; next++) {
+    const request = await Promise.race([run.seen(row => row.method === 'session/request_permission' && !asked.includes(row.id)), done])
+    if (request.method === undefined) break
+    asked.push(request.id)
+    run.send({ id: request.id, result: { outcome: { outcome: 'selected', optionId } } })
+  }
+  const finished = run.rows.flatMap(row => row.params?.update?.sessionUpdate === 'tool_call_update' ? [row.params.update as unknown as { status: string; rawOutput: string }] : [])
+  return { result: (await done).result, replies: run.replies(), asked: asked.length, askedIds: asked, finished, rows: run.rows }
+}
+
+describe('fake Antigravity [computer] turn (DM-1249)', () => {
+  // Its servers include the global ones of the home folder, which must be the test's own.
+  keptSessions()
+  let folder: string
+  beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'dm fake agy computer ')) })
+  afterEach(() => { removeScratch(folder) })
+
+  it('asks for each call, clicks the centre of the button the tree names, types and presses Escape', async () => {
+    const server = stubComputerServer(folder, { front: TITLE })
+    const { result, replies, asked, finished } = await computerRun([server])
+    expect(server.calls()).toEqual([
+      { name: 'computer_screenshot', args: {} }, { name: 'computer_tree', args: {} }, { name: 'computer_click', args: { x: 60, y: 40 } },
+      { name: 'computer_type', args: { text: 'hello' } }, { name: 'computer_key', args: { keys: 'escape' } }
+    ])
+    expect([asked, result?.stopReason]).toEqual([5, 'end_turn'])
+    expect(replies).toEqual([`Computer turn on "${TITLE}": the fixture was in front before every input. Input sent: click, text hello, Escape.`])
+    // Only the screenshot carries an image, which agy names as the file it wrote.
+    expect(finished.map(call => [call.status, call.rawOutput.includes('media_0.png')])).toEqual([['completed', true], ...Array<[string, boolean]>(4).fill(['completed', false])])
+  })
+
+  it('stops sending input once another window is in front', async () => {
+    const server = stubComputerServer(folder, { front: TITLE, leavesAt: 'computer_click' })
+    const { replies } = await computerRun([server])
+    expect(server.calls().map(call => call.name)).toEqual(['computer_screenshot', 'computer_tree', 'computer_click'])
+    expect(replies).toEqual([`Computer turn on "${TITLE}": "Another window" is in front. Input sent: click.`])
+  })
+
+  it('makes no call the person denied, and says when the session has no computer tools', async () => {
+    const server = stubComputerServer(folder, { front: TITLE })
+    const denied = await computerRun([server], 'deny')
+    expect([server.calls(), denied.asked, denied.finished.map(call => call.status)]).toEqual([[], 1, ['failed']])
+    expect(denied.replies).toEqual([`Computer turn on "${TITLE}": The permission was refused.. Input sent: none.`])
+    expect((await computerRun([])).replies).toEqual([`Computer turn on "${TITLE}": this session has no computer tools. Input sent: none.`])
+  })
+
+})
+
+describe('fake Antigravity request ids (DM-1414)', () => {
+  keptSessions()
+  let folder: string
+  beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'dm fake agy ids ')) })
+  afterEach(() => { removeScratch(folder) })
+
+  it('numbers its requests and a recorded turn\'s in one count, so no id of a process repeats', async () => {
+    const server = { ...stubComputerServer(folder, { front: TITLE }), name: 'dm_computer_2b' }
+    const run = agy(), sessionId = await run.open({ mcpServers: [server] }), asked: unknown[] = []
+    for (const [index, text] of ['[approval_allow]', '[computer server=dm_computer_2b]', '[approval_allow]'].entries()) {
+      const done = run.prompt(index + 2, sessionId, text)
+      const request = await run.seen(row => row.method === 'session/request_permission' && !asked.includes(row.id))
+      asked.push(request.id)
+      run.send({ id: request.id, result: { outcome: { outcome: 'selected', optionId: 'allow' } } })
+      await done
+    }
+    expect(asked).toEqual(['1', '2', '3'])
+  })
+
+  it('asks with string ids for the server a prompt names, and refuses one it has not started without asking', async () => {
+    const server = { ...stubComputerServer(folder, { front: TITLE }), name: 'dm_computer_2b' }
+    const named = await computerRun([server], 'allow', '[computer server=dm_computer_2b]')
+    expect([named.askedIds.map(id => typeof id), server.calls().length]).toEqual([['string'], 1])
+    const old = await computerRun([server], 'allow', '[computer server=dm_computer_1a]')
+    expect([old.asked, server.calls().length]).toEqual([0, 1])
+    expect(old.rows.flatMap(row => row.params?.update?.sessionUpdate === 'tool_call' ? [row.params.update] : [])).toMatchObject([{ status: 'failed', rawInput: { ServerName: 'dm_computer_1a' } }])
   })
 })

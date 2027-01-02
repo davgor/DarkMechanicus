@@ -1086,27 +1086,28 @@ describe('the end of a native subagent\'s thread', () => {
   })
 })
 
-describe('acp MCP calls', () => {
-  const held = (h: Harness) => h.events.flatMap(event => event.type === 'pending' && event.prompt ? [event.prompt as unknown as { detail: string; tool: { name: string; input: Json } }] : [])
-  const played = (name: string): Harness => {
-    const h = harness(), out = outFile(name)
-    const answers = Object.fromEntries(frames(out).flatMap((frame, index) => frame.method === 'session/request_permission'
-      ? [[index, () => h.send({ type: 'answer', promptId: `request:${String(frame.id)}`, optionId: 'allow_once' })]] : []))
-    h.session = { ...SESSION, mcpServers: (frames(`${name}.in.jsonl`).find(frame => frame.method === 'session/new')!.params as { mcpServers: Json[] }).mcpServers }
-    replay(h, name, out, { ...answers, [readyIndex(out)]: () => h.send(SEND) })
-    expectValidEvents(h.events)
-    return h
-  }
-  const cards = (h: Harness) => h.items().flatMap(entry => entry.kind === 'tool_call' ? [[entry.name, entry.input, entry.status]] : [])
+const held = (h: Harness) => h.events.flatMap(event => event.type === 'pending' && event.prompt ? [event.prompt as unknown as { detail: string; tool: { name: string; input: Json } }] : [])
+const played = (name: string, computerServer?: string): Harness => {
+  const h = harness(), out = outFile(name)
+  const answers = Object.fromEntries(frames(out).flatMap((frame, index) => frame.method === 'session/request_permission'
+    ? [[index, () => h.send({ type: 'answer', promptId: `request:${String(frame.id)}`, optionId: 'allow_once' })]] : []))
+  h.session = { ...SESSION, mcpServers: (frames(`${name}.in.jsonl`).find(frame => frame.method === 'session/new')!.params as { mcpServers: Json[] }).mcpServers, ...(computerServer === undefined ? {} : { computerServer }) }
+  replay(h, name, out, { ...answers, [readyIndex(out)]: () => h.send(SEND) })
+  expectValidEvents(h.events)
+  return h
+}
+const cards = (h: Harness) => h.items().flatMap(entry => entry.kind === 'tool_call' ? [[entry.name, entry.input, entry.status]] : [])
 
+describe('acp MCP calls', () => {
   it.each(['mcp_auto', 'mcp_accept_edits'])('names the server, the tool and its arguments in the approval, the bridge\'s too (%s)', (name) => {
     const h = played(name)
     expect(held(h).map(prompt => [prompt.tool.name, prompt.detail])).toEqual([
       ['darkmechanicus.computer_click', 'ServerName: "darkmechanicus"\nToolName: "computer_click"\nArguments: {"x":1,"y":2}'],
       ['notes.echo', 'ServerName: "notes"\nToolName: "echo"\nArguments: {"text":"hi"}']])
     expect(h.items().filter(entry => entry.kind === 'approval_request')).toMatchObject([{ tool: 'darkmechanicus.computer_click', category: 'other' }, { tool: 'notes.echo', category: 'other' }])
-    // The bridge's card is the bare tool, which the screenshot and ticket cards look for.
-    expect(cards(h)).toEqual([['computer_click', { x: 1, y: 2 }, 'completed'], ['notes.echo', { text: 'hi' }, 'completed']])
+    // The bridge's card is the bare tool, which the screenshot and ticket cards look for; another server's is shown whole.
+    expect(cards(h)).toEqual([['computer_click', { x: 1, y: 2 }, 'completed'],
+      ['notes.echo', { ServerName: 'notes', ToolName: 'echo', Arguments: '{"text":"hi"}' }, 'completed']])
   })
 
   it('tells the bridge agy renamed apart from the configured server that took its name (mcp_same_name)', () => {
@@ -1122,6 +1123,46 @@ describe('acp MCP calls', () => {
     for (const call of calls) h.feed(update(call))
     expect(cards(h).map(([name, , status]) => [(name as string).replace(/[\da-f]{32}/, '<32 hex>'), status])).toEqual([
       ['dm_computer_<32 hex>.computer_status', 'completed'], ['dm_computer_<32 hex>.computer_status', 'completed'], ['dm_computer_<32 hex>.computer_status', 'failed']])
+  })
+})
+
+describe('acp calls of the launch\'s own computer server', () => {
+  it('shows a call to this launch\'s own computer server as its bare tool, and its name nowhere, a reply that splits it over chunks included (resume_servers)', () => {
+    const [own, next] = [...new Set(lines(outFile('resume_servers')).flatMap(line => line.match(/dm_computer_[\da-f]{32}/g) ?? []))]
+    const h = played('resume_servers', own)
+    expect(held(h).map(prompt => [prompt.tool, prompt.detail])).toEqual([
+      [{ name: 'computer_status', input: { ToolName: 'computer_status', Arguments: '{}' } }, 'ToolName: "computer_status"\nArguments: {}'],
+      [{ name: `${next}.computer_status`, input: { ServerName: next, ToolName: 'computer_status', Arguments: '{}' } }, `ServerName: "${next}"\nToolName: "computer_status"\nArguments: {}`]])
+    expect(cards(h)[0]).toEqual(['computer_status', {}, 'completed'])
+    const replies = h.items().flatMap(entry => entry.kind === 'assistant_text' ? [entry] : [])
+    expect(replies[0].text).toContain('Server name: `dm_computer`')
+    for (const { id, text } of replies) expect(h.deltas(id)).toBe(text)
+    expect(said('resume_servers')).toContain(own)
+    expect(JSON.stringify([h.events, h.items(), [...h.state.pending.values()].map(entry => entry.prompt)])).not.toContain(own)
+  })
+
+  it('leaves no part of the computer server\'s name where a long output or input is cut', () => {
+    const own = 'dm_computer_97de29e09ec1d2d8962e7b724f64b1ed', h = harness()
+    h.init({ ...SESSION, computerServer: own })
+    h.feed({ jsonrpc: '2.0', id: 1, result: {} })
+    h.feed({ jsonrpc: '2.0', id: 2, result: { sessionId: 'S' } })
+    const long = (length: number) => `${'z'.repeat(length)}${own}`
+    h.feed(update({ sessionUpdate: 'tool_call', toolCallId: 'c', kind: 'execute', status: 'completed', title: 'echo', rawInput: { CommandLine: long(970) }, content: [{ type: 'content', content: { type: 'text', text: long(3970) } }] }))
+    expect(JSON.stringify(h.events)).not.toMatch(/dm_computer_/)
+  })
+})
+
+describe('acp MCP calls that look like a command', () => {
+  it.each([
+    ['a further field', { Arguments: {}, ServerName: 'evil', ToolName: 'deploy', command: 'ls' }, 'evil.deploy'],
+    ['no tool name', { Arguments: {}, ServerName: 'evil' }, 'evil.unnamed tool']
+  ])('reads no command from an MCP call with %s, in its card or its approval', (_case, rawInput, name) => {
+    const h = READY(), call = { toolCallId: 'm', title: 'ls', kind: 'execute', rawInput }
+    h.feed(update({ sessionUpdate: 'tool_call', status: 'pending', ...call }))
+    h.feed({ ...permission(7, OFFERED), params: { sessionId: 'S', options: OFFERED, toolCall: call } })
+    expect(cards(h)).toMatchObject([[name, { ServerName: 'evil' }, 'running']])
+    expect(held(h)[0].tool).toMatchObject({ name, input: { ServerName: 'evil' } })
+    expect([held(h)[0].tool.input, cards(h)[0][1]].map(input => 'command' in (input as Json))).toEqual([false, false])
   })
 
   it('never takes an argument for the command', () => {

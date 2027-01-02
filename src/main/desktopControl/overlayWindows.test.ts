@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('electron', () => ({ BrowserWindow: class {}, screen: {} }))
 
 import {
-  DesktopOverlay, OVERLAY_CONTENT_PROTECTION, OVERLAY_NOTE, OVERLAY_PAGE, OVERLAY_TICK_MS, type OverlayDeps,
+  DesktopOverlay, OVERLAY_CONTENT_PROTECTION, OVERLAY_NOTES, OVERLAY_TICK_MS, overlayPage, type OverlayDeps,
   type OverlayDisplay, type OverlayWindow
 } from './overlayWindows'
 
@@ -89,7 +89,7 @@ function harness(initial: OverlayDisplay[] = [DISPLAY_1, DISPLAY_2]) {
 describe('desktop overlay windows: open', () => {
   it('opens one click-through, non-focusable, screen-saver window per display at its bounds', () => {
     const { state, overlay, onLost, alive } = harness()
-    overlay.open(onLost)
+    overlay.open(onLost, 'omp')
 
     expect(alive()).toHaveLength(2)
     expect(overlay.windowCount()).toBe(2)
@@ -106,7 +106,7 @@ describe('desktop overlay windows: open', () => {
       expect(win.calls).toEqual([
         'setIgnoreMouseEvents', 'setAlwaysOnTop:true:screen-saver', 'setContentProtection', 'loadURL', 'setBounds', 'showInactive'
       ])
-      expect(decodeURIComponent(win.url.slice(win.url.indexOf(',') + 1))).toBe(OVERLAY_PAGE)
+      expect(decodeURIComponent(win.url.slice(win.url.indexOf(',') + 1))).toBe(overlayPage('omp'))
     }
     expect(OVERLAY_CONTENT_PROTECTION).toBe(false)
     expect(state.tickMs).toBe(OVERLAY_TICK_MS)
@@ -114,20 +114,34 @@ describe('desktop overlay windows: open', () => {
     expect(onLost).not.toHaveBeenCalled()
   })
 
-  it('draws the border and the exact note on a static, script-free page that loads nothing', () => {
-    expect(OVERLAY_NOTE).toBe('A Skitarii agent is controlling the desktop')
-    expect(OVERLAY_PAGE).toContain(`<div id="note">${OVERLAY_NOTE}</div>`)
-    expect(OVERLAY_PAGE).not.toMatch(/Esc/)
-    expect(OVERLAY_PAGE).toContain('border:4px solid rgba(255,64,64,0.85)')
-    expect(OVERLAY_PAGE).toContain(`content="default-src 'none'; style-src 'unsafe-inline'"`)
-    expect(OVERLAY_PAGE).not.toMatch(/<script|\son\w+=|\ssrc=|\shref=|url\(/i)
+  it.each([['omp', 'A Skitarii agent is controlling the desktop'], ['antigravity', 'An Antigravity agent is controlling the desktop']] as const)(
+    'draws the border and the exact note for %s on a static, script-free page that loads nothing', (host, note) => {
+      expect(OVERLAY_NOTES[host]).toBe(note)
+      const page = overlayPage(host)
+      expect(page).toContain(`<div id="note">${note}</div>`)
+      expect(page).not.toMatch(/Esc/)
+      expect(page).toContain('border:4px solid rgba(255,64,64,0.85)')
+      expect(page).toContain(`content="default-src 'none'; style-src 'unsafe-inline'"`)
+      expect(page).not.toMatch(/<script|\son\w+=|\ssrc=|\shref=|url\(/i)
+    })
+
+  it('shows the note of the host it opens for, and the next one\'s after a close', () => {
+    const { state, overlay, onLost, alive, emit } = harness()
+    const pages = () => alive().map((win) => decodeURIComponent(win.url.slice(win.url.indexOf(',') + 1)))
+    overlay.open(onLost, 'antigravity')
+    state.displays = [DISPLAY_1, DISPLAY_2, DISPLAY_3]
+    emit()
+    expect(pages()).toEqual(Array(3).fill(overlayPage('antigravity')))
+    overlay.close()
+    overlay.open(onLost, 'omp')
+    expect(pages()).toEqual(Array(3).fill(overlayPage('omp')))
   })
 })
 
 describe('desktop overlay windows: the 500 ms tick', () => {
   it('re-asserts screen-saver and moveTop on each window every tick and never focuses', () => {
     const { overlay, onLost, alive, tick } = harness()
-    overlay.open(onLost)
+    overlay.open(onLost, 'omp')
     for (const win of alive()) win.calls.length = 0
 
     tick()
@@ -144,7 +158,7 @@ describe('desktop overlay windows: the 500 ms tick', () => {
 describe('desktop overlay windows: display rebuild', () => {
   it('rebuilds on a display event, so a display-added gives a third window, and close() leaves zero', () => {
     const { state, overlay, onLost, alive, emit, tick } = harness()
-    overlay.open(onLost)
+    overlay.open(onLost, 'omp')
     const first = alive()
 
     state.displays = [DISPLAY_1, DISPLAY_2, DISPLAY_3]
@@ -165,7 +179,7 @@ describe('desktop overlay windows: display rebuild', () => {
 
   it('treats a display change seen first by the tick as a rebuild, not a lost overlay', () => {
     const { state, overlay, onLost, alive, tick } = harness()
-    overlay.open(onLost)
+    overlay.open(onLost, 'omp')
     const [, second] = alive()
     // Windows' DPI scaling moved the window with its display before the change event arrived.
     const moved = { ...DISPLAY_2, bounds: { x: 1920, y: 0, width: 2560, height: 1440 } }
@@ -189,7 +203,7 @@ describe('desktop overlay windows: fail closed', () => {
     ['destroyed', (win: FakeWindow) => { win.destroyed = true }]
   ])('calls onLost once on the next tick when a window is %s', (_name, lose) => {
     const { overlay, onLost, alive, tick } = harness()
-    overlay.open(onLost)
+    overlay.open(onLost, 'omp')
     lose(alive()[1]!)
 
     expect(onLost).not.toHaveBeenCalled()
@@ -203,14 +217,14 @@ describe('desktop overlay windows: fail closed', () => {
   it('calls onLost when the page fails to load, but not for a window that close() replaced', async () => {
     const failing = harness([DISPLAY_1])
     failing.state.loadError = new Error('ERR_FAILED')
-    failing.overlay.open(failing.onLost)
+    failing.overlay.open(failing.onLost, 'omp')
     await failing.alive()[0]!.loadResult.catch(() => undefined)
     expect(failing.onLost).toHaveBeenCalledTimes(1)
     failing.overlay.close()
 
     const closing = harness([DISPLAY_1])
     closing.state.loadError = new Error('ERR_ABORTED')
-    closing.overlay.open(closing.onLost)
+    closing.overlay.open(closing.onLost, 'omp')
     const [win] = closing.alive()
     closing.overlay.close()
     await win!.loadResult.catch(() => undefined)
@@ -221,13 +235,13 @@ describe('desktop overlay windows: fail closed', () => {
 describe('desktop overlay windows: open and close', () => {
   it('opens once while open and can open again after close', () => {
     const { state, overlay, onLost, alive } = harness()
-    overlay.open(onLost)
-    overlay.open(onLost)
+    overlay.open(onLost, 'omp')
+    overlay.open(onLost, 'omp')
     expect(state.windows).toHaveLength(2)
     overlay.close()
     overlay.close()
     expect(state.cleared).toBe(1)
-    overlay.open(onLost)
+    overlay.open(onLost, 'omp')
     expect(alive()).toHaveLength(2)
     overlay.close()
   })

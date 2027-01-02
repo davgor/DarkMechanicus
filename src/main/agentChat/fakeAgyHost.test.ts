@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { removeScratch } from '../../test/removeScratch'
-import { agyTerminal, createSession, knownSession, mcpCall, mcpCommand, mcpKeyword, recordInput, resultText, serverNamed, terminalInputs } from './__fixtures__/fakeAgyHost.mjs'
+import { agyTerminal, createSession, knownSession, mcpCall, mcpCommand, mcpKeyword, recordInput, resultText, serverNamed, startedServers, terminalInputs } from './__fixtures__/fakeAgyHost.mjs'
 import { stubMcpServer } from './__mocks__/stubMcpServer'
 
 const FAKE = resolve('src/main/agentChat/__fixtures__/fakeAgentCli.mjs')
@@ -124,7 +124,7 @@ describe('fake agy mcp commands', () => {
     expect(existsSync(join(home, '.gemini', 'config', 'mcp_config.json'))).toBe(false)
   })
 
-  it('starts the session\'s own server, until a global one of that name wins', () => {
+  it('starts the session\'s own server; a global one of that name keeps it, and the session\'s gets another', () => {
     const own = [{ name: 'other', command: 'x' }, { name: 'darkmechanicus', command: 'own' }]
     expect(serverNamed('darkmechanicus', own)).toEqual(own[1])
     expect(serverNamed('missing', own)).toBeUndefined()
@@ -132,6 +132,8 @@ describe('fake agy mcp commands', () => {
     expect(serverNamed('darkmechanicus', own)).toEqual({
       name: 'darkmechanicus', command: 'node', args: ['bridge.js', '--flag'], env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }, { name: 'PAIR', value: 'a=b' }]
     })
+    expect(startedServers(own).map(({ name, command }) => [name, command])).toEqual([
+      ['darkmechanicus', 'node'], ['other', 'x'], [expect.stringMatching(/^darkmechanicus_[0-9a-f]{8}$/), 'own']])
   })
 })
 

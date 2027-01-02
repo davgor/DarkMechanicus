@@ -203,11 +203,15 @@ function answerDetail(item: DecisionItem): string | null {
   if (item.decidedBy === 'magos') {
     return magosDetail(item.reason)
   }
+  if (item.decidedBy === 'desktop_control') {
+    return 'You turned desktop control on for this chat, so it may use the computer tools without asking.'
+  }
   return item.automatic === true ? 'Answered automatically by an earlier Allow for this chat.' : null
 }
 
 function answerLabel(item: DecisionItem): { state: PillState; label: string } {
   const answer = ANSWERS[item.decision]
+  if (item.decidedBy === 'desktop_control') return { ...answer, label: 'Allowed by desktop control' }
   if (item.decidedBy !== 'magos' || item.decision === 'cancelled') return answer
   return { ...answer, label: item.decision === 'deny' ? 'Denied by the Magos' : 'Allowed by the Magos' }
 }

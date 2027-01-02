@@ -20,7 +20,7 @@ export async function desktopActionsRig(helper: DesktopHelper) {
   /** What reached the chat's transcript, by chat. */
   const screens: { chatId: string; bytes: Uint8Array }[] = []
   const actions = createDesktopActions({
-    control: { owner: () => state.owner }, helper: () => state.helper,
+    control: { owner: () => state.owner, helper: () => state.helper },
     sessions: { addComputerScreen: (chatId, bytes) => { screens.push({ chatId, bytes }); return true } }
   })
   /** The operations that ended, or whose caller went away, in that order. */

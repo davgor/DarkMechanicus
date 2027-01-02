@@ -67,13 +67,16 @@ export const ANTIGRAVITY_CAPTURES = Object.freeze(['antigravity-chat', 'antigrav
  * Moved to marker line.
  */
 export const HOST_MOVE_CAPTURES = Object.freeze(['model-menu-two-hosts', 'model-menu-move-disabled', 'transcript-host-change'])
+/** DM-1249's Antigravity states of `DESKTOP_CONTROL_CAPTURES`. */
+const DESKTOP_ANTIGRAVITY_CAPTURES = Object.freeze(['desktop-antigravity-off', 'desktop-antigravity-on'])
 /**
  * DM-1165's desktop control states, each captured at 1024x768 and 1440x900: a Skitarii chat's header with desktop
  * control Off, Starting, On (the light red badge and Stop) and Ended by a fail-closed end, and the chat rail's tree with
- * the lock on the owner's root row.
+ * the lock on the owner's root row; and DM-1249's Antigravity Magos in the epic Agent tab, Off and On.
  */
 export const DESKTOP_CONTROL_CAPTURES = Object.freeze([
-  'desktop-header-off', 'desktop-header-starting', 'desktop-header-on', 'desktop-header-ended', 'desktop-tree-lock'
+  'desktop-header-off', 'desktop-header-starting', 'desktop-header-on', 'desktop-header-ended', 'desktop-tree-lock',
+  ...DESKTOP_ANTIGRAVITY_CAPTURES
 ])
 /**
  * DM-1163's lock states, each captured at 1024x768 and 1440x900: desktop control pushed on over the checkpoint gate, a
@@ -231,7 +234,8 @@ const CHAT_STATES = new Set([
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
   'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-folder', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
   'antics-bubble-behind-pane', 'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance', 'antics-floor-anchor',
-  'antics-floor-anchor-docked', 'codex-model-picker', 'codex-model-chosen', ...CODEX_CHAT_CAPTURES, ...DESKTOP_CONTROL_CAPTURES, 'desktop-locked-kanban'
+  'antics-floor-anchor-docked', 'codex-model-picker', 'codex-model-chosen', ...CODEX_CHAT_CAPTURES,
+  ...DESKTOP_CONTROL_CAPTURES.filter((state) => !DESKTOP_ANTIGRAVITY_CAPTURES.includes(state)), 'desktop-locked-kanban'
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -728,6 +732,11 @@ const DESKTOP_OFF = { text: 'Desktop control: Off', pressed: 'false' }
 const desktopOf = (o) => o.desktop ?? {}
 const showsDesktop = (o) => JSON.stringify(desktopOf(o))
 const NO_BADGE = ['no badge and no Stop', (o) => o.desktop != null && o.desktop.badge === null && o.desktop.stop === false, showsDesktop]
+const OFF_CHECKS = [
+  ['the "Desktop control: Off" toggle, unpressed', (o) => JSON.stringify(desktopOf(o).toggle) === JSON.stringify(DESKTOP_OFF), showsDesktop],
+  NO_BADGE,
+  ['no Starting note and no Ended line', (o) => o.desktop?.note === null && o.desktop.ended === null, showsDesktop]
+]
 const BADGE_CHECKS = [
   [`the light red "Desktop control on" badge (role status) with Stop, its text at least ${BADGE_CONTRAST}:1 on an opaque fill`,
     (o) => o.desktop?.badge?.text === 'Desktop control on' && o.desktop.badge.role === 'status' && o.desktop.badge.fillAlpha === 1
@@ -735,16 +744,14 @@ const BADGE_CHECKS = [
 ]
 /** DM-1165: the header's desktop control in each pushed phase, and the lock on the owner's root row alone. */
 const DESKTOP_CONTROL_CHECKS = {
-  'desktop-header-off': [
-    ['the "Desktop control: Off" toggle, unpressed', (o) => JSON.stringify(desktopOf(o).toggle) === JSON.stringify(DESKTOP_OFF), showsDesktop],
-    NO_BADGE,
-    ['no Starting note and no Ended line', (o) => o.desktop?.note === null && o.desktop.ended === null, showsDesktop]
-  ],
+  'desktop-header-off': OFF_CHECKS,
+  'desktop-antigravity-off': OFF_CHECKS,
   'desktop-header-starting': [
     ['"Starting desktop control" in place of the toggle', (o) => o.desktop?.note === 'Starting desktop control' && o.desktop.toggle === null, showsDesktop],
     NO_BADGE
   ],
   'desktop-header-on': BADGE_CHECKS,
+  'desktop-antigravity-on': BADGE_CHECKS,
   'desktop-header-ended': [
     ['the fail-closed end\'s line "Ended: the Escape hook exited (overlay 9 ms, tree 104 ms)" beside the toggle back Off', (o) => o.desktop?.ended === 'Ended: the Escape hook exited (overlay 9 ms, tree 104 ms)'
       && JSON.stringify(o.desktop.toggle) === JSON.stringify(DESKTOP_OFF), showsDesktop],

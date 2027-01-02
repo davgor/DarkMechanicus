@@ -126,7 +126,11 @@ import {
   overlayAbove,
   overlayRows,
   onWatchClock,
+  helperEndedMs,
+  overlayBound,
   ownerProcesses,
+  splitReusedPids,
+  startTimes,
   unrefused
 } from './e2e-agent-chat.mjs'
 
@@ -632,9 +636,15 @@ describe('antigravity steps (DM-1413)', () => {
     for (const agent of ['claude', 'omp', 'codex']) expect(parseArgs(['--out', 'x', '--agent', agent]).keys.filter((key) => key.startsWith('antigravity-'))).toEqual([])
   })
 
+  it('runs the desktop border step only when named and alone, since the other steps replace the native dialog it answers', () => {
+    expect(parseArgs(['--out', 'x', '--steps', 'antigravity-desktop-border'])).toMatchObject({ agent: 'antigravity', keys: ['ready', 'antigravity-desktop-border'] })
+    expect(() => parseArgs(['--out', 'x', '--steps', 'antigravity-chat,antigravity-desktop-border']))
+      .toThrow('antigravity-desktop-border answers the real native dialog: run it without the other antigravity steps.')
+  })
+
   it('refuses an unknown step, another fake\'s step and an antigravity step under another agent', () => {
     expect(() => parseArgs(['--out', 'x', '--agent', 'antigravity', '--steps', 'antigravity-nope'])).toThrow('Unknown step(s) antigravity-nope')
-    expect(() => parseArgs(['--out', 'x', '--agent', 'antigravity', '--steps', 'stream'])).toThrow(`--agent antigravity runs only ready, ${STEPS.join(', ')}; stream drive another fake.`)
+    expect(() => parseArgs(['--out', 'x', '--agent', 'antigravity', '--steps', 'stream'])).toThrow(`--agent antigravity runs only ready, ${STEPS.join(', ')}, antigravity-desktop-border; stream drive another fake.`)
     for (const agent of ['claude', 'omp']) expect(() => parseArgs(['--out', 'x', '--agent', agent, '--steps', 'antigravity-chat'])).toThrow('antigravity-chat drive the antigravity fake: use --agent antigravity.')
   })
 
@@ -1715,10 +1725,10 @@ describe('desktop steps: processes and kill timings', () => {
   it('find the controlling tree under main\'s job supervisor, and main\'s hook helpers and probes', () => {
     const processes = [
       { pid: 11, ppid: 1, kind: 'mutex-probe' }, { pid: 12, ppid: 1, kind: 'esc-hook' }, { pid: 13, ppid: 1, kind: 'agent-job' },
-      { pid: 14, ppid: 13, kind: 'other' }, { pid: 15, ppid: 14, kind: 'other' }, { pid: 16, ppid: 15, kind: 'other' },
+      { pid: 14, ppid: 13, kind: 'other' }, { pid: 15, ppid: 14, kind: 'other' }, { pid: 16, ppid: 15, kind: 'other' }, { pid: 17, ppid: 1, kind: 'desktop-helper' },
       { pid: 20, ppid: 1, kind: 'agent-job' }, { pid: 21, ppid: 20, kind: 'other' }
     ]
-    expect(ownerProcesses(processes, { appPid: 1, fakePid: 15 })).toEqual({ supervisor: 13, tree: [13, 14, 15, 16], hooks: [12], probes: [11] })
+    expect(ownerProcesses(processes, { appPid: 1, fakePid: 15 })).toEqual({ supervisor: 13, tree: [13, 14, 15, 16], hooks: [12], probes: [11], helpers: [17] })
     expect(() => ownerProcesses(processes, { appPid: 1, fakePid: 99 })).toThrow('runs under no job supervisor of the app 1')
     expect(() => ownerProcesses([{ pid: 5, ppid: 6, kind: 'other' }, { pid: 6, ppid: 5, kind: 'other' }], { appPid: 1, fakePid: 5 })).toThrow('no job supervisor')
   })
@@ -1744,6 +1754,46 @@ describe('desktop steps: processes and kill timings', () => {
     expect(() => killTimings({}, watch, { overlays: [100], tree: [13], triggerAtMs: 0 })).toThrow('carries no kill timings')
     expect(() => killTimings(end, { ...watch, exits: { 13: null } }, { overlays: [100], tree: [13], triggerAtMs: 0 })).toThrow('did not see every overlay window destroyed')
     expect(() => killTimings(end, watch, { overlays: [], tree: [13], triggerAtMs: 0 })).toThrow('did not see every overlay window destroyed')
+  })
+})
+
+describe('the Antigravity desktop step (DM-1249)', () => {
+  const timings = (closedMs, goneMs) => ({ overlayGoneMs: goneMs, treeEndedMs: 40, treeAfterDecisionMs: 38, main: { overlayClosedMs: closedMs, treeExitedMs: 60 } })
+
+  it('takes a launch as ended when the process now behind its pid started after it', () => {
+    const launches = [{ pid: 1, at: 100 }, { pid: 2, at: 200 }, { pid: 3, at: 300 }]
+    expect(splitReusedPids(launches, new Map([[1, 250], [3, 290]]))).toEqual({ running: [launches[2]], reused: [launches[0]] })
+    // A leftover that still runs started before its own log entry: it stays in the count.
+    expect(splitReusedPids(launches, new Map([[1, 90], [3, 290]])).running).toEqual([launches[0], launches[2]])
+  })
+
+  it('never drops a process that runs but cannot be watched; one that ended meanwhile is left out', async () => {
+    const watch = async (pid) => { if (pid !== 1) throw new Error('Access is denied'); return { startedMs: 90 } }
+    await expect(startTimes([1, 2], watch, () => true)).rejects.toThrow('Process 2 still runs and could not be watched: Access is denied')
+    let asked = 0
+    expect(await startTimes([1, 2, 3], watch, (pid) => pid === 1 || (pid === 2 && asked++ === 0))).toEqual(new Map([[1, 90]]))
+  })
+
+  it('judges the 10 ms overlay bound unless told not to, only for this step, and says so in the verdict', () => {
+    expect(parseArgs(['--out', 'x', '--steps', 'antigravity-desktop-border']).judgeOverlay).toBe(true)
+    expect(parseArgs(['--out', 'x', '--steps', 'antigravity-desktop-border', '--overlay-bound-not-judged']).judgeOverlay).toBe(false)
+    expect(() => parseArgs(['--out', 'x', '--steps', 'desktop-stop', '--overlay-bound-not-judged'])).toThrow('only for antigravity-desktop-border')
+    expect(overlayBound(timings(9.9, 10), true)).toEqual({ boundMs: 10, closedMs: 9.9, goneMs: 10, met: true, judged: true })
+    expect(overlayBound(timings(9.9, 12.5), false)).toEqual({
+      boundMs: 10, closedMs: 9.9, goneMs: 12.5, met: false, judged: false,
+      note: 'The 10 ms overlay bound was not judged on this machine; the overlay had to be gone within 150 ms.'
+    })
+  })
+
+  it('still fails an overlay or a desktop helper that outlasts the tree\'s bound', () => {
+    const bounds = { ...DESKTOP_BOUNDS, overlayMs: DESKTOP_BOUNDS.treeMs }
+    expect(killBoundMisses(timings(14, 99), { bounds, fromTrigger: bounds, helperMs: 30 })).toEqual([])
+    expect(killBoundMisses(timings(14, 151), { bounds, fromTrigger: bounds, helperMs: 151 })).toEqual([
+      'the desktop helper ended after the trigger: 151 ms (bound 150 ms)', 'the overlay was gone (its windows) after the trigger: 151 ms (bound 150 ms)'
+    ])
+    expect(helperEndedMs({ exits: { 7: 52.04 } }, [7], 20)).toBe(32)
+    expect(helperEndedMs({ exits: {} }, [], 20)).toBeNull()
+    expect(() => helperEndedMs({ exits: { 7: null } }, [7], 20)).toThrow('did not see the desktop helper exit')
   })
 })
 

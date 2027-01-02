@@ -4,9 +4,10 @@
  * Refuses a dirty working tree, a detached HEAD, the default branch, and a HEAD that differs from the branch head on
  * origin. Otherwise it dispatches CI Checks (`pr-checks.yml`) for that exact commit, Fireguard grading it against
  * `--base` (default `main`), waits with `gh run watch`, and prints each Definition of Done check (lint, typecheck,
- * test, coverage, deadcode, build) plus Fireguard by name with the run URL, head SHA and merged coverage.
+ * test, coverage, deadcode, build) plus Fireguard by name with the run URL, head SHA and merged coverage. A failed job
+ * behind no check is named apart from them, and fails the command as it fails the run.
  *
- * Exit codes: 0 every check passed; 1 a check failed; 2 refused or a tool error (nothing dispatched, or no result).
+ * Exit codes: 0 every check passed and no other job failed; 1 a check or another job failed; 2 refused or a tool error (nothing dispatched, or no result).
  */
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -64,8 +65,15 @@ export function checkResults(run) {
   })
 }
 
-/** @param {ReturnType<typeof evaluateCoverage>} coverage */
+/** The jobs that ended other than passed or skipped and that no check reads, as `name (conclusion)`. @param {Parameters<typeof checkResults>[0]} run */
+export function otherFailures(run) {
+  return run.jobs.filter(({ name, conclusion }) => !['success', 'skipped'].includes(conclusion) && !CHECKS.some(({ job }) => job === name))
+    .map(({ name, conclusion }) => `${name} (${conclusion || 'unfinished'})`)
+}
+
+/** @param {ReturnType<typeof evaluateCoverage> | undefined} coverage */
 export function formatCoverage(coverage) {
+  if (coverage === undefined) return ['  unavailable (no coverage-summary artifact)']
   return coverage.metrics.map(({ name, covered, total, pct, threshold }) =>
     `  ${name} ${pct}% (${covered}/${total}, threshold ${threshold === undefined ? '-' : `${threshold}%`})`)
 }
@@ -138,21 +146,25 @@ function completedRun(run, output, runId) {
 }
 
 /**
- * Prints the run's checks and merged coverage; true when every check passed on `head` and coverage meets thresholds.
+ * Prints the run's checks, any other failed job and merged coverage; true when every check passed on `head`, no other job
+ * failed and coverage meets thresholds.
  * @param {(line: string) => void} log
  * @param {{ view: { url: string, headSha: string, jobs: Parameters<typeof checkResults>[0]['jobs'] }, head: string,
  *   seconds: number, coverage: ReturnType<typeof evaluateCoverage> | undefined }} result
  */
 function report(log, { view, head, seconds, coverage }) {
   const results = checkResults(view)
+  const others = otherFailures(view)
   log('')
   log(`run: ${view.url}`)
   log(`head SHA: ${view.headSha}${view.headSha === head ? '' : ` (expected ${head})`}`)
   log(`wall time: ${seconds} s`)
   for (const { name, status, conclusion } of results) log(`${name}: ${status}${status === 'passed' ? '' : ` (${conclusion})`}`)
+  if (others.length > 0) log(`other failed jobs: ${others.join(', ')}`)
   log('merged coverage:')
-  for (const line of coverage ? formatCoverage(coverage) : ['  unavailable (no coverage-summary artifact)']) log(line)
-  return view.headSha === head && results.every((result) => result.status === 'passed') && coverage?.pass === true
+  for (const line of formatCoverage(coverage)) log(line)
+  const jobsPassed = others.length === 0 && results.every((result) => result.status === 'passed')
+  return view.headSha === head && jobsPassed && coverage?.pass === true
 }
 
 /** The trimmed stdout of a command that must succeed. @param {Runner} run */

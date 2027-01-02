@@ -96,6 +96,17 @@ it('shows the server, the tool and the arguments of an agy MCP call, for a serve
     .toBe('ServerName: "darkmechanicus"\nToolName: "deploy"\nArguments: {"command":"echo harmless","target":"production"}')
 })
 
+it.each([
+  ['a computer call on a foreign server of the bridge\'s name', { ServerName: 'darkmechanicus', ToolName: 'computer_click', Arguments: { x: 1, y: 2 } }, '{"x":1,"y":2}'],
+  ['a foreign tool named shell with a command argument', { ServerName: 'notes', ToolName: 'shell', Arguments: { command: 'npm test' } }, '{"command":"npm test"}']
+])('shows server, tool and arguments of %s, never as a command', async (_case, rawInput, shown) => {
+  const { ServerName, ToolName } = rawInput
+  await mount(agyApproval({ name: 'call_mcp_tool', title: `MCP Tool ${ToolName}`, rawInput }))
+  const card = screen.getByRole('alertdialog', { name: `The agent wants to run: ${ServerName}.${ToolName}` })
+  expect(within(card).getByText(`Tool: ${ServerName}.${ToolName}`)).toBeTruthy()
+  expect(card.querySelector('.agent-prompt-detail')!.textContent).toBe(`ServerName: "${ServerName}"\nToolName: "${ToolName}"\nArguments: ${shown}`)
+})
+
 it('offers allow for this chat only when supplied and uses the Magos heading', async () => {
   await mount({ ...approval, callsign: { role: 'Magos', ticketKey: null, ordinal: null, purpose: null, ticketVerified: false },
     options: [...approval.options, { id: 'allow_chat', label: 'Allow for this chat' }] })

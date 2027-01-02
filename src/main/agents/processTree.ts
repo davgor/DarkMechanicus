@@ -99,13 +99,16 @@ function whenEnded(child: ChildProcess): Promise<void> {
   })
 }
 
-/** Whether the process group still has a member (a member that has ended but is not yet collected counts). */
+/**
+ * Whether the process group still has a member (a member that has ended but is not yet collected counts). macOS answers
+ * EPERM, not success, for a group whose only members have ended and are not yet collected.
+ */
 function groupHasMembers(pgid: number, deps: TreeKillDeps): boolean {
   try {
     deps.signalGroup(pgid, 0)
     return true
-  } catch {
-    return false
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
   }
 }
 

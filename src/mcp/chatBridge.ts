@@ -12,7 +12,9 @@
  * (`resources/skitarii/extension/cultTools.ts`): each runs the `dm` cult command of its name, which relays its cult
  * operation over the desktop control pipe (`src/core/commands/cults.ts`), where main resolves the caller from the grant.
  *
- * A launch with desktop control (its descriptor carries `computer`) also gets the computer tools (`computerTools.ts`).
+ * With `COMPUTER_SERVER_ARG` it is a server of its own instead, which a launch with desktop control adds under a name made
+ * for that launch: only the computer tools (`computerTools.ts`), and only while the descriptor carries `computer`. Without
+ * the argument it never lists them: agy's global entry of the bridge reads the same descriptor.
  *
  * Without a descriptor or a grant it lists no tools, and says why on a tool call. stdout carries JSON-RPC only; the one
  * diagnostic line goes to stderr and never holds the grant.
@@ -29,6 +31,7 @@ import { MAIL_TOOL_NAMES, mailTools, type ToolResult, type TypeBuilder } from '.
 import { readPackageVersion } from '../core/packageInfo'
 import { MCP_SERVER_NAME } from '../core/version'
 import { NAMING_CONTROL, responseBound } from '../shared/agents/chatNaming'
+import { COMPUTER_SERVER_ARG } from '../shared/desktop/desktopActions'
 import { callControl } from '../../resources/skitarii/extension/recoveryClient'
 import { summonTools } from '../../resources/skitarii/extension/agentSummon'
 import { computerTools } from './computerTools'
@@ -84,7 +87,7 @@ function fromExtension(tool: { name: string; description: string; parameters: un
   }
 }
 
-/** What the launch's descriptor grants the bridge beyond `dm_call`: the mail tools, the summon tools, the computer tools, and a cult member's role tools. */
+/** What the launch's descriptor grants beyond `dm_call`: the mail tools, the summon tools, a cult member's role tools and, on their own server, the computer tools. */
 interface BridgeLaunch {
   mailbox?: boolean
   summon?: boolean
@@ -95,21 +98,24 @@ interface BridgeLaunch {
 /**
  * The registry: `dm_call` over `client`, for a mailbox holder the five mail tools, `recover_tooling` over the control
  * pipe, the human-wait tools, for a summoner the summon tools, and for a cult member the cult tools of its role, all with
- * the extension's names, limits and results; and for a launch with desktop control the computer tools.
+ * the extension's names, limits and results.
  */
 function bridgeTools(client: DmClient, deps: DmClientDeps, launch: BridgeLaunch = {}): BridgeTool[] {
   const extension = mailTools(client, JSON_SCHEMA_TYPES)
   const control = (args: Record<string, string>, signal: AbortSignal) => callControl(deps, () => ({ op: 'human_wait', args }), signal)
-  const computer: Parameters<typeof computerTools>[0] = (operation, signal) =>
-    callControl(deps, () => operation, signal, { timeoutMs: NAMING_CONTROL.clientMs, responseBytes: responseBound(operation.op) })
   const mail = (name: string): boolean => launch.mailbox === true && (MAIL_TOOL_NAMES as readonly string[]).includes(name)
   return [
     ...extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME || tool.name === RECOVERY_TOOL_NAME || mail(tool.name)).map(fromExtension),
     ...humanWaitTools({ client, control, env: deps.env, types: JSON_SCHEMA_TYPES }),
     ...(launch.summon === true ? summonTools(deps, JSON_SCHEMA_TYPES).map(fromExtension) : []),
-    ...(launch.computer === true ? computerTools(computer) : []),
     ...cultTools(client, JSON_SCHEMA_TYPES, launch.cultRole).map(fromExtension)
   ]
+}
+
+/** The registry of the computer server: the computer tools of a launch with desktop control, and nothing else. */
+function computerServerTools(deps: DmClientDeps, launch: BridgeLaunch): BridgeTool[] {
+  return launch.computer !== true ? [] : computerTools((operation, signal) =>
+    callControl(deps, () => operation, signal, { timeoutMs: NAMING_CONTROL.clientMs, responseBytes: responseBound(operation.op) }))
 }
 
 /** What the launch's descriptor grants the chat (a cult member never summons or controls the desktop); an unreadable or invalid one grants nothing. */
@@ -143,6 +149,8 @@ interface ChatBridgeOptions {
   /** The client's environment, platform, file reader and spawn: `nodeDmClientDeps()` in the bridge process. */
   deps: DmClientDeps
   version: string
+  /** Serve the computer tools alone (`COMPUTER_SERVER_ARG`). */
+  computer: boolean
 }
 
 interface ChatBridge {
@@ -157,9 +165,14 @@ interface ChatBridge {
 function createChatBridge(options: ChatBridgeOptions): ChatBridge {
   const unavailable = bridgeUnavailable(options.deps.env, options.deps.platform)
   const client = unavailable === null ? createDmClient(options.deps) : null
+  const registered = async (): Promise<BridgeTool[]> => {
+    if (client === null) return []
+    const launch = await readLaunch(options.deps)
+    return options.computer ? computerServerTools(options.deps, launch) : bridgeTools(client, options.deps, launch)
+  }
   let registry: Promise<Map<string, BridgeTool>> | undefined
   const tools = (): Promise<Map<string, BridgeTool>> => {
-    registry ??= (async () => new Map((client === null ? [] : bridgeTools(client, options.deps, await readLaunch(options.deps))).map((tool) => [tool.name, tool])))()
+    registry ??= registered().then((list) => new Map(list.map((tool) => [tool.name, tool])))
     return registry
   }
   const server = new McpServer({ name: MCP_SERVER_NAME, version: options.version }, { capabilities: { tools: {} } })
@@ -197,6 +210,7 @@ export async function startChatBridge(options: StartChatBridgeOptions): Promise<
 
 /** What the entry runs on: this process, or a test's stand-in for it. */
 export interface BridgeProcess {
+  argv: readonly string[]
   env: DmClientDeps['env']
   platform: NodeJS.Platform
   stdin: Readable
@@ -216,6 +230,7 @@ export function runChatBridgeIfEntry(entry: string | undefined, proc: BridgeProc
   void startChatBridge({
     deps: { ...nodeDmClientDeps(), env: proc.env, platform: proc.platform },
     version: readPackageVersion(entry, (path) => readFileSync(path, 'utf8')),
+    computer: proc.argv.includes(COMPUTER_SERVER_ARG),
     transport: new BoundedStdioServerTransport(proc.stdin, proc.stdout),
     log
   }).then((handle) => {

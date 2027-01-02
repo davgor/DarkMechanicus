@@ -420,14 +420,25 @@ describe('the Antigravity GUI launch environment', () => {
   })
 })
 
-describe('the Antigravity GUI launch chat bridge (DM-1226)', () => {
-  /** An Antigravity launch whose descriptor was written for its chat bridge. */
-  function bridgedInput(): AgentChatLaunchInput {
-    const input = antigravityInput()
-    input.paths = { ...input.paths, antigravity: { dmClient: join(root, 'agents', 'antigravity', 'ch_test', 'dm-client', 'gen.json') } }
-    return input
-  }
+/** An Antigravity launch whose descriptor was written for its chat bridge. */
+function bridgedInput(): AgentChatLaunchInput {
+  const input = antigravityInput()
+  input.paths = { ...input.paths, antigravity: { dmClient: join(root, 'agents', 'antigravity', 'ch_test', 'dm-client', 'gen.json') } }
+  return input
+}
 
+describe('the Antigravity GUI launch with desktop control (DM-1249)', () => {
+  it('adds the computer server of a desktop-control launch by its name, the global entry registered or not, and tells the translator', () => {
+    const computer = { name: 'dm_computer_0a', command: process.execPath, args: [join(root, 'out', 'chatBridge.js'), '--computer'], env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }] }
+    const own = agentChatLaunch({ ...bridgedInput(), computerServer: 'dm_computer_0a' }).acpSession!
+    expect([own.mcpServers.map(server => server.name), own.mcpServers[1]]).toEqual([['darkmechanicus', 'dm_computer_0a'], computer])
+    const global = agentChatLaunch({ ...bridgedInput(), globalBridge: true, computerServer: 'dm_computer_0a' }).acpSession!
+    expect(global).toMatchObject({ mcpServers: [computer], computerServer: 'dm_computer_0a' })
+    expect(agentChatLaunch(bridgedInput()).acpSession).not.toHaveProperty('computerServer')
+  })
+})
+
+describe('the Antigravity GUI launch chat bridge (DM-1226)', () => {
   it('passes exactly one darkmechanicus server: the dm runtime running chatBridge.js beside the pinned cli.js', () => {
     const spec = agentChatLaunch(bridgedInput())
     expect(spec.acpSession!.mcpServers).toEqual([{ name: 'darkmechanicus', command: process.execPath, args: [join(root, 'out', 'chatBridge.js')], env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }] }])

@@ -150,6 +150,12 @@ describe('answerView', () => {
     expect(answerView(decision('a', 'cancelled'))).toMatchObject({ state: 'canceled', label: 'Cancelled', detail: 'No answer reached the agent.' })
   })
 
+  it('says desktop control allowed a computer tool, and why the person was not asked', () => {
+    expect(answerView({ ...decision('a', 'allow_once'), decidedBy: 'desktop_control' })).toEqual({
+      state: 'accepted', label: 'Allowed by desktop control', detail: 'You turned desktop control on for this chat, so it may use the computer tools without asking.'
+    })
+  })
+
   it('says the Magos allowed or denied, with its reason as the detail', () => {
     const magos = (outcome: Outcome, reason?: string): DecisionItem => ({ ...decision('a', outcome), decidedBy: 'magos', ...(reason === undefined ? {} : { reason }) })
 

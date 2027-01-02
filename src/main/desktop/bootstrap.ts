@@ -107,6 +107,7 @@ import { restartMarkerHook, resumeAfterRestart } from '../agentChat/restartResum
 import { resumeOpenRepairs } from '../agents/repairResume'
 import { createDesktopActions } from '../desktopControl/desktopActions'
 import { createDesktopControl, nativeDesktopControlConfirmation, type DesktopControl } from '../desktopControl/desktopControl'
+import { startDesktopHelper } from '../desktopControl/desktopHelper'
 import { sweepComputerFolders } from '../desktopControl/desktopScreens'
 import { createMachineOwner } from '../desktopControl/machineOwner'
 import { DesktopOverlay } from '../desktopControl/overlayWindows'
@@ -590,7 +591,7 @@ function chatQuit({ grants, yoloRuntime, ready, pipe, owners, logins, browser, d
 interface PipeDispatchers {
   naming: NamingDispatcher
   children: NamingDispatcher
-  /** Refuses every operation while no chat's desktop control runs a helper. */
+  /** Refuses every operation of a chat that does not control the desktop. */
   computer: NamingDispatcher
   recovery: () => DesktopToolingRecovery
   cults: () => NamingDispatcher | null
@@ -707,7 +708,7 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
   const humanWait = wireHumanWait(owners.agentChats, { home: darkMechanicusHome, terminals, onError: logger.warn.bind(logger, 'Human wait wake failed:') })
   let cults: NamingDispatcher | null = null, childChats: ChildChats | null = null, cultWake: CultWake | null = null
   const dispatch = pipeDispatcher({ naming: createNamingDispatcher({ store, push }), children: createChildChatDispatcher({ store, chats: () => childChats }),
-    computer: createDesktopActions({ control: desktopControl, helper: () => null, sessions: owners.agentChats }), recovery: () => recovery, cults: () => cults })
+    computer: createDesktopActions({ control: desktopControl, sessions: owners.agentChats }), recovery: () => recovery, cults: () => cults })
   namingReady = listenControlPipe(grants, withHumanWait(humanWait, dispatch), pipe => { namingPipe = pipe })
   const quit = chatQuit({ grants, yoloRuntime, ready: namingReady, pipe: () => namingPipe, owners, logins, browser, desktopControl })
   const chats = endingAgentChats(records, terminals, owners.agentChats)
@@ -728,9 +729,10 @@ function chatReachFolders(folders: ChatProcessOptions['folders']): { reachFolder
 }
 
 /** The GUI chats' view of the one desktop-control owner, which starts after them (`startDesktopControl`): none holds it until then. */
-function desktopControlHooks(control: () => DesktopControl<WebContents> | undefined): Pick<Parameters<typeof createChatOwners>[3], 'holdsDesktopControl' | 'desktopControlOwner' | 'endDesktopControl'> {
+function desktopControlHooks(control: () => DesktopControl<WebContents> | undefined): Pick<Parameters<typeof createChatOwners>[3], 'holdsDesktopControl' | 'desktopAllowsTool' | 'desktopControlOwner' | 'endDesktopControl'> {
   return {
     holdsDesktopControl: chatId => control()?.holds(chatId) ?? false,
+    desktopAllowsTool: request => control()?.allowsTool(request) ?? false,
     desktopControlOwner: () => control()?.owner() ?? null,
     endDesktopControl: (reason, selects) => control()?.endDesktopControl(reason, selects) ?? Promise.resolve()
   }
@@ -779,7 +781,7 @@ interface ChatOwners extends ContextTerminals {
 /** The terminals first, with a lazy GUI liveness check, then the one GUI session manager over their ownership. */
 function createChatOwners(
   store: ChatStore, options: Omit<TerminalDeps, 'beforeContextPaste' | 'agentChatLive'>, push: ReturnType<typeof createChatPush>,
-  gui: { claims: GuiClaimDeps; arbiter: ArbiterWiring; attention: AgentChatAttention; chatImages: ChatImages; desktopControlOwner: () => DesktopControlHolder | null } & Pick<AgentChatSessionsDeps, 'holdsDesktopControl' | 'endDesktopControl'>
+  gui: { claims: GuiClaimDeps; arbiter: ArbiterWiring; attention: AgentChatAttention; chatImages: ChatImages; desktopControlOwner: () => DesktopControlHolder | null } & Pick<AgentChatSessionsDeps, 'holdsDesktopControl' | 'desktopAllowsTool' | 'endDesktopControl'>
 ): ChatOwners {
   let context: ContextTerminals | undefined
   let agentChats: AgentChatSessions | undefined
@@ -791,7 +793,7 @@ function createChatOwners(
       })
       return context.terminals
     },
-    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, gamedevFor: options.gamedevFor, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch, antigravityMcp: options.antigravityMcp }, owned, { ...gui.claims, chatImages: gui.chatImages, holdsDesktopControl: gui.holdsDesktopControl, endDesktopControl: gui.endDesktopControl }),
+    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, gamedevFor: options.gamedevFor, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch, antigravityMcp: options.antigravityMcp }, owned, { ...gui.claims, chatImages: gui.chatImages, holdsDesktopControl: gui.holdsDesktopControl, desktopAllowsTool: gui.desktopAllowsTool, endDesktopControl: gui.endDesktopControl }),
     push,
     arbiter: gui.arbiter,
     attention: gui.attention,
@@ -836,7 +838,7 @@ function createGuiChats(
   deps: Pick<TerminalDeps, 'grants' | 'folders' | 'gamedevFor' | 'reachFolders' | 'agents' | 'assertRecoveryLaunch' | 'antigravityMcp'>,
   owned: AgentChatOwnerDeps,
   /** The thread claim checks, the one chat image store (`startDesktopBridge`) and desktop control's hold on a chat and its kill. */
-  gui: GuiClaimDeps & Pick<AgentChatSessionsDeps, 'chatImages' | 'holdsDesktopControl' | 'endDesktopControl'>
+  gui: GuiClaimDeps & Pick<AgentChatSessionsDeps, 'chatImages' | 'holdsDesktopControl' | 'desktopAllowsTool' | 'endDesktopControl'>
 ): AgentChatSessions {
   const awake = createKeepAwake(powerSaveBlocker)
   return createAgentChatSessions({
@@ -943,7 +945,7 @@ function startDesktopControl(store: ChatStore, agents: Pick<AgentRegistry, 'get'
   const control: DesktopControl<WebContents> = createDesktopControl<WebContents>({
     platform: process.platform, userData, store, agentFor: id => agents.get(id), sessions,
     machine: process.platform === 'win32' ? createMachineOwner({ userData, log: line => logger.warn(line) }) : null,
-    overlay: new DesktopOverlay(),
+    overlay: new DesktopOverlay(), startHelper: () => startDesktopHelper(),
     // An owner that appeared after the enable's checks (another window took control meanwhile) refuses the dialog too.
     confirm: confirmUnlessLocked(() => control.locked(), confirm),
     push: event => {
