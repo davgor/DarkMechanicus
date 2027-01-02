@@ -103,7 +103,7 @@ describe('the shortcut help overlay while the keymap changes', () => {
     render(<KeyboardProvider><Saver /><ShortcutHelp onOpenKeyboardSettings={() => undefined} /></KeyboardProvider>)
     await settle()
     await press(CTRL_SLASH)
-    await act(async () => void (await save(toSavedKeymap(Object.fromEntries(KEYBOARD_COMMANDS.map(({ id }) => [id, null]))))))
+    await act(async () => void (await save(() => toSavedKeymap(Object.fromEntries(KEYBOARD_COMMANDS.map(({ id }) => [id, null]))))))
     expect(within(help()!).getByText('No command has a key.')).toBeTruthy()
     expect(within(help()!).queryByRole('region')).toBeNull()
   })

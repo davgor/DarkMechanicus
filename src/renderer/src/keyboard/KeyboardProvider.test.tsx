@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, type RenderResult } from '@testing-library/react'
+import { useLayoutEffect } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { KeyboardCommandId } from '../../../shared/keyboard/catalog'
 import { chordLabel, keyChord } from '../../../shared/keyboard/chords'
@@ -221,7 +222,7 @@ describe('KeyboardProvider: saving a keymap', () => {
   it('installs the saved keymap without a reload: the new chord works and the old one does not', async () => {
     const run = vi.fn()
     const backend = await mountSaver(run)
-    await act(async () => expect(await save(rebound)).toEqual({ ok: true, data: rebound }))
+    await act(async () => expect(await save(() => rebound)).toEqual({ ok: true, data: rebound }))
     expect(backend.settings.savedKeymap).toEqual([rebound])
     expect(fireEvent.keyDown(window, CTRL_COMMA)).toBe(true)
     expect(run).not.toHaveBeenCalled()
@@ -235,12 +236,113 @@ describe('KeyboardProvider: saving a keymap', () => {
     const backend = await mountSaver(run)
     const error = { code: 'invalid_input' as const, message: 'Ctrl+Alt+S is already used.' }
     backend.settings.failures.push(error)
-    await act(async () => expect(await save(rebound)).toEqual({ ok: false, error }))
+    await act(async () => expect(await save(() => rebound)).toEqual({ ok: false, error }))
     expect(fireEvent.keyDown(window, CTRL_ALT_S)).toBe(true)
     expect(run).not.toHaveBeenCalled()
     expect(fireEvent.keyDown(window, CTRL_COMMA)).toBe(false)
     expect(run).toHaveBeenCalledTimes(1)
     expect(hint('settings.open')).toBe('Ctrl+,')
+  })
+})
+
+describe('KeyboardProvider: saves asked for in quick succession', () => {
+  const S = keyChord('S', { ctrl: true, alt: true })
+  const addS = (current: SavedKeymap): SavedKeymap => toSavedKeymap({ ...current.commands, 'settings.open': [keyChord(',', { ctrl: true }), S] })
+  const dropComma = (current: SavedKeymap): SavedKeymap =>
+    toSavedKeymap({ ...current.commands, 'settings.open': (current.commands['settings.open'] ?? [keyChord(',', { ctrl: true })]).filter((chord) => chord.key !== ',') })
+  const removeHelp = (current: SavedKeymap): SavedKeymap => toSavedKeymap({ ...current.commands, 'help.shortcuts': null })
+
+  async function mountSaver(): Promise<FakeBackend> {
+    const backend = new FakeBackend()
+    window.dm = backend
+    render(<KeyboardProvider><Saver /><Keys id="settings.open" /><Keys id="help.shortcuts" /></KeyboardProvider>)
+    await settle()
+    return backend
+  }
+
+  it('builds the second change on the first while the first is still being saved', async () => {
+    const backend = await mountSaver()
+    let answer: () => void = () => undefined
+    const set = vi.spyOn(backend.settings, 'setKeymap').mockImplementationOnce((next) => new Promise((resolve) => {
+      answer = () => resolve({ ok: true, data: next })
+    }))
+    const both = Promise.all([save(addS), save(dropComma)])
+    await settle()
+    expect(set).toHaveBeenCalledTimes(1)
+    await act(async () => answer())
+    await act(async () => void (await both))
+    expect(set).toHaveBeenCalledTimes(2)
+    expect(backend.settings.keymap).toEqual(toSavedKeymap({ 'settings.open': [S] }))
+    expect(hint('settings.open')).toBe('Ctrl+Alt+S')
+  })
+
+  it('builds the second change on the first when it is asked before React has redrawn', async () => {
+    const backend = await mountSaver()
+    // No act() around the first save: its result is installed, and nothing has rendered, when the second is asked.
+    await save(addS)
+    expect(hint('settings.open')).toBe('Ctrl+,')
+    await act(async () => void (await save(dropComma)))
+    expect(backend.settings.keymap).toEqual(toSavedKeymap({ 'settings.open': [S] }))
+    expect(hint('settings.open')).toBe('Ctrl+Alt+S')
+  })
+
+  it.each([
+    ['main refuses', (backend: FakeBackend) => void backend.settings.failures.push({ code: 'internal', message: 'The disk is full.' })],
+    ['main cannot be reached', (backend: FakeBackend) => void vi.spyOn(backend.settings, 'setKeymap').mockRejectedValueOnce(new Error('main is gone'))]
+  ])('runs the queued save on the installed keymap when the one before it fails because %s', async (_why, fail) => {
+    const backend = await mountSaver()
+    fail(backend)
+    const failed = save(addS).then((result) => result.ok, () => false)
+    const kept = save(removeHelp)
+    await act(async () => expect(await failed).toBe(false))
+    await act(async () => expect((await kept).ok).toBe(true))
+    expect(backend.settings.keymap).toEqual(toSavedKeymap({ 'help.shortcuts': null }))
+    expect(hint('settings.open')).toBe('Ctrl+,')
+    expect(hint('help.shortcuts')).toBe('')
+  })
+
+  it('saves nothing for a change that returns the keymap it was given', async () => {
+    const backend = await mountSaver()
+    await act(async () => expect(await save((current) => current)).toEqual({ ok: true, data: toSavedKeymap({}) }))
+    expect(backend.settings.savedKeymap).toEqual([])
+  })
+})
+
+describe('KeyboardProvider: a key pressed right after the first DOM commit', () => {
+  /** Presses the key in a layout effect: after the DOM commit, before any passive effect has run. */
+  function PressAtCommit({ press }: { press: object }): null {
+    useLayoutEffect(() => void fireEvent.keyDown(window, press), [press])
+    return null
+  }
+
+  it('runs its command', () => {
+    window.dm = new FakeBackend()
+    const run = vi.fn()
+    render(
+      <>
+        <KeyboardProvider><Command id="settings.open" run={run} /></KeyboardProvider>
+        <PressAtCommit press={CTRL_COMMA} />
+      </>
+    )
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes to a recorder that started listening in that commit, and to no command', () => {
+    window.dm = new FakeBackend()
+    const run = vi.fn()
+    const recorded = vi.fn()
+    function Listening(): null {
+      useKeyRecorder(true, recorded)
+      return null
+    }
+    render(
+      <>
+        <KeyboardProvider><Command id="settings.open" run={run} /><Listening /></KeyboardProvider>
+        <PressAtCommit press={CTRL_COMMA} />
+      </>
+    )
+    expect(recorded).toHaveBeenCalledTimes(1)
+    expect(run).not.toHaveBeenCalled()
   })
 })
 
@@ -263,7 +365,7 @@ describe('KeyboardProvider: a first read that answers late', () => {
 
   it('does not replace the keymap a save installed', async () => {
     const { answer } = await mountHeld()
-    await act(async () => void (await save(rebound)))
+    await act(async () => void (await save(() => rebound)))
     expect(hint('settings.open')).toBe('Ctrl+Alt+S')
     await answer()
     expect(hint('settings.open')).toBe('Ctrl+Alt+S')
@@ -272,7 +374,7 @@ describe('KeyboardProvider: a first read that answers late', () => {
   it('is still installed after a refused save', async () => {
     const { backend, answer } = await mountHeld()
     backend.settings.failures.push({ code: 'invalid_input', message: 'Refused.' })
-    await act(async () => void (await save(rebound)))
+    await act(async () => void (await save(() => rebound)))
     expect(hint('settings.open')).toBe('Ctrl+,')
     await answer()
     expect(hint('settings.open')).toBe('Ctrl+Alt+O')
@@ -305,7 +407,7 @@ describe('KeyboardProvider: the listener', () => {
     const removed = vi.spyOn(window, 'removeEventListener')
     const view = render(<KeyboardProvider><Saver /><Command id="settings.open" run={vi.fn()} /></KeyboardProvider>)
     await settle()
-    await act(async () => void (await save(toSavedKeymap({ 'settings.open': null }))))
+    await act(async () => void (await save(() => toSavedKeymap({ 'settings.open': null }))))
     expect(keydowns(added.mock.calls)).toEqual([['keydown', expect.any(Function), true]])
     expect(keydowns(removed.mock.calls)).toEqual([])
     view.unmount()
@@ -337,7 +439,7 @@ describe('KeyboardProvider: an open terminal', () => {
     expect(kit.latest().leavesToApp(CTRL_TAB)).toBe(true)
     expect(kit.latest().leavesToApp({ key: 'k', code: 'KeyK', ctrlKey: true })).toBe(false)
     expect(kit.latest().leavesToApp({ key: 'Shift', code: 'ShiftLeft', shiftKey: true })).toBe(false)
-    await act(async () => void (await save(rebound)))
+    await act(async () => void (await save(() => rebound)))
     expect(kit.latest().leavesToApp(CTRL_ALT_J)).toBe(true)
     expect(kit.latest().leavesToApp(CTRL_TAB)).toBe(false)
     expect(kit.views).toHaveLength(1)
