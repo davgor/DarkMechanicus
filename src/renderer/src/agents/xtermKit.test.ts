@@ -828,7 +828,16 @@ describe('xtermKit covers on the alternate screen, where xterm hides a decoratio
     expect(cover!.render('block').style).toMatchObject({ display: 'block', top: '', left: '', width: '', height: '' })
     expect(cover!.render('none').style).toMatchObject({ display: 'none', top: '' })
   })
+
+  it('leaves the element hidden while its row is one the shortened screen no longer has, as xterm does', async () => {
+    openPrivate({ cols: 80, rows: 20 })
+    await print('\x1b[?1049h\x1b[15;1Hb@ex.com')
+    // The screen is shorter, and the covers have not yet swept it.
+    terminals[0]!.rows = 10
+    expect(drawn()).toEqual({ display: 'none', top: '', left: '', width: '', height: '' })
+  })
 })
+
 describe('xtermKit revealing private details', () => {
   it('reveals the clicked detail only, and Esc hides it again without reaching the CLI', async () => {
     openPrivate()
