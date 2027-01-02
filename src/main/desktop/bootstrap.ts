@@ -1735,8 +1735,11 @@ function startRestartResume({ registry, pool, store, terminals, agentChats, reco
   void resumeOpenRepairs({ recovery, sessions: agentChats, terminals, log: logger })
 }
 
-/** The settings channels over the main store's settings and the person's account; an unexpected failure is logged. */
-function startSettings(ipc: Pick<IpcMain, 'handle'>, settings: AppSettings): void {
+/**
+ * The settings channels over the main store's settings and the person's account, where an unexpected failure is logged,
+ * and the first-launch channels over the same store.
+ */
+function startSettings(ipc: Pick<IpcMain, 'handle'>, settings: AppSettings, firstLaunch: Omit<Parameters<typeof createFirstLaunch>[0], 'logger'>): void {
   registerSettingsIpc(ipc, createSettingsHandlers({
     settings,
     privacyContext: createPrivacyContext({ homeDir: app.getPath('home'), logger }),
@@ -1744,6 +1747,7 @@ function startSettings(ipc: Pick<IpcMain, 'handle'>, settings: AppSettings): voi
       logger.error('Settings request failed:', error)
     }
   }))
+  registerFirstLaunchIpc(ipc, createFirstLaunch({ ...firstLaunch, logger }))
 }
 
 /**
@@ -1794,8 +1798,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
     releaseFolder(folder, async () => { await approvals.release([folder, ...related]); await forget() }, related)
   const handlers = bridgeHandlers({ registry: gates, pool, releaseFolder: releasing, endAgent, mail, agents, folderDefaults, forge, installer, logins, skills, locked: lock.locked })
   registerDesktopIpc(ipc, handlers)
-  startSettings(ipc, settings)
-  registerFirstLaunchIpc(ipc, createFirstLaunch({ db: appDb, folders: registry, agents, logger }))
+  startSettings(ipc, settings, { db: appDb, folders: registry, agents })
   registerYoloIpc(ipc, createYoloHandlers({ registry, grants, confirm: confirmUnlessLocked(lock.locked, confirmYolo) }))
   startCrossRepoCorrections(ipc, registry, pool, sourceCheckouts)
   startKnowledge(ipc, registry)
