@@ -110,6 +110,43 @@ async function connect(port) {
   return { socket, call }
 }
 
+/**
+ * Records in the page, from as early as the connection allows: every keydown (with `defaultPrevented` once its dispatch
+ * ended), each keydown listener added to the window, and when the sidebar footer was first in the DOM.
+ */
+const PROBE = `(() => {
+  if (window.__keyProbe) return
+  const probe = window.__keyProbe = { installedAt: performance.now(), readyState: document.readyState, footerAt: null, keydowns: [], listeners: [] }
+  const add = window.addEventListener
+  add.call(window, 'keydown', (e) => {
+    const seen = { at: performance.now(), code: e.code, key: e.key, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey, repeat: e.repeat, composing: e.isComposing, trusted: e.isTrusted, target: e.target?.nodeName ?? null }
+    probe.keydowns.push(seen)
+    setTimeout(() => { seen.defaultPrevented = e.defaultPrevented })
+  }, true)
+  window.addEventListener = function (type, ...rest) {
+    if (type === 'keydown') probe.listeners.push({ at: performance.now(), capture: rest[1] === true })
+    return add.call(this ?? window, type, ...rest)
+  }
+  new MutationObserver((_, observer) => {
+    if (document.querySelector('.footer-link') === null) return
+    probe.footerAt = performance.now()
+    observer.disconnect()
+  }).observe(document, { childList: true, subtree: true })
+})()`
+
+/** What the page is showing and what the probe saw, as of now. */
+const PAGE_STATE = `({
+  now: performance.now(),
+  userAgent: navigator.userAgent,
+  readyState: document.readyState,
+  hasFocus: document.hasFocus(),
+  visibility: document.visibilityState,
+  paints: performance.getEntriesByType('paint').map(({ name, startTime }) => ({ name, startTime })),
+  activeElement: document.activeElement && { tag: document.activeElement.nodeName, id: document.activeElement.id, class: document.activeElement.className, text: document.activeElement === document.body ? '' : document.activeElement.textContent.slice(0, 80) },
+  dialogs: [...document.querySelectorAll('[role="dialog"]')].map((d) => ({ modal: d.getAttribute('aria-modal'), text: d.textContent.slice(0, 300) })),
+  probe: window.__keyProbe
+})`
+
 /** The page's controls: every check reads the real DOM, every key and click is a real input event. */
 function pageDriver({ call }, out, steps) {
   const evaluate = async (expression) => {
@@ -119,10 +156,23 @@ function pageDriver({ call }, out, steps) {
   }
   const shows = (what, expression) => until(what, STEP_LIMIT_MS, () => evaluate(`Boolean(${expression})`))
   const resize = ({ width, height }) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+  /** The page's state and its window keydown listeners, as Chromium lists them. */
+  const inspect = async () => {
+    const { result } = await call('Runtime.evaluate', { expression: 'window' })
+    const { listeners } = await call('DOMDebugger.getEventListeners', { objectId: result.objectId })
+    return { ...await evaluate(PAGE_STATE), windowKeydownListeners: listeners.filter(({ type }) => type === 'keydown').map(({ useCapture }) => ({ useCapture })) }
+  }
+  const capture = async (file) => {
+    const { data } = await call('Page.captureScreenshot', { format: 'png' })
+    writeFileSync(join(out, file), Buffer.from(data, 'base64'))
+  }
   return {
     evaluate,
     shows,
     resize,
+    inspect,
+    capture,
+    call,
     async press(key) {
       await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
       await call('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
@@ -137,9 +187,8 @@ function pageDriver({ call }, out, steps) {
     async shot(state, viewport = VIEWPORT) {
       await resize(viewport)
       await evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))')
-      const { data } = await call('Page.captureScreenshot', { format: 'png' })
       const file = `${String(steps.length + 1).padStart(2, '0')}-${state}-${process.platform}.png`
-      writeFileSync(join(out, file), Buffer.from(data, 'base64'))
+      await capture(file)
       steps.push({ state, file, viewport })
       console.log(`captured ${file}`)
       await resize(VIEWPORT)
@@ -148,7 +197,7 @@ function pageDriver({ call }, out, steps) {
 }
 
 /** Starts the app on the profile, runs `work` with its page, and quits it; an app that will not quit is killed by its pid. */
-async function withApp({ root, out, steps }, work) {
+async function withApp({ root, out, steps, diagnosis }, work) {
   const port = await freePort()
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !SCRUBBED_ENV.test(key))), DARKMECHANICUS_HOME: join(root, 'home') }
   const child = spawn(createRequire(import.meta.url)('electron'),
@@ -158,13 +207,16 @@ async function withApp({ root, out, steps }, work) {
   child.stderr.on('data', (chunk) => { stderr = `${stderr}${chunk}`.slice(-4_000) })
   const exited = once(child, 'exit')
   let connection
+  let page
   try {
     connection = await connect(port)
-    const page = pageDriver(connection, out, steps)
+    page = pageDriver(connection, out, steps)
+    await page.evaluate(PROBE)
     await page.resize(VIEWPORT)
     await page.shows('the sidebar footer', SETTINGS_LINK)
-    await work(page)
+    await work(page, diagnosis)
   } catch (error) {
+    await recordFailure(page, diagnosis).catch((failure) => { diagnosis.push({ when: 'failed step', unreadable: String(failure) }) })
     throw new Error(`${error instanceof Error ? error.message : String(error)}\n${stderr}`, { cause: error })
   } finally {
     connection?.socket.close()
@@ -175,12 +227,40 @@ async function withApp({ root, out, steps }, work) {
   }
 }
 
+/** The page as the failed step left it: its state in the verdict and `failed-<platform>.png`. */
+async function recordFailure(page, diagnosis) {
+  if (page === undefined) return
+  diagnosis.push({ when: 'failed step', ...await page.inspect() })
+  await page.capture(`failed-${process.platform}.png`)
+}
+
 const SETTINGS_LINK = `[...document.querySelectorAll('.footer-link')].find((b) => b.textContent.trim() === 'Settings')`
 const HELP = `document.querySelector('[role="dialog"] .shortcut-help-group')`
 const text = (selector) => `(document.querySelector(${JSON.stringify(selector)})?.textContent ?? '')`
 
-async function firstLaunch(page) {
+/**
+ * DIAGNOSIS: the first press exactly when the footer shows, then what the page saw. When it opened nothing, the same
+ * key again with nothing else changed, and once more with the page given emulated focus.
+ */
+async function diagnoseFirstPress(page, diagnosis) {
+  const opened = async (when) => {
+    await delay(2_000)
+    const open = await page.evaluate(`Boolean(${HELP})`)
+    diagnosis.push({ when, opened: open, ...await page.inspect() })
+    return open
+  }
   await page.press(KEYS.help)
+  if (await opened('first press')) return
+  await page.capture(`first-press-lost-${process.platform}.png`)
+  await page.press(KEYS.help)
+  if (await opened('second press')) return
+  await page.call('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await page.press(KEYS.help)
+  await opened('press with emulated focus')
+}
+
+async function firstLaunch(page, diagnosis) {
+  await diagnoseFirstPress(page, diagnosis)
   await page.shows('the help overlay', HELP)
   await page.shows('the installed help key', `${text('[role="dialog"]')}.includes(${JSON.stringify(LABELS.help)})`)
   await page.shot('help-overlay')
@@ -230,7 +310,7 @@ async function main() {
   const root = mkdtempSync(join(tmpdir(), 'dm-keyboard-evidence-'))
   mkdirSync(join(root, 'home'))
   writeFileSync(join(root, 'app.cjs'), wrapperSource())
-  const session = { root, out, steps: [] }
+  const session = { root, out, steps: [], diagnosis: [] }
   let problem = null
   try {
     await withApp(session, firstLaunch)
@@ -240,7 +320,7 @@ async function main() {
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
-  writeFileSync(join(out, 'verdict.json'), `${JSON.stringify({ platform: process.platform, passed: problem === null, problem, steps: session.steps }, null, 2)}\n`)
+  writeFileSync(join(out, 'verdict.json'), `${JSON.stringify({ platform: process.platform, passed: problem === null, problem, steps: session.steps, diagnosis: session.diagnosis }, null, 2)}\n`)
   if (problem !== null) throw new Error(problem)
   console.log(`All ${session.steps.length} states passed; images in ${out}`)
 }
