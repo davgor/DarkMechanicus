@@ -327,22 +327,12 @@ class Covers {
     return covers
   }
 
-  private coverAt(line: number, column: number): Cover | undefined {
-    return this.covers.find(({ line: at, x, width }) => at === line && column >= x && column < x + width)
-  }
-
   /** Reveals the detail covered at a cell; false when none is. */
   reveal(line: number, column: number): boolean {
-    const cover = this.coverAt(line, column)
+    const cover = this.covers.find(({ line: at, x, width }) => at === line && column >= x && column < x + width)
     if (cover === undefined) return false
     this.revealed.add(cover.words)
     return true
-  }
-
-  /** Whether the cursor is on a covered cell; past the last column, xterm draws it on the last. */
-  cursorCovered(): boolean {
-    const { baseY, cursorY, cursorX } = this.terminal.buffer.active
-    return this.coverAt(baseY + cursorY, Math.min(cursorX, this.terminal.cols - 1)) !== undefined
   }
 
   /** Forgets what was revealed; true when the visible rows show any of it, which the screen is searched for now. */
@@ -388,43 +378,15 @@ function onScreenChange(terminal: CoveredTerminal, changed: () => void, switched
   ]
 }
 
-/**
- * The press that reveals the detail under the pointer, then calls `revealed`. It is heard before xterm hears of it: the
- * click that reveals is no selection, and never the CLI's.
- */
-function revealOnPress(terminal: CoveredTerminal, host: HTMLElement, covers: Covers, revealed: () => void): (event: MouseEvent) => void {
-  return (event) => {
-    if (event.button !== 0 || event.ctrlKey || event.metaKey) return
-    const cell = cellAt(terminal, host, event)
-    if (cell === null || !covers.reveal(...cell)) return
-    event.preventDefault()
-    event.stopPropagation()
-    revealed()
-    terminal.focus()
-  }
-}
-
-/**
- * Covers private details in `terminal`, mounted in `host`, with the color `color` answers, while `setPrivate` has them
- * covered. `cursorCovered` hears when the cursor comes onto a covered cell and when it leaves one: a block cursor draws
- * its cell's character in the cursor's own colors, whatever covers the cell.
- */
-export function createTerminalCovers(
-  terminal: CoveredTerminal,
-  host: HTMLElement,
-  color: () => string,
-  cursorCovered: (covered: boolean) => void = () => undefined
-): TerminalCovers {
+/** Covers private details in `terminal`, mounted in `host`, with the color `color` answers, while `setPrivate` has them covered. */
+export function createTerminalCovers(terminal: CoveredTerminal, host: HTMLElement, color: () => string): TerminalCovers {
   const covers = new Covers(terminal, color)
   let privacy: TerminalPrivacy = null
   let subscriptions: IDisposable[] = []
   let queued = false
-  let onCover = false
   const sweep = (): void => {
     queued = false
     if (privacy !== null) covers.sweep(privacy)
-    const now = privacy !== null && covers.cursorCovered()
-    if (now !== onCover) cursorCovered((onCover = now))
   }
   const queueSweep = (): void => {
     if (!queued) queueMicrotask(sweep)
@@ -435,7 +397,16 @@ export function createTerminalCovers(
     covers.erase()
     queueSweep()
   }
-  const onMouseDown = revealOnPress(terminal, host, covers, sweep)
+  // Before xterm hears of it: the click that reveals is no selection, and never the CLI's.
+  const onMouseDown = (event: MouseEvent): void => {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey) return
+    const cell = cellAt(terminal, host, event)
+    if (cell === null || !covers.reveal(...cell)) return
+    event.preventDefault()
+    event.stopPropagation()
+    sweep()
+    terminal.focus()
+  }
   const setPrivate = (next: TerminalPrivacy): void => {
     for (const subscription of subscriptions) subscription.dispose()
     subscriptions = next === null ? [] : onScreenChange(terminal, queueSweep, switchBuffer)
