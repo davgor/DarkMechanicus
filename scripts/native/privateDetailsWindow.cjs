@@ -44,11 +44,16 @@ const BARS = `(() => {
   return bars
 })()`
 
+/** What the run has to show so far, written after each image so a run that stops early still says what it took. */
+const record = { platform: process.platform, captures: [] }
+function saveRecord() {
+  writeFileSync(join(output, 'manifest.json'), `${JSON.stringify(record, null, 2)}\n`)
+}
+
 async function controls(win) {
   const wc = win.webContents
   const evaluate = (expression) => wc.executeJavaScript(expression)
   const { until, click } = desktopActions(evaluate)
-  const captures = []
   wc.debugger.attach('1.3')
   const send = (method, params) => wc.debugger.sendCommand(method, params)
   await send('Emulation.setFocusEmulationEnabled', { enabled: true })
@@ -62,7 +67,7 @@ async function controls(win) {
     await send('Input.dispatchMouseEvent', { type, x, y, button, clickCount: type === 'mouseMoved' ? 0 : 1 })
   }
   return {
-    evaluate, until, click, press, mouse, settle, captures,
+    evaluate, until, click, press, mouse, settle,
     bars: () => evaluate(BARS),
     image: async () => { await settle(); return wc.capturePage() },
     insertCSS: (css) => wc.insertCSS(css), removeCSS: (key) => wc.removeInsertedCSS(key),
@@ -73,7 +78,8 @@ async function controls(win) {
       const { width, height } = image.getSize()
       const file = `${name}-${process.platform}-${width}x${height}.png`
       writeFileSync(join(output, file), image.toPNG())
-      captures.push({ file, width, height, state })
+      record.captures.push({ file, width, height, state })
+      saveRecord()
     }
   }
 }
@@ -188,7 +194,7 @@ async function measure({ evaluate, until, press }) {
 
 async function exercise(win) {
   const page = await controls(win)
-  const { evaluate, until, click, captures, capture } = page
+  const { evaluate, until, click, capture } = page
   win.setContentSize(SIZE.width, SIZE.height)
   await until(`innerWidth === ${SIZE.width} && innerHeight === ${SIZE.height}`)
   const openInSidebar = async (words) => {
@@ -230,19 +236,35 @@ async function exercise(win) {
   await click('button', 'Settings')
   await until('document.querySelector("input[role=switch]")?.checked === true')
   await evaluate('document.querySelector("input[role=switch]").scrollIntoView({ block: "center" })')
+  record.cost = cost
   await capture('settings-switch', 'on')
-  writeFileSync(join(output, 'manifest.json'), `${JSON.stringify({ platform: process.platform, captures, cost }, null, 2)}\n`)
 }
+
+/** Reports why the run failed, with an image of the window as it then was when there is one. */
+async function fail(error, win) {
+  record.error = error.stack
+  saveRecord()
+  try {
+    const image = await win?.webContents.capturePage()
+    if (image !== undefined) writeFileSync(join(output, `failure-${process.platform}.png`), image.toPNG())
+  } catch (imageError) {
+    console.warn('The failed window could not be captured:', imageError)
+  }
+  process.send({ ok: false, error: error.stack })
+}
+
+// Electron would show a dialog and wait for a click no one makes.
+process.on('uncaughtException', (error) => void fail(error))
 
 // Before the app reads its account: its own ready handler is registered later.
 app.whenReady().then(() => {
   const token = safeStorage.encryptString('made-up-token').toString('base64')
   writeFileSync(join(root, 'desktop', 'github-account.json'), JSON.stringify({ version: 1, login: 'samvimes-example', name: 'Sam Vimes', scopes: 'repo', token }))
-})
+}).catch((error) => fail(error))
 
 app.once('browser-window-created', (_event, win) => {
   win.webContents.once('did-finish-load', () => {
-    exercise(win).then(() => process.send({ ok: true }), (error) => process.send({ ok: false, error: error.stack }))
+    exercise(win).then(() => process.send({ ok: true }), (error) => fail(error, win))
   })
 })
 require(join(repo, 'out/main/index.js'))
