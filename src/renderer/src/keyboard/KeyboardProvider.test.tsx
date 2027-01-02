@@ -14,7 +14,7 @@ import { settle } from '../__mocks__/settle'
 import { SignInTerminal } from '../agents/SignInTerminal'
 import { TerminalPane } from '../agents/TerminalPane'
 import { FakeBackend } from '../epic/__mocks__/fakeBackend'
-import { KeyboardProvider, useCommand, useCommandKeys, useSaveKeymap } from './KeyboardProvider'
+import { KeyboardProvider, useCommand, useCommandHandlers, useCommandKeys, useKeyboardSystem, useSaveKeymap } from './KeyboardProvider'
 
 function Command({ id, run, enabled = true }: { id: KeyboardCommandId; run: () => void; enabled?: boolean }): JSX.Element {
   useCommand(id, run, { enabled })
@@ -195,6 +195,16 @@ describe('KeyboardProvider: keymap and registration', () => {
     fireEvent.keyDown(window, { key: ',', code: 'Comma', ctrlKey: true })
     expect(second).toHaveBeenCalledTimes(1)
     expect(first).not.toHaveBeenCalled()
+  })
+})
+
+describe('KeyboardProvider: hooks outside a provider', () => {
+  it('refuses to read the registered commands or the keyboard system outside a KeyboardProvider', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const Handlers = (): JSX.Element => <output>{useCommandHandlers().size}</output>
+    const System = (): JSX.Element => <output>{useKeyboardSystem()}</output>
+    expect(() => render(<Handlers />)).toThrow('useCommandHandlers needs a KeyboardProvider above it.')
+    expect(() => render(<System />)).toThrow('useKeyboardSystem needs a KeyboardProvider above it.')
   })
 
   it('refuses to register a command, read its keys or save a keymap outside a KeyboardProvider', () => {

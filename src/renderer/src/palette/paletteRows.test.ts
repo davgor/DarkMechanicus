@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { KEYBOARD_COMMANDS } from '../../../shared/keyboard/catalog'
-import type { ForgeWorld } from '../../../shared/desktop/api'
+import type { TrackedFolderView } from '../../../shared/desktop/api'
 import { cultView } from '../__mocks__/fakeCults'
 import { agentView, chatRecord, EPIC_A, EPIC_B, epicSummary, folderView } from '../__mocks__/fixtures'
 import type { KeyValueStore } from '../app/storage'
@@ -115,7 +115,7 @@ describe('paletteRows: refusals', () => {
   it.each([
     ['unavailable', folderView({ path: '/a', name: 'alpha', available: false }), 'This folder is not available.', 'This folder is not available.'],
     ['not initialized', folderView({ path: '/a', name: 'alpha', initialized: false }), 'Initialize this folder first.', null],
-    ['a Forge World', folderView({ path: '/a', name: 'alpha', forgeWorld: {} as ForgeWorld }), 'A Forge World has no such screen; open one of its projects.', null]
+    ['a Forge World', folderView({ path: '/a', name: 'alpha', forgeWorld: {} as TrackedFolderView['forgeWorld'] }), 'A Forge World has no such screen; open one of its projects.', null]
   ])('says why a folder that is %s has no board, and whether its tabs open', (_case, folder, board, tab) => {
     const rows = paletteRows(fakeShell([folder]).shell, sources())
     for (const screen of ['Kanban', 'Metrics', 'Learnings']) expect(find(rows, `${screen} — alpha`).refusal).toBe(board)

@@ -21,7 +21,7 @@ import {
 import { useLatest } from '../app/useLatest'
 
 /** A registered command: what it runs, or why it refuses to run now. */
-export interface CommandHandler {
+interface CommandHandler {
   run(): void
   refusal: string | null
 }
