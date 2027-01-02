@@ -24,6 +24,11 @@
   padding: 24px;
 }
 
+/* Both stand straight on the Antics scene: the plate the light theme fills and Mechanicus leaves clear. */
+.eap[data-backdrop='antics'] :is(.eap-empty, .eap-terminal) {
+  background: var(--antics-plate);
+}
+
 .eap-empty .ew-empty,
 .eap-terminal .ew-empty {
   margin: 0;

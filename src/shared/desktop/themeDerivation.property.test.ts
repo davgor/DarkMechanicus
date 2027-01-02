@@ -39,7 +39,7 @@ describe('deriveTheme over random seeds', () => {
     let passed = 0
     for (const seed of batch) {
       const { tokens, faults } = deriveTheme(seed)
-      const failures = contrastFailures({ ...tokens, ...ART_TOKENS }, OWN_THEME_CHECKS)
+      const failures = contrastFailures({ ...tokens, ...ART_TOKENS }, OWN_THEME_CHECKS[seed.base])
       if (failures.length > 0 && faults.length === 0) silent.push({ seed, failures })
       if (faults.length === 0) passed++
     }

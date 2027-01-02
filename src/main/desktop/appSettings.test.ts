@@ -402,12 +402,31 @@ describe('app settings: reading the appearance (the Antics backdrop)', () => {
     expect(settings.appearance()).toEqual(GRADIENT)
     expect(logger.warn).toHaveBeenCalledTimes(1)
   })
+})
 
+describe('app settings: own themes as stored', () => {
   it('falls back to Mechanicus for an own theme that is not stored, and keeps the rest', () => {
     const stored = { ...GRADIENT, theme: 'own-gone', ownThemes: [PHOSPHOR], privateDetails: true }
     const { settings, logger } = appearanceRig(JSON.stringify(stored))
     expect(settings.appearance()).toEqual({ ...stored, theme: 'mechanicus' })
     expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('names no own theme in the warning when every stored one is kept', () => {
+    const { settings, logger } = appearanceRig(JSON.stringify({ ...DEFAULT_APPEARANCE_SETTINGS, ownThemes: [PHOSPHOR], privateDetails: 'yes' }))
+    expect(settings.appearance().ownThemes).toEqual([PHOSPHOR])
+    expect(logger.warn.mock.calls[0]?.[0]).not.toContain('left out')
+  })
+
+  it('tells its listeners each saved value, a refused one never, until they unsubscribe', () => {
+    const { settings } = appearanceRig()
+    const heard: string[] = []
+    const stop = settings.onAppearanceChange(({ theme }) => heard.push(theme))
+    settings.setAppearance({ ...DEFAULT_APPEARANCE_SETTINGS, theme: 'light' })
+    expect(() => settings.setAppearance({ ...DEFAULT_APPEARANCE_SETTINGS, theme: 'own-faulty', ownThemes: [FAULTY] })).toThrow()
+    stop()
+    settings.setAppearance(DEFAULT_APPEARANCE_SETTINGS)
+    expect(heard).toEqual(['light'])
   })
 
   it('drops stored own themes that are malformed, repeated or faulty, and the choice of one, so the rest can be saved again', () => {
@@ -416,6 +435,7 @@ describe('app settings: reading the appearance (the Antics backdrop)', () => {
     const read = settings.appearance()
     expect(read).toEqual({ ...DEFAULT_APPEARANCE_SETTINGS, ownThemes: [PHOSPHOR] })
     expect(logger.warn).toHaveBeenCalledTimes(1)
+    expect(logger.warn.mock.calls[0]?.[0]).toMatch(/ Own themes left out: one without a name, "Faulty", "Again"\.$/)
     expect(settings.setAppearance({ ...read, theme: 'own-phosphor' }).theme).toBe('own-phosphor')
   })
 

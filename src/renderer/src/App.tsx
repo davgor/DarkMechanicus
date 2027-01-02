@@ -61,6 +61,7 @@ import { Sidebar } from './sidebar/Sidebar'
 import { SidebarFooter } from './sidebar/SidebarFooter'
 import { SettingsView } from './settings/SettingsView'
 import { AppearanceProvider } from './settings/appearance'
+import { useThemeCommand } from './settings/useThemeCommand'
 import { CultPage } from './cults/CultPage'
 import { KeyboardProvider, useCommand } from './keyboard/KeyboardProvider'
 import { ShortcutHelp } from './keyboard/ShortcutHelp'
@@ -652,6 +653,7 @@ function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; Epi
   const openClone = (mode?: 'forge-world'): void => setCloning(mode ?? 'repository')
   const createForgeWorld = window.dm.forgeSetup === undefined ? undefined : () => setProvision({})
   useShellCommands(shell, signIn, newChat, () => openClone())
+  useThemeCommand()
   return (
     <SignInContext.Provider value={signIn.open}>
       <AgentMailContext.Provider value={shell.mail}>

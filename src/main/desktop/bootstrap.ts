@@ -398,6 +398,8 @@ interface DesktopBridge {
   locked: () => boolean
   /** Resolves once `locked` rests on a check; the guard waits for it before refusing a locked call at startup. */
   lockSettled: () => Promise<void>
+  /** The saved theme, for what main paints itself: the window's background and the native frame. */
+  appearance: Pick<AppSettings, 'appearance' | 'onAppearanceChange'>
 }
 
 /** The desktop's own workspace for a tracked folder; the run commands of a chat never reach a folder that is not tracked. */
@@ -1815,5 +1817,5 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, mailboxes, setCultDispatcher, setCultWake } })
   const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
-  return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github, locked: lock.locked, lockSettled: lock.settled }
+  return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github, locked: lock.locked, lockSettled: lock.settled, appearance: settings }
 }

@@ -335,6 +335,45 @@ describe('the glass contrast over the backdrop, and the stage under the panes', 
   })
 })
 
+describe('text with no glass of its own over the Antics scene', () => {
+  /** What paints each element straight on the stage, by its sheet. */
+  const PLATED = [
+    ['./agentChat/agentChat.css', '.todo-card'],
+    ['./agentChat/agentChat.css', '.agent-chat-detail'],
+    ['./agentChat/pendingPrompt.css', '.agent-prompt-notice'],
+    ['./epic/epicAgentPanel.css', '.eap-terminal'],
+    ['./epic/epicAgentPanel.css', '.eap-empty']
+  ] as const
+
+  it.each(PLATED)('%s puts %s on the plate with Antics on, and paints nothing under it otherwise', (sheet, selector) => {
+    const rules = [...(SHEETS[sheet] ?? '').replace(COMMENT, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, prelude, body]) => ({ prelude: prelude.trim(), body }))
+    const names = (prelude: string): boolean => new RegExp(`\\${selector}(?![\\w-])`).test(prelude)
+    const plates = rules.filter(({ prelude, body }) => names(prelude) && body.includes('background: var(--antics-plate);'))
+    expect(plates).toHaveLength(1)
+    expect(plates[0].prelude).toContain("[data-backdrop='antics']")
+    expect(rules.filter(({ prelude }) => prelude === selector).map(({ body }) => body).join('')).not.toContain('background')
+  })
+})
+
+describe('an answered prompt\u2019s line on the Antics scene', () => {
+  const sheet = (SHEETS['./agentChat/pendingPrompt.css'] ?? '').replace(COMMENT, '')
+  const preludes = [...sheet.matchAll(/([^{}]+)\{[^{}]*\}/g)].map(([, prelude]) => prelude.trim()).filter((prelude) => prelude.endsWith('.agent-prompt-notice'))
+
+  it('is plated only in the chat\u2019s main column, at the specificity of the Browser rail\u2019s own rule, which the question layer outranks', () => {
+    expect(preludes).toEqual([
+      "[data-backdrop='antics'] .agent-question-layer > .agent-prompt-notice",
+      "[data-backdrop='antics'] :where(.agent-chat-main) .agent-prompt-notice",
+      '.agent-prompt-notice'
+    ])
+    // `:where()` counts for nothing: one attribute and one class, as `.bp .agent-prompt-notice` has two classes.
+    const weight = (prelude: string): number => (prelude.replace(/:where\([^)]*\)/g, '').match(/\[[^\]]+\]|\.[\w-]+/g) ?? []).length
+    expect(preludes.map(weight)).toEqual([3, 2, 1])
+    expect(weight('.bp .agent-prompt-notice')).toBe(2)
+    expect(SHEETS['./browser/browserPanel.css']).toContain('.bp .agent-prompt-notice {')
+    expect(readFileSync(join(RENDERER_DIR, 'agentChat/AgentChat.tsx'), 'utf8')).toContain('<div className="agent-chat-main">')
+  })
+})
+
 /** A GUI chat pane on the Agent stage: its stylesheet rule, the glass utility it wears and the markup that applies it. */
 const PANES = [
   {

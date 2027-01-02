@@ -288,6 +288,11 @@
   .todo-card-spinner > .icon { animation: none; }
 }
 
+/* Text with no glass of its own over the Antics scene: a plate the light theme fills and Mechanicus leaves clear. */
+:where(.agent-chat, .eap)[data-backdrop='antics'] :is(.agent-chat-detail, .todo-card) {
+  background: var(--antics-plate);
+}
+
 .turn-activity {
   display: flex;
   flex: 0 0 auto;

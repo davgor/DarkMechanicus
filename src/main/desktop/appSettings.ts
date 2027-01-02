@@ -67,6 +67,8 @@ export interface AppSettings {
    * words) and saves it; no confirmation, as it loosens no security setting.
    */
   setAppearance(next: unknown): AppearanceSettings
+  /** Called with the new Appearance settings after every save; returns the unsubscribe function. */
+  onAppearanceChange(listener: (settings: AppearanceSettings) => void): () => void
   /** The saved keyboard keymap (command ids to their chords, or null for no keys; the overrides), from the cache. */
   keymap(): SavedKeymap
   /** Validates `next` strictly (`invalid_input`), refuses a binding `bindingProblem` rejects and saves it. */
@@ -132,8 +134,9 @@ export function createAppSettings(deps: AppSettingsDeps): AppSettings {
 }
 
 /** The Appearance half of the settings: read once (leniently), then the cached value; a save validates strictly. */
-function appearanceStore(deps: AppSettingsDeps): Pick<AppSettings, 'appearance' | 'setAppearance'> {
+function appearanceStore(deps: AppSettingsDeps): Pick<AppSettings, 'appearance' | 'setAppearance' | 'onAppearanceChange'> {
   let appearance: AppearanceSettings | undefined
+  const listeners = new Set<(settings: AppearanceSettings) => void>()
   return {
     appearance: () => {
       appearance ??= frozenAppearance(readStoredAppearance(deps))
@@ -150,8 +153,16 @@ function appearanceStore(deps: AppSettingsDeps): Pick<AppSettings, 'appearance' 
         APPEARANCE_KEY,
         JSON.stringify(parsed)
       )
-      appearance = frozenAppearance(parsed)
-      return appearance
+      const saved = frozenAppearance(parsed)
+      appearance = saved
+      for (const listener of listeners) listener(saved)
+      return saved
+    },
+    onAppearanceChange: (listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
     }
   }
 }
@@ -267,7 +278,7 @@ const appearanceV1Schema = z.strictObject({ version: z.literal(1), backdrop: app
  * The stored Appearance settings, read leniently like the notification settings: nothing stored (a profile from before
  * the Appearance settings) or text that is not a JSON object gives the defaults, a version 1 value keeps its backdrop,
  * and each missing or invalid part of any other value takes its default. An own theme that no longer derives without a
- * fault is left out, so every theme read here can be painted and saved again.
+ * fault is left out and named in the warning, so every theme read here can be painted and saved again.
  */
 function readStoredAppearance(deps: AppSettingsDeps): AppearanceSettings {
   const row = deps.db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', APPEARANCE_KEY)
@@ -283,8 +294,28 @@ function readStoredAppearance(deps: AppSettingsDeps): AppearanceSettings {
   if (v1.success) return { ...DEFAULT_APPEARANCE_SETTINGS, backdrop: v1.data.backdrop }
   const strict = appearanceSettingsSchema.safeParse(stored)
   if (strict.success && strict.data.ownThemes.every(isUsable)) return strict.data
-  deps.logger.warn('Parts of the stored appearance settings were invalid or missing and took their defaults.')
-  return lenientAppearance(stored)
+  const read = lenientAppearance(stored)
+  const dropped = droppedThemeNames(stored.ownThemes, read.ownThemes)
+  const named = dropped.length === 0 ? '' : ` Own themes left out: ${dropped.join(', ')}.`
+  deps.logger.warn(`Parts of the stored appearance settings were invalid or missing and took their defaults.${named}`)
+  return read
+}
+
+const storedThemeNameSchema = z.object({ name: z.string() })
+
+/** The stored own themes that were not kept, each by its quoted name, or as nameless when it has none to read. */
+function droppedThemeNames(stored: unknown, kept: readonly OwnTheme[]): string[] {
+  const left = [...kept]
+  return (Array.isArray(stored) ? stored : []).flatMap((entry: unknown) => {
+    const theme = ownThemeSchema.safeParse(entry).data
+    const at = theme === undefined ? -1 : left.findIndex(({ id, name }) => id === theme.id && name === theme.name)
+    if (at >= 0) {
+      left.splice(at, 1)
+      return []
+    }
+    const name = storedThemeNameSchema.safeParse(entry).data?.name
+    return [name === undefined ? 'one without a name' : JSON.stringify(name)]
+  })
 }
 
 function isUsable(theme: OwnTheme): boolean {

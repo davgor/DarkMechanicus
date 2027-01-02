@@ -164,6 +164,7 @@ describe('settings IPC answers', () => {
       onChange: () => () => {},
       appearance: () => { throw failure },
       setAppearance: () => { throw failure },
+      onAppearanceChange: () => () => {},
       keymap: () => { throw failure },
       setKeymap: () => { throw failure }
     }
