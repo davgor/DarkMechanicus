@@ -8,7 +8,7 @@
  * "Change keys…", shows the recorder listening, a reserved key refused and a clash offering Move, then gives
  * "Show keyboard shortcuts" a new key and removes the old one; a second launch on the same profile checks that only
  * the new key opens the help. Each step is checked in the page before its `<out>/NN-<state>.png`; `<out>/verdict.json`
- * lists the steps. Exits 1 unless all passed.
+ * lists the steps; a failed step leaves `failed-<platform>.png` and what the page showed. Exits 1 unless all passed.
  */
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -110,45 +110,16 @@ async function connect(port) {
   return { socket, call }
 }
 
-/**
- * Records in the page, from as early as the connection allows: every keydown (with `defaultPrevented` once its dispatch
- * ended), each keydown listener added to the window, and when the sidebar footer was first in the DOM.
- */
-const PROBE = `(() => {
-  if (window.__keyProbe) return
-  const probe = window.__keyProbe = { installedAt: performance.now(), readyState: document.readyState, footerAt: null, keydowns: [], listeners: [] }
-  const add = window.addEventListener
-  add.call(window, 'keydown', (e) => {
-    const seen = { at: performance.now(), code: e.code, key: e.key, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey, repeat: e.repeat, composing: e.isComposing, trusted: e.isTrusted, target: e.target?.nodeName ?? null }
-    probe.keydowns.push(seen)
-    setTimeout(() => { seen.defaultPrevented = e.defaultPrevented })
-  }, true)
-  window.addEventListener = function (type, ...rest) {
-    if (type === 'keydown') probe.listeners.push({ at: performance.now(), capture: rest[1] === true })
-    return add.call(this ?? window, type, ...rest)
-  }
-  new MutationObserver((_, observer) => {
-    if (document.querySelector('.footer-link') === null) return
-    probe.footerAt = performance.now()
-    observer.disconnect()
-  }).observe(document, { childList: true, subtree: true })
-})()`
-
-/** What the page is showing and what the probe saw, as of now. */
+/** What the page is showing, for a step that failed. */
 const PAGE_STATE = `({
-  now: performance.now(),
   userAgent: navigator.userAgent,
   readyState: document.readyState,
   hasFocus: document.hasFocus(),
   visibility: document.visibilityState,
   paints: performance.getEntriesByType('paint').map(({ name, startTime }) => ({ name, startTime })),
   activeElement: document.activeElement && { tag: document.activeElement.nodeName, id: document.activeElement.id, class: document.activeElement.className, text: document.activeElement === document.body ? '' : document.activeElement.textContent.slice(0, 80) },
-  dialogs: [...document.querySelectorAll('[role="dialog"]')].map((d) => ({ modal: d.getAttribute('aria-modal'), text: d.textContent.slice(0, 300) })),
-  probe: window.__keyProbe
+  dialogs: [...document.querySelectorAll('[role="dialog"]')].map((d) => ({ modal: d.getAttribute('aria-modal'), text: d.textContent.slice(0, 300) }))
 })`
-
-/** This script's own capture listener (`PROBE`). */
-const PROBE_LISTENERS = 1
 
 /**
  * The window's keydown listeners, as Chromium lists them. React adds the app's one, and every command's handler before
@@ -169,11 +140,6 @@ function pageDriver({ call }, out, steps) {
   }
   const shows = (what, expression) => until(what, STEP_LIMIT_MS, () => evaluate(`Boolean(${expression})`))
   const resize = ({ width, height }) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-  /** The page's state and its window keydown listeners, as Chromium lists them. */
-  const inspect = async () => {
-    const listeners = await windowKeyListeners(call)
-    return { ...await evaluate(PAGE_STATE), windowKeydownListeners: listeners.map(({ useCapture }) => ({ useCapture })) }
-  }
   const capture = async (file) => {
     const { data } = await call('Page.captureScreenshot', { format: 'png' })
     writeFileSync(join(out, file), Buffer.from(data, 'base64'))
@@ -182,10 +148,8 @@ function pageDriver({ call }, out, steps) {
     evaluate,
     shows,
     resize,
-    inspect,
     capture,
-    call,
-    listening: () => until("the app's key listener", STEP_LIMIT_MS, async () => (await windowKeyListeners(call)).filter(({ useCapture }) => useCapture).length > PROBE_LISTENERS),
+    listening: () => until("the app's key listener", STEP_LIMIT_MS, async () => (await windowKeyListeners(call)).some(({ useCapture }) => useCapture)),
     async press(key) {
       await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
       await call('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
@@ -210,7 +174,8 @@ function pageDriver({ call }, out, steps) {
 }
 
 /** Starts the app on the profile, runs `work` with its page, and quits it; an app that will not quit is killed by its pid. */
-async function withApp({ root, out, steps, diagnosis }, work) {
+async function withApp(session, work) {
+  const { root, out, steps } = session
   const port = await freePort()
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !SCRUBBED_ENV.test(key))), DARKMECHANICUS_HOME: join(root, 'home') }
   const child = spawn(createRequire(import.meta.url)('electron'),
@@ -224,12 +189,11 @@ async function withApp({ root, out, steps, diagnosis }, work) {
   try {
     connection = await connect(port)
     page = pageDriver(connection, out, steps)
-    await page.evaluate(PROBE)
     await page.resize(VIEWPORT)
-    if (work !== earlyPress) await page.shows('the sidebar footer', SETTINGS_LINK)
-    await work(page, diagnosis)
+    await page.shows('the sidebar footer', SETTINGS_LINK)
+    await work(page)
   } catch (error) {
-    await recordFailure(page, diagnosis).catch((failure) => { diagnosis.push({ when: 'failed step', unreadable: String(failure) }) })
+    session.failedPage = await recordFailure(page).catch((failure) => `unreadable: ${String(failure)}`)
     throw new Error(`${error instanceof Error ? error.message : String(error)}\n${stderr}`, { cause: error })
   } finally {
     connection?.socket.close()
@@ -240,11 +204,11 @@ async function withApp({ root, out, steps, diagnosis }, work) {
   }
 }
 
-/** The page as the failed step left it: its state in the verdict and `failed-<platform>.png`. */
-async function recordFailure(page, diagnosis) {
-  if (page === undefined) return
-  diagnosis.push({ when: 'failed step', ...await page.inspect() })
+/** The page as the failed step left it: its state, for the verdict, and `failed-<platform>.png`. */
+async function recordFailure(page) {
+  if (page === undefined) return null
   await page.capture(`failed-${process.platform}.png`)
+  return page.evaluate(PAGE_STATE)
 }
 
 const SETTINGS_LINK = `[...document.querySelectorAll('.footer-link')].find((b) => b.textContent.trim() === 'Settings')`
@@ -252,46 +216,6 @@ const HELP = `document.querySelector('[role="dialog"] .shortcut-help-group')`
 /** Whether the row of "Show keyboard shortcuts" shows exactly these keys. */
 const helpKeys = (...labels) => `[...document.querySelectorAll('.keyboard-command')].some((row) => row.textContent.startsWith('Show keyboard shortcuts') && [...row.querySelectorAll('kbd')].map((key) => key.textContent).join(' ') === ${JSON.stringify(labels.join(' '))})`
 const text = (selector) => `(document.querySelector(${JSON.stringify(selector)})?.textContent ?? '')`
-
-/** DIAGNOSIS: the key pressed the moment the footer enters the DOM, then again once the app listens for keys. */
-async function earlyPress(page, diagnosis) {
-  await page.evaluate(`new Promise((done) => { const look = () => ${SETTINGS_LINK} ? (observer.disconnect(), done()) : undefined; const observer = new MutationObserver(look); observer.observe(document, { childList: true, subtree: true }); look() })`)
-  await page.press(KEYS.help)
-  await delay(1_500)
-  diagnosis.push({ when: 'pressed as the footer appeared', opened: await page.evaluate(`Boolean(${HELP})`), ...await page.inspect() })
-  if (await page.evaluate(`Boolean(${HELP})`)) return
-  await page.press(KEYS.help)
-  await delay(500)
-  diagnosis.push({ when: 'second press, nothing else changed', opened: await page.evaluate(`Boolean(${HELP})`), keydowns: await page.evaluate('window.__keyProbe.keydowns') })
-}
-
-/** DIAGNOSIS: a key added and the old one removed `wait` ms later, without waiting for the new key to show. */
-async function quickRemove(page, diagnosis) {
-  await page.listening()
-  await page.press(KEYS.settings)
-  const row = `[...document.querySelectorAll('.keyboard-command')].find((r) => r.textContent.startsWith('Show keyboard shortcuts'))`
-  await page.shows('the help row', row)
-  await page.evaluate(`(() => {
-    const log = window.__rowLog = []
-    const look = () => { const t = ${row}?.querySelector('.keyboard-keys, .keyboard-no-key')?.textContent; if (t !== log.at(-1)?.keys) log.push({ at: performance.now(), keys: t }) }
-    new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true })
-    addEventListener('click', (e) => log.push({ at: performance.now(), click: e.target.closest('button')?.getAttribute('aria-label') ?? e.target.nodeName, keys: log.findLast((entry) => 'keys' in entry)?.keys }), true)
-    addEventListener('keydown', (e) => log.push({ at: performance.now(), keydown: e.code, keys: log.findLast((entry) => 'keys' in entry)?.keys }), true)
-    look()
-  })()`)
-  for (let wait = 0; wait < 16; wait++) {
-    await page.evaluate('void (window.__rowLog.length = 0)')
-    await page.click('Add key to Show keyboard shortcuts')
-    await page.shows('the recorder', `document.querySelector('.keyboard-recording')`)
-    await page.press(KEYS.newHelp)
-    await delay(wait)
-    await page.click(`Remove ${LABELS.help} from Show keyboard shortcuts`)
-    await delay(400)
-    diagnosis.push({ when: 'quick remove', wait, left: await page.evaluate(`${row}.querySelector('.keyboard-keys, .keyboard-no-key').textContent`), log: await page.evaluate('window.__rowLog') })
-    await page.click('Reset Show keyboard shortcuts')
-    await page.shows('the row reset', `${row}.querySelector('.keyboard-keys')?.textContent === ${JSON.stringify(`${LABELS.help}×`)}`)
-  }
-}
 
 async function firstLaunch(page) {
   await page.listening()
@@ -331,14 +255,15 @@ async function secondLaunch(page) {
   await page.listening()
   await page.press(KEYS.settings)
   await page.shows('the saved keys in Settings', helpKeys(LABELS.newHelp))
-  await page.press(KEYS.help)
-  await delay(500)
-  if (await page.evaluate(`Boolean(${HELP})`)) throw new Error('The removed key still opens the help after a restart')
   await page.press(KEYS.newHelp)
   await page.shows('the help on the new key', `${HELP} && ${text('[role="dialog"]')}.includes(${JSON.stringify(LABELS.newHelp)})`)
   await page.shot('help-after-restart')
   await page.press(KEYS.escape)
   await page.shows('the help closed', `!${HELP}`)
+  // After the new key has worked in this launch, so that a key press that never arrived cannot pass for a removed key.
+  await page.press(KEYS.help)
+  await delay(500)
+  if (await page.evaluate(`Boolean(${HELP})`)) throw new Error('The removed key still opens the help after a restart')
   await page.click('Reset all keys')
   await page.shows('the confirmation', `${text('[role="dialog"]')}.includes('Reset all keys?')`)
   await page.shot('reset-all-confirmation')
@@ -351,23 +276,17 @@ async function main() {
   const root = mkdtempSync(join(tmpdir(), 'dm-keyboard-evidence-'))
   mkdirSync(join(root, 'home'))
   writeFileSync(join(root, 'app.cjs'), wrapperSource())
-  const session = { root, out, steps: [], diagnosis: [] }
+  const session = { root, out, steps: [], failedPage: null }
   let problem = null
   try {
     await withApp(session, firstLaunch)
     await withApp(session, secondLaunch)
-    for (const [index, experiment] of [earlyPress, earlyPress, earlyPress, quickRemove].entries()) {
-      const own = join(root, `experiment-${index}`)
-      mkdirSync(join(own, 'home'), { recursive: true })
-      writeFileSync(join(own, 'app.cjs'), wrapperSource())
-      await withApp({ ...session, root: own }, experiment)
-    }
   } catch (error) {
     problem = error instanceof Error ? error.message : String(error)
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
-  writeFileSync(join(out, 'verdict.json'), `${JSON.stringify({ platform: process.platform, passed: problem === null, problem, steps: session.steps, diagnosis: session.diagnosis }, null, 2)}\n`)
+  writeFileSync(join(out, 'verdict.json'), `${JSON.stringify({ platform: process.platform, passed: problem === null, problem, failedPage: session.failedPage, steps: session.steps }, null, 2)}\n`)
   if (problem !== null) throw new Error(problem)
   console.log(`All ${session.steps.length} states passed; images in ${out}`)
 }
