@@ -3,11 +3,12 @@
 #   drawn       the notification's texts are on screen, in a window of another process than the app's
 #   window      that window (name, class, process), with the title's place on the screen
 #   conditions  what decides whether Windows draws one: the quiet hours (do not disturb) profiles, the notification
-#               switches, and the Start menu shortcuts that carry an AppUserModelID of this app
+#               switches, this app's AppUserModelIDs registered with Windows, and the shortcuts that carry one: in the
+#               Start menu, where Windows looks, and in -IsolatedPrograms, the one of the app's isolated profile
 # The whole screen is saved to -Out either way: once the notification stands still, or when the time is up.
 param(
   [Parameter(Mandatory)][int]$AppPid, [Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$Body,
-  [Parameter(Mandatory)][string]$Out, [int]$Seconds = 30
+  [Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$IsolatedPrograms, [int]$Seconds = 30
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
@@ -44,12 +45,19 @@ function Read-Conditions {
     apps = @(Get-ChildItem $settings -ErrorAction SilentlyContinue | Where-Object PSChildName -like '*darkmechanicus*' |
       ForEach-Object { @{ id = $_.PSChildName; enabled = $_.GetValue('Enabled'); showBanner = $_.GetValue('ShowBanner') } })
   }
+  $registered = @(Get-ChildItem 'HKCU:\Software\Classes\AppUserModelId' -ErrorAction SilentlyContinue | Where-Object PSChildName -like '*darkmechanicus*' | ForEach-Object PSChildName)
+  @{
+    quietHours = $quiet; switches = $switches; registered = $registered
+    startMenuShortcuts = @(Get-Shortcuts ([Environment]::GetFolderPath('Programs'))); isolatedShortcuts = @(Get-Shortcuts $IsolatedPrograms)
+  }
+}
+
+function Get-Shortcuts([string]$folder) {
   $shell = New-Object -ComObject Shell.Application
-  $shortcuts = @(Get-ChildItem ([Environment]::GetFolderPath('Programs')) -Filter *.lnk -Recurse | ForEach-Object {
+  Get-ChildItem $folder -Filter *.lnk -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
     $id = $shell.Namespace($_.DirectoryName).ParseName($_.Name).ExtendedProperty('System.AppUserModel.ID')
     if ($id -like '*darkmechanicus*') { @{ name = $_.Name; appUserModelId = $id } }
-  })
-  @{ quietHours = $quiet; switches = $switches; shortcuts = $shortcuts }
+  }
 }
 
 $automation = [Windows.Automation.AutomationElement]
