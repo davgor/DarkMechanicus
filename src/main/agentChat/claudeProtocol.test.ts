@@ -517,9 +517,10 @@ it('notes unsupported, mismatched and URL images as not shown, and lifts WebP to
 
 const opened = [streamed({ type: 'message_start', message: { id: 'm' } }), streamed({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'Hi' } })]
 const assistantLine = (content: unknown[], extra = {}): string => json({ type: 'assistant', message: { id: 'm', content }, ...extra })
-const skips = (line: string, state: ClaudeProtocolState): void => {
+/** The events a line adds, and how many lines it adds to the skipped count. */
+const fed = (line: string, state: ClaudeProtocolState): [ClaudeProtocolEvent[], number] => {
   const result = feed([line], state)
-  expect([result.events, result.state.skipped - state.skipped]).toEqual([[], 1])
+  return [result.events, result.state.skipped - state.skipped]
 }
 
 it.each([
@@ -534,7 +535,7 @@ it.each([
   { type: 'content_block_future', index: 0 }
 ])('skips the malformed stream event %j', event => {
   const state = feed([...opened, streamed({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_T1_read', name: 'Read', input: {} } })]).state
-  skips(streamed(event), state)
+  expect(fed(streamed(event), state)).toEqual([[], 1])
 })
 
 it('skips frames that belong to nothing known', () => {
@@ -543,8 +544,8 @@ it('skips frames that belong to nothing known', () => {
     { type: 'stream_event', event: { type: 'content_block_stop', index: 0 } },
     { type: 'user', message: {} }, { type: 'result' }, { type: 'control_request' }, { type: 'control_response' },
     { type: 'system', subtype: 'future' }, { type: 'system', subtype: 'task_started', tool_use_id: 'unknown', task_id: 'a' }
-  ]) skips(json(frame), frame.type === 'stream_event' ? initialized() : state)
-  for (const id of ['toolu_T1_read', 'unknown']) skips(json({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'again' }] } }), state)
+  ]) expect(fed(json(frame), frame.type === 'stream_event' ? initialized() : state)).toEqual([[], 1])
+  for (const id of ['toolu_T1_read', 'unknown']) expect(fed(json({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'again' }] } }), state)).toEqual([[], 1])
 })
 
 it('shows a repeated block and a delta after its final text only once', () => {
@@ -601,7 +602,7 @@ it('a stopped turn without an id of its own is still recorded as stopped', () =>
 it('an initialize refused without a reason fails; an answer of an unknown kind leaves it waiting', () => {
   const waiting = claudeInitLines(createClaudeProtocolState(), 'req').state
   const answer = (subtype: string): string => json({ type: 'control_response', response: { request_id: 'req', subtype } })
-  skips(answer('future'), waiting)
+  expect(fed(answer('future'), waiting)).toEqual([[], 1])
   const refused = feed([answer('error')], waiting)
   expect(refused.items).toEqual([expect.objectContaining({ kind: 'error', message: 'Control request failed' })])
   expect(refused.events.at(-1)).toEqual({ type: 'status', status: 'failed' })
@@ -636,7 +637,7 @@ it.each([
   { type: 'stream_event' }
 ])('gives an unknown child no thread from %j', frame => {
   const state = initialized()
-  skips(json({ ...frame, parent_tool_use_id: 'new-spawn' }), state)
+  expect(fed(json({ ...frame, parent_tool_use_id: 'new-spawn' }), state)).toEqual([[], 1])
   expect(feed([json({ ...frame, parent_tool_use_id: 'new-spawn' })], state).state.threads.size).toBe(0)
 })
 
