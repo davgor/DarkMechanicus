@@ -7,8 +7,8 @@ import type { TerminalKit, TerminalPrivacy, TerminalSize, TerminalView, Terminal
 
 export class FakeTerminalView implements TerminalView {
   readonly written: string[] = []
-  /** Every value passed to `setPrivate`, oldest first, with how many writes came before it. */
-  readonly privacy: { privacy: TerminalPrivacy; writes: number }[] = []
+  /** The privacy it was created with, then every value passed to `setPrivate`, oldest first, with how many writes came before it. */
+  readonly privacy: { privacy: TerminalPrivacy; writes: number }[]
   focused = 0
   disposed = false
   /** Every look it was repainted in after it opened, oldest first. */
@@ -20,7 +20,9 @@ export class FakeTerminalView implements TerminalView {
     readonly host: HTMLElement,
     readonly options: TerminalViewOptions,
     private readonly kit: FakeTerminalKit
-  ) {}
+  ) {
+    this.privacy = [{ privacy: options.privacy, writes: 0 }]
+  }
 
   write(data: string): void {
     this.written.push(data)

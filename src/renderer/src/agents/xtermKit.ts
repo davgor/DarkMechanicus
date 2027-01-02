@@ -14,7 +14,7 @@ import { Terminal } from '@xterm/xterm'
 import type { IDisposable, IParser, ITerminalAddon, ITerminalOptions } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { withInertStyleElements } from './inertStyles'
-import { createTerminalCovers, hidesOnEscape, type CoveredTerminal } from './terminalCovers'
+import { createTerminalCovers, hidesOnEscape, type CoveredTerminal, type TerminalCovers } from './terminalCovers'
 import { modifiedEnter, type KeyModes } from './terminalKeys'
 import { rootTokens } from './terminalTheme'
 import type { TerminalKit, TerminalSize, TerminalView, TerminalViewOptions } from './terminalView'
@@ -151,8 +151,15 @@ function coverColor(doc: Document): string {
   return TERMINAL_COLOR.test(faint) ? faint : '#797165'
 }
 
-/** The terminal as the pane's view of it. */
-function viewOf(terminal: XtermTerminal, fit: XtermFit, covers: ReturnType<typeof createTerminalCovers>): TerminalView {
+/**
+ * The terminal as the pane's view of it. `shown` is the contrast its look asks for and whether details are covered:
+ * xterm lifts a cell's text to that contrast against its background, a cover's text too, which it would make readable
+ * again. So while anything is covered, or may be, no text is lifted (ratio 1), and the look's ratio comes back after.
+ */
+function viewOf(terminal: XtermTerminal, fit: XtermFit, covers: TerminalCovers, shown: { minimumContrast: number; covered: boolean }): TerminalView {
+  const applyContrast = (): void => {
+    terminal.options.minimumContrastRatio = shown.covered ? 1 : shown.minimumContrast
+  }
   return {
     write: (data) => terminal.write(data),
     onInput: (listener) => {
@@ -173,11 +180,18 @@ function viewOf(terminal: XtermTerminal, fit: XtermFit, covers: ReturnType<typeo
       return { cols: terminal.cols, rows: terminal.rows }
     },
     setTheme: ({ theme, minimumContrast }) => {
-      terminal.options.minimumContrastRatio = minimumContrast
+      shown.minimumContrast = minimumContrast
+      applyContrast()
       terminal.options.theme = theme
     },
     focus: () => terminal.focus(),
-    setPrivate: (privacy) => covers.setPrivate(privacy),
+    setPrivate: (privacy) => {
+      shown.covered = privacy !== null
+      // Before the covers when they come, after them when they go: no frame draws a cover's text lifted.
+      if (shown.covered) applyContrast()
+      covers.setPrivate(privacy)
+      applyContrast()
+    },
     dispose: () => {
       covers.dispose()
       terminal.dispose()
@@ -192,10 +206,10 @@ export function createXtermKit(parts: XtermParts): TerminalKit {
     }
   }
   return {
-    create: (host, { theme, minimumContrast, fontFamily, windowChord }) => {
+    create: (host, { theme, minimumContrast, privacy, fontFamily, windowChord }) => {
       const terminal = new parts.Terminal({
         theme,
-        minimumContrastRatio: minimumContrast,
+        minimumContrastRatio: privacy === null ? minimumContrast : 1,
         fontFamily,
         fontSize: FONT_SIZE,
         // The grapheme addon's Unicode version is proposed API.
@@ -212,7 +226,8 @@ export function createXtermKit(parts: XtermParts): TerminalKit {
       // Loaded before `open`, the addon sets its renderer as the terminal opens, so xterm never makes a DOM renderer.
       loadWebgl(parts, terminal, host.ownerDocument)
       withInertStyleElements(host.ownerDocument, () => terminal.open(host))
-      return viewOf(terminal, fit, covers)
+      covers.setPrivate(privacy)
+      return viewOf(terminal, fit, covers, { minimumContrast, covered: privacy !== null })
     },
     observeSize: (element, onChange) => {
       const observer = new parts.ResizeObserver(onChange)

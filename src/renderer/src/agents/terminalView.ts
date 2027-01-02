@@ -12,6 +12,8 @@ export interface TerminalSize {
 }
 
 export interface TerminalViewOptions extends TerminalLook {
+  /** Whose details to cover from the first paint on. */
+  privacy: TerminalPrivacy
   fontFamily: string
   /** Whether the app takes this key instead of the CLI; asked on every key, so it follows a rebinding. */
   windowChord(event: KeyboardEvent): boolean

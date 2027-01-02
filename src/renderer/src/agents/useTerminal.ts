@@ -140,9 +140,8 @@ function keepFitted(context: ShowContext, view: TerminalView): () => void {
 export function showTerminal(context: ShowContext): Shown {
   const { element, terminal, snapshot, kit, look, windowChord, onExit, onActivity, onTitle } = context
   const read = rootTokens(element.ownerDocument)
-  const view = kit.create(element, { ...(look ?? appTerminalLook(read)), fontFamily: read(TERMINAL_FONT_TOKEN), windowChord })
+  const view = kit.create(element, { ...(look ?? appTerminalLook(read)), privacy: context.privacy, fontFamily: read(TERMINAL_FONT_TOKEN), windowChord })
   const stopFitting = keepFitted(context, view)
-  view.setPrivate(context.privacy)
   if (snapshot !== '') {
     view.write(snapshot)
   }
