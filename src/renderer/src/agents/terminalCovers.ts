@@ -71,7 +71,7 @@ interface TerminalCovers {
  *
  * Measured with processor time, a one-character write with its sweep: into one line that fills 1,000 rows, 2.3 to
  * 2.5 ms before and 2.7 to 3.1 ms now at 80 columns; on a screen of 24 full rows of 80, 0.2 ms before and 0.3 to 0.4 ms
- * now. Twice the rows cost about half as much again on the long line.
+ * now.
  */
 const EDGE_ROWS = 8
 
