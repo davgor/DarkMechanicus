@@ -3623,6 +3623,16 @@ describe('an Antigravity chat that holds desktop control (DM-1249)', () => {
   })
 })
 
+describe('the chat bridge of a summoned Antigravity chat', () => {
+  it('may not summon and has no computer tools, unlike its parent\'s', async () => {
+    const r = rig('antigravity'), descriptors: Array<{ summon?: boolean; computer?: boolean }> = [], start = r.deps.startProcess!
+    r.deps.startProcess = spec => { descriptors.push(JSON.parse(readFileSync(spec.env![DM_CLIENT_DESCRIPTOR_ENV]!, 'utf8'))); return start(spec) }
+    const parent = acpChat(r), child = acpChat(r, {}, { parentChatId: parent.id })
+    for (const chat of [parent, child]) await r.sessions.start(chat, { computer: { helperReady: Promise.resolve() } })
+    expect(descriptors.map(({ summon, computer }) => [summon === true, computer === true])).toEqual([[true, true], [false, false]])
+  })
+})
+
 /** A desktop-control launch whose helper is ready, the golden turn that asks for a screenshot, and main's answers to it. */
 const computer = { helperReady: Promise.resolve() }
 const SCREENSHOT_TURN = 'Take a screenshot, image_result'

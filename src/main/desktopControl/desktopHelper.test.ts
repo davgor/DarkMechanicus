@@ -109,6 +109,19 @@ describe('a desktop helper that does not start', () => {
     await starting
   })
 
+  it('counts as ended when it was never spawned: its listeners hear it, and terminating it settles with no button held', async () => {
+    const fake = fakeProcess(), exits = vi.fn()
+    Object.assign(fake.child, { pid: undefined })
+    const helper = startDesktopHelper(() => fake.child)
+    helper.onExit(exits)
+    fake.kill.mockReturnValue(false)
+    fake.emitter.emit('error', new Error('spawn ENOENT'))
+    await expect(helper.ready).rejects.toThrow('spawn ENOENT')
+    expect(exits).toHaveBeenCalledOnce()
+    expect(await helper.terminate()).toBeNull()
+    await expect(helper.request('key', { codes: [13] })).rejects.toMatchObject({ code: 'computer_off' })
+  })
+
   it('ends a process that never becomes ready', async () => {
     vi.useFakeTimers()
     try {
