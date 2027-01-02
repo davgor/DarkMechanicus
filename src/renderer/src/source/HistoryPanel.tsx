@@ -7,6 +7,7 @@ import { Button } from '../components/Button'
 import { Icon } from '../components/Icon'
 import { Menu } from '../components/Menu'
 import { formatAgo } from '../epic/time'
+import { PrivateText } from '../privacy/PrivateText'
 import { badgeOf, splitPath } from './changeBadge'
 import { DiffView } from './DiffView'
 
@@ -104,7 +105,7 @@ function CommitRow({ commit, selected, onSelect, onView }: CommitRowProps): JSX.
       <button type="button" className="history-commit" aria-pressed={selected} onClick={onSelect}>
         <span className="history-summary">{commit.summary}</span>
         <span className="history-meta muted">
-          {commit.authorName} · {relativeDate(commit.authoredAt)}
+          <PrivateText kind="user">{commit.authorName}</PrivateText> · {relativeDate(commit.authoredAt)}
         </span>
       </button>
       {commit.unpushed ? (
@@ -230,7 +231,7 @@ function CommitDetail({ folderPath, commit }: { folderPath: string; commit: Comm
       <h2 className="history-title">{commit.summary}</h2>
       {commit.body === '' ? null : <p className="history-body">{commit.body}</p>}
       <p className="muted history-byline">
-        {commit.authorName} &lt;{commit.authorEmail}&gt; · {new Date(commit.authoredAt).toLocaleString()}
+        <PrivateText kind="user">{commit.authorName}</PrivateText> &lt;<PrivateText kind="email">{commit.authorEmail}</PrivateText>&gt; · {new Date(commit.authoredAt).toLocaleString()}
       </p>
       <p className="history-sha">
         <code className="mono">{commit.oid}</code>

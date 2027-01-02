@@ -12,7 +12,7 @@
 import { CLAIM_TOKEN } from '../../core/claimTokenMask'
 import { GRANT_TOKEN } from '../../core/storedSecrets'
 
-type PrivateDetailKind = 'email' | 'token' | 'path' | 'user' | 'ip'
+export type PrivateDetailKind = 'email' | 'token' | 'path' | 'user' | 'ip'
 
 /** `text.slice(start, end)` is private. */
 interface PrivateDetail {
@@ -31,7 +31,8 @@ export interface PrivacyContext {
 /** The kind of finds that overlap is the strongest one's. */
 const STRENGTH: Record<PrivateDetailKind, number> = { token: 4, email: 3, path: 2, ip: 1, user: 0 }
 
-const PLACEHOLDERS: Record<PrivateDetailKind, string> = {
+/** The words drawn in place of a detail nothing can cover. */
+export const PLACEHOLDERS: Record<PrivateDetailKind, string> = {
   email: '[hidden email]',
   token: '[hidden key]',
   path: '[hidden path]',
@@ -52,6 +53,21 @@ const WORD_START = `(?:(?<!${WORD})|${AFTER_BREAK})`
 const ESCAPE = '\u001b'
 const TERMINAL_CODE = new RegExp(String.raw`(?:[${ESCAPE}\u241b]|\\(?:u001b|x1b|0?33|e))\[[\d;:?]*[a-z]|\[\d[\d;:]*m`, 'gi')
 const COLOR = '\0'
+
+/**
+ * One character written as an address (`%2F`, again encoded `%252F`, or the bytes of a longer one, `%C3%A9`) or as code
+ * (`\u003c`, `\x3d`, with the backslash itself escaped or not) writes it.
+ */
+const ENCODED = new RegExp(
+  ['[0-7][0-9A-Fa-f]', ...[1, 2, 3].map((more) =>
+    String.raw`${['[CDcd][0-9A-Fa-f]', '[Ee][0-9A-Fa-f]', '[Ff][0-4]'][more - 1]}(?:%(?:25)*[89ABab][0-9A-Fa-f]){${more}}`)]
+    .map((bytes) => `%(?:25)*${bytes}`)
+    .concat(String.raw`\\{1,4}u[0-9A-Fa-f]{4}`, String.raw`\\{1,4}x[0-9A-Fa-f]{2}`)
+    .join('|'),
+  'g'
+)
+/** A space that was written encoded: part of the path or name around it, as `%20` is, yet no part of a word. */
+const ENCODED_SPACE = '\uE020'
 
 /** Each format is known by its own prefix; a run that starts with none is left at its first character. */
 const KEY_FORMATS = new RegExp(
@@ -125,7 +141,7 @@ function escaped(text: string): string {
 
 /** `name` as a path holds it: a space may be a shell's `\ ` or an address's `%20`. */
 function folderName(name: string): string {
-  return escaped(name).replaceAll(' ', String.raw`(?:\\? |%20)`)
+  return escaped(name).replaceAll(' ', String.raw`(?:\\? |%20|${ENCODED_SPACE})`)
 }
 
 /** The short name Windows gives a folder whose name is no 8.3 one, as its temp folder's path holds it: `DAVIDG~1`. */
@@ -170,7 +186,7 @@ function homePaths({ homeDir, userName }: PrivacyContext): PathStart[] {
 function personNames({ userName, fullName = '' }: PrivacyContext): RegExp | null {
   const names = [fullName.trim(), userName.trim()].filter((name) => name !== '').sort((a, b) => b.length - a.length)
   if (names.length === 0) return null
-  const spelled = names.map((name) => name.split(/\s+/).map(escaped).join(String.raw`\s{1,4}`)).join('|')
+  const spelled = names.map((name) => name.split(/\s+/).map(escaped).join(String.raw`[\s${ENCODED_SPACE}]{1,4}`)).join('|')
   return new RegExp(`${WORD_START}(?:${spelled})(?!${WORD})`, 'giu')
 }
 
@@ -275,16 +291,62 @@ function merged(finds: PrivateDetail[]): PrivateDetail[] {
   return result
 }
 
-/** Every private detail in `text`, in order and none overlapping. */
-export function findPrivateDetails(text: string, context: PrivacyContext): PrivateDetail[] {
-  const read = text.replace(TERMINAL_CODE, (code) => COLOR.repeat(code.length))
+/** The character an `ENCODED` match stands for, or null for bytes that are none. */
+function character(written: string): string | null {
+  if (written.startsWith('\\')) return String.fromCharCode(Number.parseInt(written.replace(/^\\+[ux]/, ''), 16))
+  try {
+    return decodeURIComponent(written.replace(/%(?:25)+(?=[0-9A-Fa-f]{2})/g, '%'))
+  } catch {
+    return null
+  }
+}
+
+/** `text` with its encoded characters as they read, and where each character of that starts in `text`; null without any. */
+function decoded(text: string): { text: string; starts: Uint32Array } | null {
+  let result = ''
+  let starts: Uint32Array | undefined
+  let at = 0
+  const copy = (end: number): void => {
+    for (let index = at; index < end; index++) starts![result.length + index - at] = index
+    result += text.slice(at, end)
+    at = end
+  }
+  for (const { 0: written, index } of text.matchAll(ENCODED)) {
+    const read = character(written)
+    if (read === null) continue
+    starts ??= new Uint32Array(text.length + 1)
+    copy(index)
+    starts.fill(index, result.length, result.length + read.length)
+    result += read === ' ' ? ENCODED_SPACE : read
+    at = index + written.length
+  }
+  if (starts === undefined) return null
+  copy(text.length)
+  starts[result.length] = text.length
+  return { text: result, starts }
+}
+
+function search(text: string, context: PrivacyContext): PrivateDetail[] {
   const { paths, names } = patternsOf(context)
   const finds: PrivateDetail[] = []
-  for (const pattern of [GRANT_TOKEN, CLAIM_TOKEN, KEY_FORMATS]) addMatches(finds, read, 'token', pattern)
-  addEmails(finds, read)
-  for (const start of paths) addPaths(finds, read, start)
-  if (names !== null) addMatches(finds, read, 'user', names)
-  addAddresses(finds, read)
+  for (const pattern of [GRANT_TOKEN, CLAIM_TOKEN, KEY_FORMATS]) addMatches(finds, text, 'token', pattern)
+  addEmails(finds, text)
+  for (const start of paths) addPaths(finds, text, start)
+  if (names !== null) addMatches(finds, text, 'user', names)
+  addAddresses(finds, text)
+  return finds
+}
+
+/** Every private detail in `text`, in order and none overlapping. Text with encoded characters is read both ways. */
+export function findPrivateDetails(text: string, context: PrivacyContext): PrivateDetail[] {
+  const read = text.replace(TERMINAL_CODE, (code) => COLOR.repeat(code.length))
+  const finds = search(read, context)
+  const plain = decoded(read)
+  if (plain !== null) {
+    for (const { start, end, kind } of search(plain.text, context)) {
+      finds.push({ start: plain.starts[start]!, end: plain.starts[end]!, kind })
+    }
+  }
   return merged(finds)
 }
 

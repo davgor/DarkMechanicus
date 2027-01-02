@@ -1,0 +1,93 @@
+/* Private details (privateOnScreen.ts): a bar over the words, which stay in the page for copying and screen readers. */
+::highlight(dm-private) {
+  background-color: var(--faint);
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+}
+
+/* Until it is known what to hide, no text is drawn, and no bars that would flash as the app starts. */
+:root[data-private-unread] *::highlight(dm-private) {
+  background-color: transparent;
+}
+
+/* No bar can be drawn: nothing shows but the mode's own notice. */
+:root[data-private-blind] body * {
+  visibility: hidden !important;
+}
+
+:root[data-private-blind] body [data-private-own],
+:root[data-private-blind] body [data-private-own] * {
+  visibility: visible !important;
+}
+
+/* A field that holds a detail draws dots until it has the focus. */
+[data-private-field] {
+  -webkit-text-security: disc;
+}
+
+[data-private-placeholder]::placeholder {
+  -webkit-text-security: disc !important;
+}
+
+/* The stand-in is drawn, never read: the real words beside it are. */
+.private-stand-in {
+  position: relative;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--panel-3);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.private-stand-in::before {
+  content: attr(data-private-stand-in) / '';
+}
+
+.private-tip,
+.private-notice {
+  position: fixed;
+  z-index: 1000;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.private-tip {
+  max-width: 320px;
+  padding: 4px 8px;
+  pointer-events: none;
+}
+
+.private-notice {
+  top: 12px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(640px, calc(100vw - 24px));
+  margin: 0;
+  padding: 10px 12px;
+  transform: translateX(-50%);
+}
+
+.private-notice p {
+  margin: 0;
+}
+
+/* The badge takes the tagline's place, so the brand's name keeps its room. */
+.brand-tagline:has(+ .private-badge) {
+  display: none;
+}
+
+.private-badge {
+  justify-self: start;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  line-height: 14px;
+}

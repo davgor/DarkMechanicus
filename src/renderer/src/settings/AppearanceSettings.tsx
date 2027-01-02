@@ -3,6 +3,7 @@ import type { AppearanceSettings as Settings, Backdrop } from '../../../shared/d
 import { Button } from '../components/Button'
 import { errorMessage } from '../api/dm'
 import { useToasts } from '../app/toasts'
+import { PrivateDetailsSwitch } from '../privacy/PrivateDetailsSwitch'
 import { useAppearance, type AppearanceUpdate } from './appearance'
 import { ThemePicker } from './ThemePicker'
 
@@ -58,6 +59,7 @@ export function AppearanceSettings(): JSX.Element {
       <ThemePicker settings={load.settings} saving={saving} change={change} save={commit} />
       <BackdropGroup settings={load.settings} saving={saving}
         choose={(backdrop) => void change((current) => (current.backdrop === backdrop ? current : { ...current, backdrop }))} />
+      <PrivateDetailsSwitch />
     </div>
   )
 }
