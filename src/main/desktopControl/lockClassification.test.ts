@@ -11,6 +11,7 @@ import { AGENT_CHAT_CHANNELS } from '../../shared/agents/agentChat'
 import { TERMINAL_ATTACH_CHANNEL, TERMINAL_SIGN_IN_CHANNEL } from '../../shared/agents/terminalApi'
 import { RECOVERY_CHANNELS } from '../../shared/agents/toolingRecovery'
 import { BROWSER_CHANNELS } from '../../shared/browser/browserApi'
+import { FIRST_LAUNCH_CHANNELS } from '../../shared/desktop/firstLaunch'
 import { SETTINGS_CHANNELS } from '../../shared/desktop/notificationSettings'
 import { NOTIFICATION_CHANNELS } from '../../shared/desktop/notifications'
 import { CULT_CHANNELS } from '../cults/cultHandlers'
@@ -22,7 +23,7 @@ const REGISTRATION = /\b(?:ipcMain|ipc)\.handle\(\s*([^,]+?)\s*,/g
 
 /** What each non-literal channel expression in a registration stands for. */
 const EXPRESSIONS: ReadonlyMap<string, readonly string[]> = new Map([
-  ...Object.entries({ AGENT_CHAT_CHANNELS, BROWSER_CHANNELS, SETTINGS_CHANNELS, NOTIFICATION_CHANNELS, RECOVERY_CHANNELS })
+  ...Object.entries({ AGENT_CHAT_CHANNELS, BROWSER_CHANNELS, SETTINGS_CHANNELS, NOTIFICATION_CHANNELS, RECOVERY_CHANNELS, FIRST_LAUNCH_CHANNELS })
     .flatMap(([name, channels]) => Object.entries(channels).map(([key, channel]): [string, string[]] => [`${name}.${key}`, [channel]])),
   ['TERMINAL_ATTACH_CHANNEL', [TERMINAL_ATTACH_CHANNEL]],
   ['TERMINAL_SIGN_IN_CHANNEL', [TERMINAL_SIGN_IN_CHANNEL]],

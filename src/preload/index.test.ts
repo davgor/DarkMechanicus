@@ -164,6 +164,8 @@ beforeAll(async () => {
   registerYoloIpc(recorder(true), recordingHandlers<YoloHandlers>())
   registerSourceCheckoutIpc(recorder(true), recordingHandlers<SourceCheckoutHandlers>())
   registerSettingsIpc(recorder(true), recordingHandlers<SettingsHandlers>())
+  registered.set('firstLaunch:get', () => 'result:get')
+  registered.set('firstLaunch:finish', () => 'result:finish')
   registerNotifyIpc(recorder(true), recordingHandlers<NotifyHandlers>())
   registerCrossRepoCorrectionIpc(recorder(true), recordingHandlers<CrossRepoCorrectionHandlers>())
   registerKnowledgeIpc(recorder(true), recordingHandlers<KnowledgeHandlers>())
@@ -444,5 +446,17 @@ describe('preload bridge notifications', () => {
     expect(received).toEqual([valid])
     unsubscribe()
     expect(listeners?.size).toBe(0)
+  })
+})
+
+describe('preload bridge first launch', () => {
+  it('exposes the first-launch record through exactly its two firstLaunch channels', async () => {
+    const dm = bridge.exposed.get('dm') as { firstLaunch: Record<string, Listener> }
+    bridge.calls.length = 0
+    handled.length = 0
+    await expect(dm.firstLaunch.get()).resolves.toBe('result:get')
+    await expect(dm.firstLaunch.finish('skipped')).resolves.toBe('result:finish')
+    expect(Object.keys(dm.firstLaunch).sort()).toEqual(['finish', 'get'])
+    expect(bridge.calls).toEqual([['firstLaunch:get'], ['firstLaunch:finish', 'skipped']])
   })
 })

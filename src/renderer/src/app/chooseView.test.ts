@@ -10,6 +10,11 @@ const missing = folderView({ available: false })
 const CASES: [string, Parameters<typeof chooseView>[0], MainView][] = [
   ['folders are still loading', { loaded: false, folder: ready, epicId: null }, { kind: 'loading', what: 'folders' }],
   ['no folder is selected', { loaded: true, folder: null, epicId: null }, { kind: 'welcome' }],
+  ['the first launch is pending, so the wizard shows before the welcome screen', { loaded: true, folder: null, epicId: null, firstLaunch: true }, { kind: 'first-launch' }],
+  ['the first launch is not due, so the folder view shows', { loaded: true, folder: ready, epicId: null, firstLaunch: false }, { kind: 'folder', folder: ready, tab: 'source' }],
+  ['the first launch is pending on a folder, so the wizard shows over the folder view', { loaded: true, folder: ready, epicId: null, firstLaunch: true }, { kind: 'first-launch' }],
+  ['the first launch is done, so the welcome screen shows', { loaded: true, folder: null, epicId: null, firstLaunch: false }, { kind: 'welcome' }],
+  ['the first launch is skipped, so the welcome screen shows', { loaded: true, folder: null, epicId: null, firstLaunch: false }, { kind: 'welcome' }],
   ['the folder is gone', { loaded: true, folder: missing, epicId: null }, { kind: 'unavailable', folder: missing }],
   ['the folder is not initialized', { loaded: true, folder: setup, epicId: null }, { kind: 'folder', folder: setup, tab: 'source' }],
   ['an epic is selected', { loaded: true, folder: ready, epicId: 'ep_1' }, { kind: 'epic', folder: ready, epicId: 'ep_1' }],
@@ -56,6 +61,20 @@ describe('chooseView with an agents pane', () => {
     expect(chooseView({ loaded: true, folder: ready, epicId: 'ep_1', agentPane: pane, agents: [claude] })).toEqual({
       kind: 'agent',
       agent: claude
+    })
+  })
+
+  it('shows the cult page, carrying the member chat when one is given', () => {
+    const cult = { loaded: true, folder: ready, epicId: null, agents: [] } as const
+    expect(chooseView({ ...cult, agentPane: { kind: 'cult', cultId: 'c_1' } })).toEqual({
+      kind: 'cult',
+      cultId: 'c_1',
+      memberChatId: null
+    })
+    expect(chooseView({ ...cult, agentPane: { kind: 'cult', cultId: 'c_1', memberChatId: 'ch_1' } })).toEqual({
+      kind: 'cult',
+      cultId: 'c_1',
+      memberChatId: 'ch_1'
     })
   })
 
