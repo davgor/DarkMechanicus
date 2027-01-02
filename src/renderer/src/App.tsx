@@ -4,7 +4,7 @@ import { rootCallsignOf } from '../../shared/agents/callsign'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { AgentId, TrackedFolderView } from '../../shared/desktop/api'
 import { folderIdentity } from './app/folderList'
-import { epicLandingFor, sourceFileLandingFor, threadLandingFor } from './app/landing'
+import { epicLandingFor, settingsSectionOf, sourceFileLandingFor, threadLandingFor } from './app/landing'
 import { findFolder } from './app/selection'
 import type { Selection } from './app/selection'
 import { listFor } from './app/useEpicLists'
@@ -62,6 +62,7 @@ import { SettingsView } from './settings/SettingsView'
 import { AppearanceProvider } from './settings/appearance'
 import { CultPage } from './cults/CultPage'
 import { KeyboardProvider, useCommand } from './keyboard/KeyboardProvider'
+import { CommandPalette } from './palette/CommandPalette'
 import { UntrackDialog } from './sidebar/UntrackDialog'
 
 type EpicView = ComponentType<EpicWorkspaceProps>
@@ -312,7 +313,7 @@ function FolderTabContent({ shell, folder, tab, scheduler, sourceTarget, onProvi
 
 function MainPane(props: PaneProps): JSX.Element | null {
   const view = props.shell.view
-  if (view.kind === 'settings') return <SettingsView />
+  if (view.kind === 'settings') return <SettingsView section={settingsSectionOf(props.shell.landing)} onSectionShown={props.shell.actions.landed} />
   if (view.kind === 'cult') {
     return <CultPage cultId={view.cultId} agentName={agentName('omp', props.shell.agents.agents)} scheduler={props.scheduler}
       openMember={view.memberChatId === null ? null : { chatId: view.memberChatId }} onOpenEpic={props.shell.actions.selectEpic} />
@@ -589,6 +590,17 @@ function EpicCleanupHost({ shell, scheduler }: { shell: ShellModel; scheduler: S
   return <EpicCleanupDialog key={current.epicId} prompt={current} cleanUp={request => window.dm.chats.cleanUpEpic(request)} onDone={cleanup.done} />
 }
 
+/** The catalog commands the shell itself runs, from any screen. */
+function useShellCommands(shell: ShellModel, newChat: (folder: TrackedFolderView | null) => void, clone: () => void): void {
+  const { actions } = shell
+  const folder = findFolder(shell.folders, shell.selection.folderPath)
+  const canChat = folder !== null && folder.available && (folder.initialized || folder.forgeWorld !== undefined)
+  useCommand('settings.open', actions.openSettings)
+  useCommand('folder.track', () => void actions.track())
+  useCommand('folder.clone', clone)
+  useCommand('chat.new', () => newChat(folder), { enabled: canChat, refusal: 'Select an initialized folder first.' })
+}
+
 function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; EpicView: EpicView; terminalKit: TerminalKit }): JSX.Element {
   const update = useAppUpdate()
   const shell = useShell(scheduler)
@@ -605,16 +617,16 @@ function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; Epi
   const [provision, setProvision] = useState<{ world?: TrackedFolderView } | null>(null)
   const provisionRecovery = useRef<ForgeProvisionAttempt | null>(null)
   const { actions } = shell
-  useCommand('settings.open', actions.openSettings)
+  const newChat = (folder: TrackedFolderView | null): void => {
+    if (folder !== null && firstPrompt === null) void startNewChat(shell, folder, startingChats.current, (agent) => setFirstPrompt({ folder, agent }))
+  }
+  useShellCommands(shell, newChat, () => setCloning('repository'))
   return (
     <SignInContext.Provider value={signIn.open}>
       <AgentMailContext.Provider value={shell.mail}>
         <div className="app-shell">
-          <ShellSidebar shell={shell} version={update.currentVersion} onNewChat={(folder) => {
-              if (folder !== null && firstPrompt === null) void startNewChat(shell, folder, startingChats.current, (agent) => setFirstPrompt({ folder, agent }))
-            }} onSummon={(agent) => {
-              if (firstPrompt === null) setFirstPrompt({ folder: null, agent })
-            }} onClone={mode => setCloning(mode ?? 'repository')} onRequestUntrack={setPending}
+          <ShellSidebar shell={shell} version={update.currentVersion} onNewChat={newChat}
+            onSummon={(agent) => { if (firstPrompt === null) setFirstPrompt({ folder: null, agent }) }} onClone={mode => setCloning(mode ?? 'repository')} onRequestUntrack={setPending}
             onCreateForgeWorld={window.dm.forgeSetup === undefined ? undefined : () => setProvision({})} />
           <main className="app-main" aria-label="Workspace">
             {signIn.request === null ? null : <SignInView request={signIn.request} kit={terminalKit} scheduler={scheduler} onBack={signIn.close} />}
@@ -633,6 +645,7 @@ function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; Epi
             setPending(null)
           }} />}
           <EpicCleanupHost shell={shell} scheduler={scheduler} />
+          <CommandPalette shell={shell} />
         </div>
       </AgentMailContext.Provider>
     </SignInContext.Provider>
