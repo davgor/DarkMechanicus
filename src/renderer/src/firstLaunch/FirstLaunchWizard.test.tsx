@@ -182,7 +182,9 @@ describe('First-launch wizard: first folder', () => {
     expect(button('Choose folder').disabled).toBe(false)
     expect(h.dm.firstLaunch.finished).toEqual([])
   })
+})
 
+describe('First-launch wizard: cloning the first folder', () => {
   it('clones a repository onto its onboarding, and a closed clone dialog stays on the step', async () => {
     h.git.cloneParent = '/home/u'
     h.git.clone = async () => {
