@@ -3,7 +3,8 @@
  * offscreen window of that content size loads the preview URL, waits (up to the deadline) for `#root[data-ready]`,
  * reads the `.cult-room`, `.cc-viewscreen-window` and `.cult-petitions` client rects, then writes `capturePage()` to
  * `<out>/<state>@<w>x<h>.png`. Each record goes to the parent over IPC; the parent judges it. A parent that goes away
- * closes the IPC channel, and the app then quits, so it never outlives the run.
+ * closes the IPC channel, and the app then quits, so it never outlives the run. With `focused` in the config the page
+ * believes its window has the focus, which a hidden one never has, so `:focus` styles apply.
  *
  * The `shrine-*` states load their Shrine from `dm-shrine:`, which only main serves in the app; here the scheme is
  * registered as main registers it and answers with a fixture page or image, under the same CSP as the real handler.
@@ -80,6 +81,13 @@ async function waitForReady(window) {
   return false
 }
 
+/** Has the loaded page believe its window is focused, and waits for the frame that shows it. A window without a page never answers the command. */
+async function actFocused(webContents) {
+  webContents.debugger.attach()
+  await webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await webContents.executeJavaScript('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))', true)
+}
+
 async function capture({ state, viewport, file }) {
   const startedAt = Date.now()
   const window = captureWindow(viewport)
@@ -92,6 +100,7 @@ async function capture({ state, viewport, file }) {
       const failedLoad = await Promise.race([loaded, sleep(0)])
       return { state, viewport, file, ready: false, ms: Date.now() - startedAt, error: failedLoad ?? `not ready within ${config.deadlineMs} ms` }
     }
+    if (config.focused) await actFocused(window.webContents)
     const observed = JSON.parse(await window.webContents.executeJavaScript(OBSERVE, true))
     const image = await window.webContents.capturePage()
     const png = image.toPNG()
