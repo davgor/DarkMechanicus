@@ -5,6 +5,7 @@ import { usageAmount } from '../../src/renderer/src/__mocks__/idleUsage'
 import { browserScheduler } from '../../src/renderer/src/app/scheduler'
 import { ToastProvider } from '../../src/renderer/src/app/toasts'
 import { ClockContext } from '../../src/renderer/src/epic/clock'
+import { KeyboardProvider } from '../../src/renderer/src/keyboard/KeyboardProvider'
 import { AppearanceProvider } from '../../src/renderer/src/settings/appearance'
 import { SettingsView } from '../../src/renderer/src/settings/SettingsView'
 import {
@@ -187,7 +188,7 @@ createRoot(document.getElementById('root') as HTMLElement).render(
         <div className="app-shell">
           <div className="preview-sidebar" />
           <main className="app-main" aria-label="Workspace">
-            <SettingsView onOpenEpic={() => undefined} />
+            <KeyboardProvider><SettingsView onOpenEpic={() => undefined} /></KeyboardProvider>
           </main>
         </div>
       </ClockContext.Provider>
