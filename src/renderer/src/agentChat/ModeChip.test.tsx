@@ -97,6 +97,16 @@ it('refuses a switch to or from Unattended while a prompt or a queued turn waits
   await waitFor(() => expect(idle).toHaveBeenCalledWith('unattended'))
 })
 
+it('refuses a switch to or from Unattended while the chat controls the desktop, and allows the other modes', async () => {
+  const choose = mount({ desktopControl: 'active' })
+  fireEvent.click(chip())
+  expect(item(/^Unattended/).textContent).toContain('Restarts the chat: stop desktop control first')
+  fireEvent.click(item(/^Unattended/))
+  expect(choose).not.toHaveBeenCalled()
+  fireEvent.click(item(/^Plan/))
+  await waitFor(() => expect(choose).toHaveBeenCalledWith('plan'))
+})
+
 it('lists Auto while the chat is in it even when the session no longer offers it', () => {
   mount({ mode: 'auto', modes: ['default'] })
   fireEvent.click(chip())
