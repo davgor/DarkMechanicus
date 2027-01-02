@@ -1,0 +1,30 @@
+# Temporary, on evidence branches only: never merged. Captures DM-1356's Keyboard settings and help overlay.
+name: Window UX evidence
+
+on:
+  push:
+    branches: ['evidence/window-ux-**']
+
+permissions:
+  contents: read
+
+jobs:
+  keyboard-settings:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Capture Keyboard settings and help
+        run: node scripts/native/keyboardSettingsEvidence.mjs --out out/keyboard-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: keyboard-windows-latest
+          path: out/keyboard-evidence/
+          if-no-files-found: error
