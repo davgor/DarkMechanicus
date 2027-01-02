@@ -444,8 +444,10 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
     owner.reason = reason
     owner.phase = 'ending'
     const inputEnded = owner.helper === null ? undefined : this.endInput(owner, owner.helper)
+    const helperKilledMs = this.nowMs() - decidedAt
     this.deps.overlay.close()
     const overlayClosedMs = this.nowMs() - decidedAt
+    console.log(`[dm1249-measure] host ${owner.host} helperKilled ${helperKilledMs.toFixed(2)} ms, overlayClosed ${overlayClosedMs.toFixed(2)} ms`)
     const stopped = this.deps.sessions.endChat(owner.chatId, { force: true })
     const watch = owner.hook?.onLine(line => {
       if (owner.exitedAt !== undefined && line.type === 'key' && line.injected && !line.own) {
