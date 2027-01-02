@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { KEYBOARD_COMMANDS } from './catalog'
 import { chordOfEvent, chordLabel, keyChord, systemOf, type KeyChord } from './chords'
 import {
   bindingProblem,
@@ -114,7 +115,7 @@ describe('readSavedKeymap', () => {
 
   it('keeps a valid override and a null, and drops an unknown id', () => {
     const stored = { version: 1, commands: { 'commands.palette': palette, 'help.shortcuts': null, 'no.such.command': palette } }
-    expect(readSavedKeymap(stored)).toEqual({
+    expect(readSavedKeymap(stored, 'mac')).toEqual({
       keymap: { version: 1, commands: { 'commands.palette': palette, 'help.shortcuts': null } },
       problems: ["The stored keymap has an unknown command 'no.such.command'; it was dropped."]
     })
@@ -125,13 +126,30 @@ describe('readSavedKeymap', () => {
     ['five keys', ['1', '2', '3', '4', '5'].map((key) => keyChord(key, { ctrl: true }))],
     ['a chord with no Cmd, Ctrl or Alt', [keyChord('J', { shift: true })]]
   ])('falls back to the catalog keys for a command stored with %s', (_case, keys) => {
-    const { keymap, problems } = readSavedKeymap({ version: 1, commands: { 'commands.palette': keys } })
+    const { keymap, problems } = readSavedKeymap({ version: 1, commands: { 'commands.palette': keys } }, 'mac')
     expect(resolveBindings(keymap, 'mac')).toEqual(MAC)
     expect(problems).toEqual(["The stored keys for 'commands.palette' are malformed; its default keys are used."])
   })
 
+  it.each([
+    ['mac', 'other', keyChord('C', { meta: true })],
+    ['other', 'mac', keyChord('C', { ctrl: true })]
+  ] as const)('drops a chord that is reserved on %s, and keeps it on %s', (reservedOn, freeOn, chord) => {
+    const stored = { version: 1, commands: { 'commands.palette': [chord], 'chat.new': [keyChord('J', { alt: true })] } }
+    expect(readSavedKeymap(stored, reservedOn)).toEqual({
+      keymap: { version: 1, commands: { 'chat.new': [keyChord('J', { alt: true })] } },
+      problems: ["The stored keys for 'commands.palette' are malformed; its default keys are used."]
+    })
+    expect(readSavedKeymap(stored, freeOn)).toEqual({ keymap: stored, problems: [] })
+  })
+
+  it.each(['mac', 'other'] as const)('never drops a default key stored on %s', (system) => {
+    const stored = toSavedKeymap(Object.fromEntries(KEYBOARD_COMMANDS.map((command) => [command.id, command.keys[system]])))
+    expect(readSavedKeymap(stored, system)).toEqual({ keymap: stored, problems: [] })
+  })
+
   it('gives no overrides for a value that is no keymap', () => {
-    expect(readSavedKeymap({ version: 2 })).toEqual({
+    expect(readSavedKeymap({ version: 2 }, 'mac')).toEqual({
       keymap: EMPTY,
       problems: ['The stored keymap is not valid; using the default keys.']
     })
@@ -139,7 +157,7 @@ describe('readSavedKeymap', () => {
 
   it('round-trips through toSavedKeymap', () => {
     const saved = toSavedKeymap({ 'settings.open': [keyChord(',', { meta: true, shift: true })], 'chat.new': [] })
-    expect(readSavedKeymap(JSON.parse(JSON.stringify(saved)))).toEqual({ keymap: saved, problems: [] })
+    expect(readSavedKeymap(JSON.parse(JSON.stringify(saved)), 'mac')).toEqual({ keymap: saved, problems: [] })
   })
 })
 

@@ -50,6 +50,15 @@ const chordSchema = z
   })
   .strict()
 
+function reservedOwner(chord: KeyChord, system: KeyboardSystem): string | undefined {
+  return RESERVED[system].find((entry) => chordsEqual(entry.chord, chord))?.owner
+}
+
+/** Whether the chord holds Cmd, Ctrl or Alt; Shift alone is no modifier. */
+function hasModifier(chord: KeyChord): boolean {
+  return chord.meta || chord.ctrl || chord.alt
+}
+
 /** A command's saved keys: its chords, or null for no keys. */
 const savedKeysSchema = z.array(chordSchema).max(MAX_BINDINGS_PER_COMMAND).nullable()
 
@@ -95,10 +104,10 @@ export interface ReadKeymapResult {
 
 /**
  * Reads a stored keymap leniently, entry by entry: a valid command keeps its chords (or null, no keys), an unknown id
- * is dropped and a malformed chord list falls back to that command's catalog keys. Each dropped entry is named in
- * `problems`. A value that is not a saved keymap at all gives no overrides.
+ * is dropped, and a chord list that is malformed, or holds a chord that is reserved on `system` or has no modifier,
+ * falls back to that command's catalog keys. Each dropped entry is named in `problems`. A value that is not a saved keymap at all gives no overrides.
  */
-export function readSavedKeymap(stored: unknown): ReadKeymapResult {
+export function readSavedKeymap(stored: unknown, system: KeyboardSystem): ReadKeymapResult {
   const envelope = storedKeymapSchema.safeParse(stored)
   if (!envelope.success) {
     return { keymap: toSavedKeymap({}), problems: ['The stored keymap is not valid; using the default keys.'] }
@@ -111,8 +120,7 @@ export function readSavedKeymap(stored: unknown): ReadKeymapResult {
       continue
     }
     const keys = savedKeysSchema.safeParse(value)
-    const bare = keys.success && (keys.data ?? []).some((chord) => !chord.meta && !chord.ctrl && !chord.alt)
-    if (!keys.success || bare) {
+    if (!keys.success || keys.data?.some((chord) => !hasModifier(chord) || reservedOwner(chord, system) !== undefined)) {
       problems.push(`The stored keys for '${id}' are malformed; its default keys are used.`)
       continue
     }
@@ -158,9 +166,9 @@ export function bindingProblem(
   bindings: KeyBindings,
   system: KeyboardSystem
 ): string | undefined {
-  const reserved = RESERVED[system].find((entry) => chordsEqual(entry.chord, chord))
-  if (reserved) return `${chordLabel(chord, system)} is reserved for ${reserved.owner}.`
-  if (!chord.meta && !chord.ctrl && !chord.alt) {
+  const owner = reservedOwner(chord, system)
+  if (owner !== undefined) return `${chordLabel(chord, system)} is reserved for ${owner}.`
+  if (!hasModifier(chord)) {
     return `${chordLabel(chord, system)} needs a modifier key (⌘, Ctrl or Alt).`
   }
   const holder = KEYBOARD_COMMANDS.find(

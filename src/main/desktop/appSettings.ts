@@ -193,7 +193,7 @@ function readStoredKeymap(deps: AppSettingsDeps): SavedKeymap {
     deps.logger.warn('The stored keymap is unreadable; using the default keys.', error)
     return toSavedKeymap({})
   }
-  const { keymap, problems } = readSavedKeymap(stored)
+  const { keymap, problems } = readSavedKeymap(stored, systemOf(process.platform))
   if (problems.length > 0) deps.logger.warn(problems.join(' '))
   return keymap
 }

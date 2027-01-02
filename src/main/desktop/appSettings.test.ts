@@ -422,27 +422,28 @@ describe('app settings: saving the appearance', () => {
   })
 })
 
+const SYSTEM = systemOf(process.platform)
+/** The chord this system reserves for Copy. */
+const COPY = SYSTEM === 'mac' ? keyChord('C', { meta: true }) : keyChord('C', { ctrl: true })
+
+function keymapRig(stored?: string, dir = tempDir()) {
+  const db = open(dir)
+  if (stored !== undefined) db.run('INSERT INTO app_meta (key, value) VALUES (?, ?)', 'keymap', stored)
+  const logger = { warn: vi.fn() }
+  const settings = createAppSettings({ db, confirm: vi.fn(async () => true), logger })
+  const saved = () => db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', 'keymap')?.value
+  return { dir, db, settings, logger, saved }
+}
+
 describe('app settings: the keyboard keymap', () => {
-  const system = systemOf(process.platform)
-  const copy = system === 'mac' ? keyChord('C', { meta: true }) : keyChord('C', { ctrl: true })
-
-  function keymapRig(stored?: string, dir = tempDir()) {
-    const db = open(dir)
-    if (stored !== undefined) db.run('INSERT INTO app_meta (key, value) VALUES (?, ?)', 'keymap', stored)
-    const logger = { warn: vi.fn() }
-    const settings = createAppSettings({ db, confirm: vi.fn(async () => true), logger })
-    const saved = () => db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', 'keymap')?.value
-    return { dir, db, settings, logger, saved }
-  }
-
   it('reads no overrides on a fresh database, so every command keeps its catalog keys', () => {
     expect(keymapRig().settings.keymap()).toEqual({ version: 1, commands: {} })
   })
 
   it('refuses a reserved, modifier-less or already-used chord as invalid_input and changes nothing', () => {
     const { settings, saved } = keymapRig()
-    const taken = resolveBindings(settings.keymap(), system)['help.shortcuts'][0]
-    for (const chord of [copy, keyChord('K'), taken]) {
+    const taken = resolveBindings(settings.keymap(), SYSTEM)['help.shortcuts'][0]
+    for (const chord of [COPY, keyChord('K'), taken]) {
       try {
         settings.setKeymap({ version: 1, commands: { 'commands.palette': [chord] } })
         expect.unreachable(JSON.stringify(chord))
@@ -478,7 +479,9 @@ describe('app settings: the keyboard keymap', () => {
     expect(reopened.settings.keymap()).toEqual(expected)
     expect(reopened.logger.warn).not.toHaveBeenCalled()
   })
+})
 
+describe('app settings: reading a stored keyboard keymap', () => {
   it('reads a stored keymap leniently: keeps the valid entry, drops the unknown id and the malformed chords, logs once', () => {
     const palette = keyChord('J', { meta: true, shift: true })
     const stored = JSON.stringify({
@@ -488,6 +491,13 @@ describe('app settings: the keyboard keymap', () => {
     const { settings, logger } = keymapRig(stored)
     expect(settings.keymap().commands).toEqual({ 'commands.palette': [palette] })
     expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops a stored chord this system reserves, so the command keeps its catalog keys, logged once', () => {
+    const { settings, logger } = keymapRig(JSON.stringify({ version: 1, commands: { 'commands.palette': [COPY], 'help.shortcuts': null } }))
+    expect(settings.keymap().commands).toEqual({ 'help.shortcuts': null })
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("'commands.palette'"))
   })
 
   it('reads a stored keymap that is not JSON as no overrides, logged once', () => {
