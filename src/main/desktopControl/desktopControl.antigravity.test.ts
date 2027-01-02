@@ -146,6 +146,23 @@ describe('a mouse button a drag left pressed', () => {
   })
 })
 
+describe('a mouse button a drag left pressed, when the desktop helper exits late', () => {
+  it('is released before the Escape hook helper stops, however late the desktop helper exits', async () => {
+    const k = await activeRig()
+    let exited: (held: 'left') => void = () => {}
+    vi.mocked(k.helpers[0]!.helper.terminate).mockImplementationOnce(() => {
+      k.order.push('helper-terminate')
+      return new Promise(resolve => { exited = resolve })
+    })
+    k.kill({ reason: 'physical-esc', atMs: 0 })
+    await vi.advanceTimersByTimeAsync(HOOK_WATCH_MS * 2)
+    expect(k.order).toEqual(['helper-terminate', 'overlay-close', 'force-stop', 'exit'])
+    exited('left')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(k.order.slice(4)).toEqual(['hook-release:left', 'release', 'hook-stop'])
+  })
+})
+
 describe('the helper the computer tools reach', () => {
   it('is the Antigravity owner\'s while control is on, and never one for a Skitarii owner', async () => {
     const k = await activeRig()
