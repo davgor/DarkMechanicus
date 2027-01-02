@@ -3,9 +3,10 @@
  * OMP persona of `fakeAgentCli.mjs` and the `agy acp` one (`fakeAntigravity.mjs`), each launch logged with its argv,
  * every line main wrote to it, its exit and the grants issued and revoked around it.
  */
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { DM_CLIENT_DESCRIPTOR_ENV } from '../../../resources/skitarii/extension/dmClient'
 import type { AgentChatTransfer } from '../../shared/agents/agentChat'
 import type { ChatItem, ChatRecord } from '../../shared/agents/chat'
 import { buildHandoff } from '../../shared/agents/chatHandoff'
@@ -14,6 +15,7 @@ import type { AgentId, AgentView } from '../../shared/desktop/api'
 import { builtInAgent } from '../agents/__mocks__/chatFixtures'
 import type { ChatRef } from '../agents/chatStore'
 import { checkModelChoice, type ModelChoice } from '../agents/modelChoice'
+import { SENDER, desktopControlRig } from '../desktopControl/__mocks__/desktopControlRig'
 import { agentChatRig, fakeAgentFixture } from './__mocks__/agentChatRig'
 import { fakeAgentShim } from './__mocks__/fakeAgentShim'
 
@@ -31,7 +33,8 @@ async function eventually(check: () => boolean) {
 }
 const alive = (pid: number | undefined): boolean => { try { process.kill(pid!, 0); return true } catch { return false } }
 
-interface Launch { protocol: string; args: string[]; pid: number | undefined; lines: string[] }
+/** `computer`: its chat bridge serves the computer tools, or its overlay turns computer use on. */
+interface Launch { protocol: string; args: string[]; pid: number | undefined; lines: string[]; computer: boolean }
 type Frame = { method?: string; type?: string; message?: string; params?: { sessionId?: string; prompt?: Array<{ text?: string }> } }
 
 /** The Antigravity catalog the init golden's `session/new` answer gives (`gemini-4-neon`, ...). */
@@ -56,7 +59,8 @@ function hostRig() {
   r.deps.startProcess = spec => {
     // `agy acp` is the Antigravity launch; every other one here is OMP's `--mode rpc-ui`.
     const protocol = spec.args.includes('acp') ? 'antigravity' : 'omp'
-    const child = start(spec), launch: Launch = { protocol, args: spec.args, pid: child.pid, lines: [] }
+    const child = start(spec), files = [spec.env?.[DM_CLIENT_DESCRIPTOR_ENV], spec.args[spec.args.indexOf('--config') + 1]].filter((path): path is string => path !== undefined && existsSync(path))
+    const launch: Launch = { protocol, args: spec.args, pid: child.pid, lines: [], computer: files.some(path => /"computer": ?true|^computer:/m.test(readFileSync(path, 'utf8'))) }
     launches.push(launch)
     log.push(`spawn ${protocol}`)
     return { ...child, write: line => { launch.lines.push(line); return child.write(line) },
@@ -205,13 +209,13 @@ describe('moving a chat to a host that lost its kept session', () => {
 
 /** A move `target` refuses with `reason`, and the chat's record, process and transcript stay as they were. */
 async function expectRefused(r: HostRig, chat: ChatRecord, target: AgentChatTransfer, reason: { code: string; message: RegExp }) {
-  const before = record(r, chat), pid = r.sessions.pidOf(chat.id), launches = r.launches.length
+  const before = record(r, chat), pid = r.sessions.pidOf(chat.id), launches = r.launches.length, moved = kinds(r, chat).filter(kind => kind === 'host_change').length
   const refusal: { code: string } = await r.move(chat, target).then(() => Promise.reject(new Error('the move was not refused')), (error: { code: string }) => error)
   expect(refusal).toMatchObject({ code: reason.code, message: expect.stringMatching(reason.message) })
   expect(record(r, chat)).toEqual(before)
   expect(r.sessions.pidOf(chat.id)).toBe(pid)
   expect(r.launches.length).toBe(launches)
-  expect(kinds(r, chat)).not.toContain('host_change')
+  expect(kinds(r, chat).filter(kind => kind === 'host_change')).toHaveLength(moved)
   return refusal
 }
 
@@ -381,5 +385,46 @@ describe('the other host a chat could move to (otherHost)', () => {
     const r = hostRig()
     const chat = r.store.createChat({ folder: r.repo, agent: 'claude', model: null, role: 'worker', allowSave: false, surface: 'gui' })
     expect(await r.sessions.otherHost(chat)).toBeNull()
+  })
+})
+
+describe('moving a chat and desktop control (DM-1249)', () => {
+  const HOLDS = { code: 'busy', message: /holds desktop control; stop desktop control before moving/ }
+
+  it('refuses a chat that holds it on either host, and its snapshot says so', async () => {
+    const r = hostRig(), chat = await idleSkitariiChat(r)
+    r.deps.holdsDesktopControl = () => true
+    await expectRefused(r, chat, { agent: 'antigravity' }, HOLDS)
+    r.deps.holdsDesktopControl = () => false
+    await r.move(chat, { agent: 'antigravity' })
+    r.deps.holdsDesktopControl = () => true
+    await expectRefused(r, record(r, chat), { agent: 'omp' }, HOLDS)
+  })
+
+  it('refuses it when control starts while the move checks the target', async () => {
+    const r = hostRig(), chat = await idleSkitariiChat(r), auth = r.deps.checkAuth
+    let holds = false
+    r.deps.holdsDesktopControl = () => holds
+    r.deps.checkAuth = async (kind, path) => {
+      if (kind === 'antigravity') holds = true
+      return auth(kind, path)
+    }
+    await expect(r.move(chat, { agent: 'antigravity' })).rejects.toMatchObject({ code: 'busy' })
+    expect([record(r, chat).agent, r.launches.length]).toEqual(['omp', 1])
+  })
+
+  it('starts the host it moves to without control, and so does the way back', async () => {
+    const r = hostRig(), chat = await idleSkitariiChat(r)
+    const desktop = desktopControlRig(r, r.sessions)
+    cleanups.push(desktop.dispose)
+    r.deps.holdsDesktopControl = id => desktop.control.holds(id)
+    await r.move(chat, { agent: 'antigravity' })
+    expect(await desktop.control.set(SENDER, chat, true)).toEqual({ phase: 'active' })
+    await expectRefused(r, record(r, chat), { agent: 'omp' }, HOLDS)
+    await desktop.control.set(SENDER, chat, false)
+    await r.move(chat, { agent: 'omp' })
+    await r.move(chat, { agent: 'antigravity' })
+    expect(r.launches.map(launch => [launch.protocol, launch.computer])).toEqual([['omp', false], ['antigravity', false], ['antigravity', true], ['omp', false], ['antigravity', false]])
+    expect([desktop.control.owner(), desktop.helpers.length]).toEqual([null, 1])
   })
 })

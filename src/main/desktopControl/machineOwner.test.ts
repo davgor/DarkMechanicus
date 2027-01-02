@@ -28,7 +28,7 @@ function fakeProbe(): FakeProbe {
 }
 
 function fakeHook(onStop: () => void = () => {}): EscHook {
-  return { pid: 4242, onLine: () => () => {}, selfTestEscape: () => {}, stop: vi.fn(async () => { onStop() }) }
+  return { pid: 4242, onLine: () => () => {}, selfTestEscape: () => {}, releaseButton: async () => false, stop: vi.fn(async () => { onStop() }) }
 }
 
 let ownerDir: string

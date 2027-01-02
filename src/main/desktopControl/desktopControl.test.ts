@@ -13,8 +13,8 @@ import { agentChatRig } from '../agentChat/__mocks__/agentChatRig'
 import { startAgentProcess, type AgentProcess } from '../agentChat/agentProcess'
 import type { AgentChatSessionsDeps } from '../agentChat/agentChatSessions'
 import { ompFilePaths } from '../terminals/ompSession'
-import { EXIT_AFTER_MS, KILL_CHAT, SENDER, desktopControlRig, desktopKillRig, fakeOverlay } from './__mocks__/desktopControlRig'
-import { COMPUTER_PRELUDE_MARKER, HOOK_WATCH_MS, createDesktopControl, nativeDesktopControlConfirmation, type DesktopControl, type DesktopControlEndReason } from './desktopControl'
+import { EXIT_AFTER_MS, KILL_CHAT, KILL_TRIGGERS, SENDER, desktopControlRig, desktopKillRig, fakeDesktopHelper, fakeOverlay, type KillRig } from './__mocks__/desktopControlRig'
+import { COMPUTER_PRELUDE_MARKER, HOOK_WATCH_MS, createDesktopControl, nativeDesktopControlConfirmation, type DesktopControl } from './desktopControl'
 import type { MachineOwner } from './machineOwner'
 
 const COMPUTER_BLOCK = 'computer:\n  enabled: true\n  display: all\n'
@@ -166,6 +166,35 @@ describe('confirming desktop control after the relaunch', () => {
     const { chat } = await idleChat(a.r)
     expect(await a.control.set(SENDER, chat, true)).toEqual({ phase: 'active' })
     expect(a.control.owner()).toMatchObject({ chatId: chat.id, phase: 'active' })
+  })
+})
+
+describe('confirming desktop control on OMP 19.4.4, whose /computer status only answers its usage', () => {
+  it('is active when /session info says computer use is enabled', async () => {
+    const a = instance()
+    a.r.env.FAKE_AGENT_OMP_SESSION_INFO = '1'
+    const { chat } = await idleChat(a.r)
+    expect(await a.control.set(SENDER, chat, true)).toEqual({ phase: 'active' })
+  })
+
+  it.each([
+    ['says disabled', 'Computer use: enabled', 'Computer use: disabled'],
+    ['has no computer line', 'Computer use: enabled\\n', ''],
+    ['only mentions it inside another line', 'Computer use: enabled', 'Title: Computer use: enabled']
+  ])('ends status-unconfirmed when /session info %s', async (_case, line, instead) => {
+    const a = instance({ rewrite: raw => raw.replace(line, instead) })
+    a.r.env.FAKE_AGENT_OMP_SESSION_INFO = '1'
+    const { chat } = await idleChat(a.r)
+    expect(await a.control.set(SENDER, chat, true)).toEqual({ phase: 'off', reason: 'status-unconfirmed' })
+    expect(a.control.owner()).toBeNull()
+  })
+
+  it('never asks /session info when /computer status answers disabled', async () => {
+    const a = instance({ rewrite: line => line.replace('Computer use: enabled', 'Computer use: disabled') })
+    const asked = vi.spyOn(a.r.sessions, 'ompRequest')
+    const { chat } = await idleChat(a.r)
+    expect(await a.control.set(SENDER, chat, true)).toEqual({ phase: 'off', reason: 'status-unconfirmed' })
+    expect(asked.mock.calls.map(([, type]) => type)).toEqual(['computer_status'])
   })
 })
 
@@ -371,14 +400,12 @@ describe('the machine owner exists only on Windows', () => {
     const r = agentChatRig('omp')
     cleanups.push(() => r.cleanup())
     const control = createDesktopControl({ platform: 'darwin', userData: r.userData, store: r.store, agentFor: r.deps.agentFor, sessions: r.sessions, machine,
-      overlay: fakeOverlay(), confirm: async () => true, push: () => {} })
+      overlay: fakeOverlay(), confirm: async () => true, startHelper: () => fakeDesktopHelper().helper, push: () => {} })
     expect(await codeOf(control.set(SENDER, r.newChat(), true))).toBe('unsupported')
     expect(machine.held).not.toHaveBeenCalled()
     expect(machine.acquire).not.toHaveBeenCalled()
   })
 })
-
-type KillRig = ReturnType<typeof desktopKillRig>
 
 /** Control active over the kill rig, with fake timers; `order` starts empty. */
 async function activeRig(): Promise<KillRig> {
@@ -388,21 +415,6 @@ async function activeRig(): Promise<KillRig> {
   k.order.length = 0
   return k
 }
-
-/** Each reason's trigger while control is active; `omp-exited` and `status-unconfirmed` have their own tests below. */
-const TRIGGERS: Array<[DesktopControlEndReason, (k: KillRig) => void]> = [
-  ['physical-esc', k => k.kill({ reason: 'physical-esc', atMs: 0 })],
-  ['heartbeat-lost', k => k.kill({ reason: 'heartbeat-lost', atMs: 0 })],
-  ['ping-lost', k => k.kill({ reason: 'ping-lost', atMs: 0 })],
-  ['hook-exited', k => k.kill({ reason: 'hook-exited', atMs: 0 })],
-  ['overlay-lost', k => k.lose()],
-  ['stop', k => { void k.control.set(SENDER, KILL_CHAT, false) }],
-  ['chat-stop', k => { void k.control.endDesktopControl('chat-stop', chat => chat.id === KILL_CHAT.id) }],
-  ['chat-delete', k => { void k.control.endDesktopControl('chat-delete', chat => chat.id === KILL_CHAT.id) }],
-  ['untrack', k => { void k.control.endDesktopControl('untrack', chat => chat.folder === KILL_CHAT.folder) }],
-  ['agent-removed', k => { void k.control.endDesktopControl('agent-removed', chat => chat.agent === KILL_CHAT.agent) }],
-  ['quit', k => { void k.control.dispose() }]
-]
 
 describe('the one kill of every path (D §6.3, DM-1160)', () => {
   afterEach(() => { vi.useRealTimers() })
@@ -415,7 +427,7 @@ describe('the one kill of every path (D §6.3, DM-1160)', () => {
     expect(k.machine.acquire).toHaveBeenCalledBefore(k.sessions.start)
   })
 
-  for (const [reason, fire] of TRIGGERS) it(`${reason}: one kill; the overlay closes with the force stop; all is released only after the exit`, async () => {
+  for (const [reason, fire] of KILL_TRIGGERS) it(`${reason}: one kill; the overlay closes with the force stop; all is released only after the exit`, async () => {
     const k = await activeRig()
     const decided = Date.now()
     fire(k)

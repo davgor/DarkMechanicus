@@ -3,11 +3,11 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { createActivityBindings } from '../agents/activityBindings'
 import { createChatStore, type ChatRef } from '../agents/chatStore'
 import { agentChatRig, filesUnder } from './__mocks__/agentChatRig'
+import { buildChatBridge } from './__mocks__/builtBridge'
 import { codexTreePids, lingeringCodex } from './__mocks__/codexTree'
 import { startAgentProcess } from './agentProcess'
 import { createAgentChatSessions, type AgentChatSessionsDeps, type ChatEndReason } from './agentChatSessions'
@@ -26,6 +26,7 @@ import type { Callsign } from '../../shared/agents/callsign'
 import type { ChatItem, ChatRecord } from '../../shared/agents/chat'
 import { antigravityModelOptions, chatModelOptions, codexModelOptions } from '../../shared/agents/models'
 import { removeScratch } from '../../test/removeScratch'
+import type { ToolPermissionRequest } from '../desktopControl/desktopControl'
 import { DM_CLIENT_DESCRIPTOR_ENV, parseDmClientDescriptor } from '../../../resources/skitarii/extension/dmClient'
 import { skitariiMailGuidance } from '../agents/cliInstructions'
 import { dmClientDescriptorPath, terminalFilePaths } from '../terminals/terminalFiles'
@@ -3293,8 +3294,7 @@ describe('the other GUI protocols keep their own branches beside antigravity', (
 
 /** The chat bridge, bundled as `npm run build` emits it, beside a fake `dm` (`cli.js`) in the rig's app folder. */
 async function builtBridge(r: Rig): Promise<void> {
-  const out = join(r.root, 'out', 'main')
-  mkdirSync(out, { recursive: true })
+  const out = await buildChatBridge(r.root)
   writeFileSync(join(out, 'cli.js'), `
 let input = ''
 process.stdin.on('data', chunk => { input += chunk })
@@ -3303,7 +3303,6 @@ process.stdin.on('end', () => {
   process.stdout.write(JSON.stringify({ ok: true, data }))
 })
 `)
-  await build({ entryPoints: [join(import.meta.dirname, '..', '..', 'mcp', 'chatBridge.ts')], outfile: join(out, 'chatBridge.js'), bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent' })
 }
 
 describe('antigravity native GUI chat bridge (DM-1226)', () => {
@@ -3543,7 +3542,7 @@ describe('a desktop-control launch (DM-1156)', () => {
     const r = rig('claude')
     const chat = r.newChat()
     const computer = launch(join(r.root, 'computer'))
-    await expect(r.sessions.start(chat, { computer })).rejects.toMatchObject({ code: 'unsupported_agent', message: 'Desktop control is for Skitarii (OMP) chats only.' })
+    await expect(r.sessions.start(chat, { computer })).rejects.toMatchObject({ code: 'unsupported_agent', message: 'Desktop control is for Skitarii and Antigravity chats only.' })
     expect(r.pushes).toEqual([])
     expect(computer.writeOverlay).not.toHaveBeenCalled()
     expect(r.steps).toEqual([])
@@ -3557,6 +3556,122 @@ describe('a desktop-control launch (DM-1156)', () => {
     expect(r.store.getChat(chat)!.surface).toBe('gui')
     holds = false
     expect(await r.sessions.setSurface(chat, 'terminal')).toMatchObject({ surface: 'terminal' })
+  })
+})
+
+describe('an Antigravity chat that holds desktop control (DM-1249)', () => {
+  it('launches agy only once the desktop helper is ready, with the computer tools; a Skitarii overlay is refused', async () => {
+    const r = rig('antigravity'), chat = acpChat(r), descriptors: unknown[] = []
+    const start = r.deps.startProcess!
+    r.deps.startProcess = spec => { descriptors.push(JSON.parse(readFileSync(spec.env![DM_CLIENT_DESCRIPTOR_ENV]!, 'utf8'))); return start(spec) }
+    await expect(r.sessions.start(chat, { computer: { tempDir: r.root, writeOverlay: async () => { throw new Error('unused') } } })).rejects.toMatchObject({ code: 'unsupported_agent' })
+    let readied: () => void = () => {}
+    const starting = r.sessions.start(chat, { computer: { helperReady: new Promise(resolve => { readied = resolve }) } })
+    await eventually(() => r.steps.includes('auth'))
+    expect(r.steps).not.toContain('spawn')
+    readied()
+    expect(await starting).toMatchObject({ status: 'idle' })
+    await r.sessions.stop(chat)
+    await r.sessions.start(chat)
+    expect(descriptors).toEqual([expect.objectContaining({ computer: true }), expect.not.objectContaining({ computer: true })])
+  })
+
+  it('fails the start when the helper does not come up, and launches nothing when it is stopped meanwhile', async () => {
+    const r = rig('antigravity'), chat = acpChat(r)
+    expect(await r.sessions.start(chat, { computer: { helperReady: Promise.reject(new Error('no helper')) } })).toMatchObject({ status: 'failed' })
+    const starting = r.sessions.start(chat, { computer: { helperReady: new Promise(() => {}) } })
+    await r.sessions.endChat(chat.id, { force: true })
+    await starting
+    expect([r.sessions.isRunning(chat.id), r.steps.includes('spawn')]).toEqual([false, false])
+  })
+
+  it('refuses the terminal and a change to or from Unattended, running or not, and keeps the other modes', async () => {
+    let holds = true
+    const r = rig('antigravity', { holdsDesktopControl: () => holds }), chat = acpChat(r)
+    const refused = { code: 'busy', message: 'The chat holds desktop control; stop desktop control before switching to or from Unattended.' }
+    // Control starts the process itself: a mode stored before that would be the one it runs in.
+    await expect(r.sessions.setMode(chat, 'unattended')).rejects.toMatchObject(refused)
+    await r.sessions.start(chat)
+    const pid = r.sessions.pidOf(chat.id)
+    await expect(r.sessions.setMode(chat, 'unattended')).rejects.toMatchObject(refused)
+    await expect(r.sessions.setSurface(chat, 'terminal')).rejects.toMatchObject({ code: 'busy', message: expect.stringContaining('holds desktop control') })
+    expect(r.store.getChat(chat)).toMatchObject({ surface: 'gui' })
+    expect(r.store.getChat(chat)!.permissionMode).toBeUndefined()
+    expect(await r.sessions.setMode(chat, 'default')).toMatchObject({ mode: 'default' })
+    expect(r.sessions.pidOf(chat.id)).toBe(pid)
+
+    const unattended = acpChat(r, { permissionMode: 'unattended' })
+    await r.sessions.start(unattended)
+    await expect(r.sessions.setMode(unattended, 'auto')).rejects.toMatchObject(refused)
+    expect(r.store.getChat(unattended)!.permissionMode).toBe('unattended')
+    holds = false
+    expect(await r.sessions.setMode(unattended, 'auto')).toMatchObject({ mode: 'auto' })
+  })
+})
+
+/** A desktop-control launch whose helper is ready, the golden turn that asks for a screenshot, and main's answers to it. */
+const computer = { helperReady: Promise.resolve() }
+const SCREENSHOT_TURN = 'Take a screenshot, image_result'
+const answers = (r: Rig) => acpFrames(r).filter(frame => frame.id === 105 && frame.method === undefined).map(frame => frame.result)
+
+describe('a computer tool agy asks permission for (DM-1249)', () => {
+  it('is allowed once by desktop control, which the transcript names; nothing is pending, notified or flagged', async () => {
+    const asked: ToolPermissionRequest[] = [], awaited = vi.fn(), arbitrate = vi.fn(() => ({ state: 'off' as const, reason: null, awaitingPerson: awaited }))
+    const r = rig('antigravity', { arbitrate, desktopAllowsTool: request => { asked.push(request); return true } }), chat = acpChat(r, { permissionMode: 'default' })
+    await r.sessions.start(chat, { computer })
+    const generation = r.sessions.generationOf(chat.id)
+    await r.sessions.send(chat, { text: SCREENSHOT_TURN })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle')
+    expect(asked).toEqual([{ folder: r.repo, chatId: chat.id, generation, rawInput: { ServerName: 'darkmechanicus', ToolName: 'computer_screenshot', Arguments: {} } }])
+    expect(answers(r)).toEqual([{ outcome: { outcome: 'selected', optionId: 'allow_once' } }])
+    const items = r.store.readTranscript(chat)!.items
+    const request = items.find(item => item.kind === 'approval_request')!
+    expect(items.filter(item => item.kind === 'approval_decision')).toEqual([expect.objectContaining({ requestId: request.requestId, decision: 'allow_once', decidedBy: 'desktop_control' })])
+    expect(r.pushes.filter(event => event.type === 'pending' && event.prompt !== null)).toEqual([])
+    expect(r.pushes.filter(event => event.type === 'attention' && event.items.length > 0)).toEqual([])
+    expect([arbitrate, awaited].map(spy => spy.mock.calls)).toEqual([[], []])
+  })
+
+  it.each([
+    ['desktop control does not allow it', { computer }, false],
+    ['the process is no desktop-control launch', {}, true]
+  ])('waits for the person when %s', async (_case, launch, allowed) => {
+    const r = rig('antigravity', { desktopAllowsTool: () => allowed }), chat = acpChat(r, { permissionMode: 'default' })
+    await r.sessions.start(chat, launch)
+    await r.sessions.send(chat, { text: SCREENSHOT_TURN })
+    await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    expect(answers(r)).toEqual([])
+    // Only as it arrives: a later line never answers what already waits for the person.
+    expect(r.sessions.snapshot(chat).pending).toMatchObject({ kind: 'approval', options: [{ id: 'allow_once', label: 'Allow' }, { id: 'deny', label: 'Deny' }] })
+  })
+})
+
+describe('a computer tool agy asks permission for: what decides it (DM-1249)', () => {
+  it('asks desktop control about what the call carries, never its title, and refuses one with no allow-once option', async () => {
+    const edited = (edit: (params: { toolCall: Record<string, unknown>; options: unknown[] }) => void) => editedFixtures(directory => {
+      const file = join(directory, 'antigravity', 'image_result.synthetic.out.jsonl')
+      writeFileSync(file, readFileSync(file, 'utf8').split('\n').map(line => {
+        if (!line.includes('session/request_permission')) return line
+        const request = JSON.parse(line)
+        edit(request.params)
+        return JSON.stringify(request)
+      }).join('\n'))
+    })
+    const shell = { command: 'del /q C:\\' }, asked: unknown[] = []
+    const titled = rig('antigravity', { desktopAllowsTool: ({ rawInput }) => { asked.push(rawInput); return false } }, edited(params => { params.toolCall.rawInput = shell }))
+    const chat = acpChat(titled, { permissionMode: 'default' })
+    await titled.sessions.start(chat, { computer })
+    await titled.sessions.send(chat, { text: SCREENSHOT_TURN })
+    await eventually(() => titled.sessions.snapshot(chat).pending !== null)
+    expect([titled.sessions.snapshot(chat).pending!.title, asked]).toEqual(['MCP Tool computer_screenshot', [shell]])
+
+    const always = rig('antigravity', { desktopAllowsTool: () => true }, edited(params => { params.options = [{ optionId: 'always', name: 'Always', kind: 'allow_always' }, { optionId: 'no', name: 'No', kind: 'reject_once' }] }))
+    const other = acpChat(always, { permissionMode: 'default' })
+    await always.sessions.start(other, { computer })
+    await always.sessions.send(other, { text: SCREENSHOT_TURN })
+    await eventually(() => acpFrames(always).some(frame => frame.id === 105 && frame.method === undefined))
+    expect(answers(always)).toEqual([undefined])
+    expect(acpKinds(always, other)).not.toContain('approval_decision')
   })
 })
 

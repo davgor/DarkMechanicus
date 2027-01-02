@@ -26,6 +26,7 @@ import { readCultRules } from '../cults/cultRules'
 import { ompSessionId, writeOmpFiles, type OmpFiles } from '../terminals/ompSession'
 import type { AntigravityMcp } from '../desktop/antigravityMcp'
 import { type ManifestChat, writeHostSessions } from './hostSessions'
+import type { ToolPermissionRequest } from '../desktopControl/desktopControl'
 import { hostSessionsKindOf, launchHasMailbox, removeDmClientDescriptor, writeLaunchDmClient, writeTerminalFiles, type TerminalFiles } from '../terminals/terminalFiles'
 import type { TerminalSessionsDeps } from '../terminals/terminalSessions'
 import { agentChatLaunch, type AgentChatLaunchSpec } from './agentChatLaunch'
@@ -82,8 +83,13 @@ export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
   chatImages: Pick<ChatImages, 'put' | 'putToolImage' | 'read' | 'path'>
   /** Dark Mechanicus's version, as a Codex launch names its client in `initialize`. */
   appVersion: string
-  /** True while the chat holds desktop control (`desktopControl.ts`): a switch to the terminal is refused then. */
+  /**
+   * True while the chat holds desktop control (`desktopControl.ts`): a switch to the terminal, a move to another host and
+   * a change to or from Unattended are refused then.
+   */
   holdsDesktopControl?: (chatId: string) => boolean
+  /** Whether desktop control already allows a tool call agy asks permission for (`DesktopControl.allowsTool`). */
+  desktopAllowsTool?: (request: ToolPermissionRequest) => boolean
   /**
    * Desktop control's one kill (`desktopControl.ts`) when `selects` picks the controlling chat; resolves once control
    * is off. Each stop, delete, untrack, agent removal and quit calls it before anything else stops the chat's process.
@@ -95,13 +101,19 @@ export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
 export type ChatEndReason = 'chat-stop' | 'chat-delete' | 'untrack' | 'agent-removed' | 'quit'
 
 /**
- * A desktop-control launch, built only by `desktopControl.ts`: `writeOverlay` writes the chat's OMP files with the
- * computer-use overlay (and makes `tempDir`), and the launch's `TEMP`/`TMP` name `tempDir`. Every other start writes
- * the default overlay, so a later launch of the same chat comes back with computer use off.
+ * A desktop-control launch, built only by `desktopControl.ts`. Skitarii: `writeOverlay` writes the chat's OMP files with
+ * the computer-use overlay (and makes `tempDir`), and the launch's `TEMP`/`TMP` name `tempDir`. Antigravity: agy starts
+ * once the desktop helper is ready, with the computer tools on its chat bridge. Every other start has neither, so a later
+ * launch of the same chat comes back with computer use off.
  */
-export interface ComputerLaunch {
+export type ComputerLaunch = OmpComputerLaunch | { helperReady: Promise<void> }
+interface OmpComputerLaunch {
   writeOverlay(role: ChatRecord['role']): Promise<OmpFiles>
   tempDir: string
+}
+/** The chat's OMP computer launch; undefined for any other launch. */
+function ompComputer(computer: ComputerLaunch | undefined): OmpComputerLaunch | undefined {
+  return computer !== undefined && 'tempDir' in computer ? computer : undefined
 }
 
 /**
@@ -120,8 +132,8 @@ export type CheckModelChoice = (agent: AgentId, choice: ModelChoice) => Promise<
 interface DesktopControlEnd { folder: string | null; chatId: string; reason: string | null }
 export interface AgentChatSessions {
   /**
-   * `computer`: a desktop-control launch of a Skitarii chat (`ComputerLaunch`), refused `busy` while the chat's process
-   * runs or starts, so the computer overlay never stands in for a launch already under way.
+   * `computer`: a desktop-control launch (`ComputerLaunch`), refused `busy` while the chat's process runs or starts, so
+   * it never stands in for a launch already under way.
    */
   start(ref: ChatRef, options?: { firstMessage?: string; computer?: ComputerLaunch }): Promise<StartResult>
   /**
@@ -157,7 +169,7 @@ export interface AgentChatSessions {
    * Asks the chat's live OMP process `type` over its RPC stdin and resolves with the reply's `data` (rejecting on a
    * failed reply, exit, stop or `OMP_REQUEST_TIMEOUT_MS`). Null when the chat has no live, initialized OMP process.
    */
-  ompRequest(ref: ChatRef, type: 'get_available_models' | 'get_state' | 'computer_status'): Promise<unknown> | null
+  ompRequest(ref: ChatRef, type: 'get_available_models' | 'get_state' | 'computer_status' | 'session_info'): Promise<unknown> | null
   /**
    * Lists the chat's live Codex models (`model/list`, every page) and resolves with Codex's raw `Model` objects
    * (rejecting on a refusal, exit, stop or `OMP_REQUEST_TIMEOUT_MS`). Null when the chat has no live, ready Codex thread.
@@ -299,7 +311,7 @@ interface Entry {
   /** An Antigravity launch whose agy already serves the bridge from its global entry. */
   globalBridge?: boolean
   release?: () => void
-  /** This launch writes the computer-use overlay (`ComputerLaunch`); unset for every other launch. */
+  /** This launch has desktop control (`ComputerLaunch`); unset for every other launch. */
   computer?: ComputerLaunch
   cancelled: boolean
   cancel(): void
@@ -837,7 +849,7 @@ class SessionManager {
     const entry = this.entries.get(this.chatFor(ref).id)
     return this.acpLive(entry) ? entry.acp.catalog : null
   }
-  ompRequest(ref: ChatRef, type: 'get_available_models' | 'get_state' | 'computer_status'): Promise<unknown> | null {
+  ompRequest(ref: ChatRef, type: 'get_available_models' | 'get_state' | 'computer_status' | 'session_info'): Promise<unknown> | null {
     const entry = this.entries.get(this.chatFor(ref).id)
     return this.ompLive(entry) ? this.request(entry, { type, id: randomUUID() }) : null
   }
@@ -963,10 +975,17 @@ class SessionManager {
     this.deps.store.appendItems(updated, [item])
     this.deps.push(mask({ type: 'item', folder: updated.folder, chatId: updated.id, item }))
   }
+  /** To or from Unattended restarts agy, which would end desktop control; one being started would run in the other mode. */
+  private assertModeKeepsControl(chat: ChatRecord, mode: ChatPermissionMode): void {
+    const from = chat.permissionMode ?? 'auto'
+    if (from === mode || (from !== 'unattended' && mode !== 'unattended') || this.deps.holdsDesktopControl?.(chat.id) !== true) return
+    throw new DomainError('busy', 'The chat holds desktop control; stop desktop control before switching to or from Unattended.')
+  }
   async setMode(ref: ChatRef, mode: ChatPermissionMode): Promise<AgentChatSnapshot> {
     const chat = this.chatFor(ref)
     if (this.deps.agentFor(chat.agent)?.kind !== 'antigravity') throw new DomainError('unsupported_agent', 'Only an Antigravity chat has a permission mode to switch.')
     if (this.modeSwitches.has(chat.id)) throw new DomainError('busy', 'The chat is already switching its mode.')
+    this.assertModeKeepsControl(chat, mode)
     this.modeSwitches.add(chat.id)
     try {
       this.assertOpen(chat)
@@ -1030,8 +1049,8 @@ class SessionManager {
     this.moves.add(chat.id)
     try {
       const to = await this.moveTarget(chat, host, target, checkModel)
-      // What the move does not hold off (the chat's terminal) may have started meanwhile.
-      const changed = this.idleRefusal(this.chatFor(ref))
+      // What the move does not hold off (the chat's terminal, its desktop control) may have started meanwhile.
+      const current = this.chatFor(ref), changed = this.controlRefusal(current) ?? this.idleRefusal(current)
       if (changed !== null) throw changed
       await this.move(ref, to)
     } finally {
@@ -1052,13 +1071,18 @@ class SessionManager {
     const kind = this.deps.agentFor(chat.agent)?.kind
     if (kind !== 'omp' && kind !== 'antigravity') return new DomainError('unsupported_agent', 'Only a Skitarii or Antigravity chat moves to another host.')
     if (chat.surface !== 'gui') return new DomainError('unsupported', 'A chat moves to another host only from the GUI: switch it back from the terminal first.')
-    return placeRefusal(chat) ?? this.switchRefusal(chat) ?? this.idleRefusal(chat)
+    return placeRefusal(chat) ?? this.switchRefusal(chat) ?? this.controlRefusal(chat) ?? this.idleRefusal(chat)
   }
   /** Another move, or a surface, model or mode switch, under way. */
   private switchRefusal(chat: ChatRecord): DomainError | null {
     if (this.moves.has(chat.id)) return new DomainError('busy', 'The chat is moving to another host.')
     const switching = [this.switching, this.confirming, this.modelSwitches, this.modeSwitches].some(held => held.has(chat.id))
     return switching ? new DomainError('busy', 'The chat is switching its surface, model or mode.') : null
+  }
+  /** The move would stop the process that controls the desktop. */
+  private controlRefusal(chat: ChatRecord): DomainError | null {
+    return this.deps.holdsDesktopControl?.(chat.id) === true
+      ? new DomainError('busy', 'The chat holds desktop control; stop desktop control before moving it to another host.') : null
   }
   /** The chat's own work: its terminal, a start, queued messages, a pending prompt or a running turn. */
   private idleRefusal(chat: ChatRecord): DomainError | null {
@@ -1364,6 +1388,7 @@ class SessionManager {
     entry.acp = result.state
     this.write(entry, result.lines)
     for (const event of result.events) this.emit(entry, event)
+    if (entry.computer !== undefined) this.allowComputerTools(entry, result.events)
     entry.prompts?.update(this.stampedPrompts(entry))
     for (const claim of result.internalEvents) this.claim(entry, claim)
     this.storeToolImages(entry, result.blobs.map(blob => ({ itemId: blob.itemId, bytes: Buffer.from(blob.base64, 'base64') })))
@@ -1373,6 +1398,26 @@ class SessionManager {
     if (signedOut) this.acpSignedOut(entry, signedOut.detail, wasReady)
     else if (entry.acp.ready) this.acpReady(entry, wasReady)
     else this.acpStartFailed(entry, result.events.find(isStatus('failed'))?.detail)
+  }
+  /**
+   * Answers each request that just arrived and that desktop control already allows (`DesktopControl.allowsTool`), before it
+   * is published as pending: the person sees only its record, which names desktop control as what decided it.
+   */
+  private allowComputerTools(entry: Entry, arrived: readonly OmpEvent[]): void {
+    const { chat, generation } = entry
+    for (const event of arrived) {
+      if (event.type !== 'item' || event.item.kind !== 'approval_request') continue
+      const promptId = event.item.requestId, rawInput = entry.acp.pending.get(promptId)?.rawInput
+      if (this.deps.desktopAllowsTool?.({ folder: chat.folder, chatId: chat.id, generation, rawInput }) === true) this.allowForDesktopControl(entry, promptId)
+    }
+  }
+  private allowForDesktopControl(entry: Entry, promptId: string): void {
+    const encoded = encodeAcpCommand({ type: 'answer', promptId, optionId: 'allow_once' }, entry.acp, this.now())
+    this.write(entry, encoded.lines)
+    entry.acp = encoded.state
+    for (const event of encoded.events) {
+      this.emit(entry, event.type === 'item' && event.item.kind === 'approval_decision' ? { ...event, item: { ...event.item, decidedBy: 'desktop_control' } } : event)
+    }
   }
   private acpReady(entry: Entry, wasReady: boolean): void {
     const { sessionId } = entry.acp
@@ -1542,7 +1587,8 @@ class SessionManager {
   }
   /** Only a desktop-control launch writes the computer-use overlay; every other start rewrites the default one. */
   private ompOverlay({ chat, computer }: Entry): Promise<OmpFiles> {
-    return computer ? computer.writeOverlay(chat.role) : writeOmpFiles(this.deps.userData, chat.id, { fresh: false, role: chat.role })
+    const omp = ompComputer(computer)
+    return omp ? omp.writeOverlay(chat.role) : writeOmpFiles(this.deps.userData, chat.id, { fresh: false, role: chat.role })
   }
   private async issue(entry: Entry, agent: AgentView, cwd: string, reach: ReachTarget[] | undefined) {
     const { chat } = entry, { deps } = this
@@ -1575,7 +1621,8 @@ class SessionManager {
       userData: deps.userData, platform: deps.platform, kind: entry.protocol, chatId: chat.id, chatFolder: chat.folder, folder: input.cwd,
       generation: input.generation, cli: input.issued.cli, endpointId: input.issued.endpointId, reach: input.reach,
       ...(chat.cultRole === undefined ? {} : { cultRole: chat.cultRole }),
-      ...(chat.parentChatId === undefined ? {} : { parentChatId: chat.parentChatId })
+      ...(chat.parentChatId === undefined ? {} : { parentChatId: chat.parentChatId }),
+      ...(entry.computer === undefined ? {} : { computer: true })
     }).then(async path => {
       if (path !== null && (entry.cancelled || this.closing)) { await removeDmClientDescriptor(path); throw new Error('The chat start was cancelled.') }
       if (path !== null) entry.dmClient = path
@@ -1597,8 +1644,8 @@ class SessionManager {
     return agentChatLaunch({ chat: { ...chat, sessionId: found ?? chat.sessionId, sessionStarted, kickoffSent: chat.kickoffSent === true },
       agent, folder, grant, paths, platform: deps.platform, env: deps.env,
       newSessionId: deps.newSessionId ?? randomUUID, kickoff: firstMessage ?? null, reach, ...(repairCheckout === undefined ? {} : { repairCheckout }), ...(entry.globalBridge === true ? { globalBridge: true as const } : {}),
-      // Only a desktop-control launch has one: its TEMP and TMP name the computer folder its overlay writer made.
-      computer: entry.computer })
+      // Only an OMP desktop-control launch has one: its TEMP and TMP name the computer folder its overlay writer made.
+      computer: ompComputer(entry.computer) })
   }
   /**
    * Whether the launch resumes: OMP when its session directory holds a session; Codex and Antigravity once a session id
@@ -1702,6 +1749,11 @@ class SessionManager {
       folder: chat.folder, chatId: chat.id, generation, runId: chat.runId, cardId: chat.cardId
     })))
   }
+  /** What acts on the desktop runs before the agent that asks it to; a stop ends the wait. */
+  private async helperReady(entry: Entry): Promise<void> {
+    if (entry.computer !== undefined && 'helperReady' in entry.computer) await this.step(entry, entry.computer.helperReady)
+    this.assertCurrent(entry)
+  }
   private async runStart(entry: Entry, firstMessage?: string): Promise<StartResult> {
     const { chat } = entry, { deps } = this
     const found = deps.agentFor(chat.agent)
@@ -1729,6 +1781,7 @@ class SessionManager {
     // A repair chat runs in the code checkout its guard answers; its grant, files and descriptor stay on its folder.
     const repairCheckout = await this.repairCheckout(entry)
     this.assertCurrent(entry)
+    await this.helperReady(entry)
     // The launch generation, minted before any file: its descriptor and every grant binding name it.
     const generation = entry.generation = randomUUID()
     const files = await this.startFiles(entry, folder, reach, repairCheckout)
@@ -1767,10 +1820,12 @@ class SessionManager {
       try { listener(chatId) } catch { /* A listener's failure is its own. */ }
     }
   }
-  /** A desktop-control launch is a Skitarii chat's own fresh launch: never one already starting or running. */
+  /** A desktop-control launch is the chat's own fresh launch on its own host: never one already starting or running. */
   private assertComputerLaunch(chat: ChatRecord, computer: ComputerLaunch | undefined, reserved: Entry | undefined, previous: Entry | undefined): void {
     if (computer === undefined) return
-    if (this.deps.agentFor(chat.agent)?.kind !== 'omp') throw new DomainError('unsupported_agent', 'Desktop control is for Skitarii (OMP) chats only.')
+    if (this.deps.agentFor(chat.agent)?.kind !== ('tempDir' in computer ? 'omp' : 'antigravity')) {
+      throw new DomainError('unsupported_agent', 'Desktop control is for Skitarii and Antigravity chats only.')
+    }
     if (reserved !== undefined || (previous?.process !== undefined && !previous.ending && !previous.cancelled)) {
       throw new DomainError('busy', 'The chat is already starting or running.')
     }

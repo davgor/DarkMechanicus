@@ -285,7 +285,8 @@ export const chatItemSchema = z.discriminatedUnion('kind', [
     kind: z.literal('approval_decision'),
     requestId: z.string().min(1),
     decision: z.enum(APPROVAL_OUTCOMES),
-    decidedBy: z.enum(['person', 'magos']).optional(),
+    /** `desktop_control`: a computer tool of the chat that controls the desktop, which the person allowed by turning it on. */
+    decidedBy: z.enum(['person', 'magos', 'desktop_control']).optional(),
     reason: z.string().max(500).optional(),
     /** True when an earlier Allow for this chat answered it without asking. */
     automatic: z.boolean().optional()

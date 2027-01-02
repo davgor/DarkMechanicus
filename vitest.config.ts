@@ -81,10 +81,11 @@ const FORGE_RECOVERY = [
 // files load the filesystem in parallel, which put the test past its 15 s timeout. It runs alone, after the others.
 const MAIL_POLL_LOAD = ['src/core/commands/agentMail.test.ts']
 // The real hook helper takes the session's one desktop-control mutex (`Local\DarkMechanicus.DesktopControl`), so two of
-// these files running at once would refuse each other's helpers, and the desktop helper's test needs its window to stay
+// these files running at once would refuse each other's helpers, and the desktop helper's tests need their window to stay
 // in front. They run one at a time, after the others.
 const DESKTOP_MUTEX = [
-  'src/main/desktopControl/escHook.real.test.ts', 'src/main/desktopControl/machineOwner.real.test.ts', 'src/main/desktopControl/desktopHelper.real.test.ts'
+  'src/main/desktopControl/escHook.real.test.ts', 'src/main/desktopControl/machineOwner.real.test.ts', 'src/main/desktopControl/desktopHelper.real.test.ts',
+  'src/main/desktopControl/desktopControl.real.test.ts'
 ]
 
 export default defineConfig({

@@ -673,10 +673,21 @@ function computerConfig(path) {
   return { enabled: value('enabled') === 'true', display: value('display') ?? 'active' }
 }
 
-/** OMP's `/computer status` line for this run's overlay. */
-function computerStatus() {
-  const state = computerUse.enabled ? 'enabled · prelude: active' : 'disabled · prelude: inactive'
-  return `Computer use: ${state} · configured: display=${computerUse.display}, maxWidth=3840, maxHeight=2400, backgroundFallback=takeover`
+/**
+ * What OMP prints for `/computer status` and `/session info` with this run's overlay; any other text is no command of
+ * its own. 18.20.2 answers the status in one line; with FAKE_AGENT_OMP_SESSION_INFO=1 it answers as 19.4.4 does, its
+ * usage there and the state in `/session info` (docs/reports/antigravity-desktop-backend/k1-omp-zero-model.json).
+ */
+function slashCommandOutput(text) {
+  const { enabled, display } = computerUse, state = enabled ? 'enabled' : 'disabled', prelude = enabled ? 'active' : 'inactive'
+  const inSessionInfo = process.env.FAKE_AGENT_OMP_SESSION_INFO === '1'
+  if (text === '/computer status') {
+    return inSessionInfo ? 'Usage: /computer [on|off]\nCheck status with /session info.'
+      : `Computer use: ${state} · prelude: ${prelude} · configured: display=${display}, maxWidth=3840, maxHeight=2400, backgroundFallback=takeover`
+  }
+  if (text !== '/session info') return undefined
+  const computer = `\nComputer use: ${state}\nComputer prelude: ${prelude}\nComputer settings: display=${display}, maxWidth=3840, maxHeight=2400, takeover=fallback`
+  return `Session: fake\nTitle: undefined\nFast tier: off\nSlow mode: off${inSessionInfo ? computer : ''}`
 }
 
 /** A `[computer]` or `[computer title=<t>]` keyword as the fixture title it drives, or null. A value is one word or a double-quoted string. */
@@ -1037,12 +1048,13 @@ class ProtocolReplay {
     return true
   }
 
-  /** OMP's own requests: a subagent's transcript tail, the session controls, the model catalog and `/computer status`. */
+  /** OMP's own requests: a subagent's transcript tail, the session controls, the model catalog, `/computer status` and `/session info`. */
   query(message) {
     if (message.type === 'get_subagent_messages') { this.tail(message); return true }
-    if (message.type === 'prompt' && typeof message.message === 'string' && message.message.trim() === '/computer status') {
+    const printed = message.type === 'prompt' && typeof message.message === 'string' ? slashCommandOutput(message.message.trim()) : undefined
+    if (printed !== undefined) {
       // A slash command OMP answers itself: its output, then the prompt's acknowledgement, and no agent turn.
-      emit({ type: 'command_output', text: computerStatus() })
+      emit({ type: 'command_output', text: printed })
       emit({ id: message.id, type: 'response', command: 'prompt', success: true, data: { agentInvoked: false } })
       return true
     }

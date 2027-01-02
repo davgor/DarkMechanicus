@@ -1,7 +1,7 @@
 /**
- * The desktop-control active signal (design D §5.1): while a Skitarii chat controls the desktop, one transparent,
- * frameless, click-through, non-focusable window per display draws a light red border and the note "A Skitarii agent
- * is controlling the desktop" at the top centre.
+ * The desktop-control active signal (design D §5.1): while a chat controls the desktop, one transparent,
+ * frameless, click-through, non-focusable window per display draws a light red border and, at the top centre, a note
+ * naming the agent's host (`OVERLAY_NOTES`).
  *
  * The window options are exactly the probed ones (`scripts/spike/desktop/overlay/overlay.electron.cjs:69-75`), created
  * in DM's own main process so that a kill closes them with a direct call and a crash takes them down with the process.
@@ -12,6 +12,7 @@
  * its display's bounds calls `onLost` (once), which the kill wires to `overlay-lost`.
  */
 import { BrowserWindow, screen, type BrowserWindowConstructorOptions, type Rectangle } from 'electron'
+import type { DesktopControlHost } from './desktopControl'
 
 /**
  * Whether the overlay is excluded from screen capture (`WDA_EXCLUDEFROMCAPTURE`). The person's GO-time choice is off:
@@ -19,8 +20,11 @@ import { BrowserWindow, screen, type BrowserWindowConstructorOptions, type Recta
  */
 export const OVERLAY_CONTENT_PROTECTION = false
 
-/** The note, in the person's exact words (GO-time choice 1: no Esc hint). */
-export const OVERLAY_NOTE = 'A Skitarii agent is controlling the desktop'
+/** The note by the controlling chat's host, in the person's exact words (GO-time choice 1: no Esc hint). */
+export const OVERLAY_NOTES: Readonly<Record<DesktopControlHost, string>> = {
+  omp: 'A Skitarii agent is controlling the desktop',
+  antigravity: 'An Antigravity agent is controlling the desktop'
+}
 
 /** How often the overlay re-asserts its stacking and checks itself. */
 export const OVERLAY_TICK_MS = 500
@@ -28,7 +32,7 @@ export const OVERLAY_TICK_MS = 500
 const BORDER = 'rgba(255,64,64,0.85)'
 
 /** A static, script-free page under a CSP that loads nothing: the 4 px border and the top-centre note. */
-export const OVERLAY_PAGE = [
+export const overlayPage = (host: DesktopControlHost): string => [
   '<!doctype html><html><head><meta charset="utf-8">',
   `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`,
   '<style>',
@@ -37,11 +41,9 @@ export const OVERLAY_PAGE = [
   `#note{position:fixed;top:4px;left:50%;transform:translateX(-50%);background:${BORDER};color:#fff;`,
   "font:600 13px 'Segoe UI',sans-serif;padding:3px 12px;border-radius:0 0 8px 8px;white-space:nowrap}",
   '</style></head><body><div id="frame"></div>',
-  `<div id="note">${OVERLAY_NOTE}</div>`,
+  `<div id="note">${OVERLAY_NOTES[host]}</div>`,
   '</body></html>'
 ].join('')
-
-const OVERLAY_URL = `data:text/html;charset=utf-8,${encodeURIComponent(OVERLAY_PAGE)}`
 
 /** The pinned construction options of one overlay window at a display's bounds. */
 export function overlayWindowOptions(bounds: Rectangle): BrowserWindowConstructorOptions {
@@ -145,13 +147,15 @@ export class DesktopOverlay {
   private timer: unknown
   private unsubscribe: (() => void) | undefined
   private lost: (() => void) | undefined
+  private url = ''
 
   constructor(private readonly deps: OverlayDeps = electronDeps) {}
 
-  /** Shows the border on every display, if it is not shown already. `onLost` is called at most once per open. */
-  open(onLost: () => void): void {
+  /** Shows the border with `host`'s note on every display, if it is not shown already. `onLost` is called at most once per open. */
+  open(onLost: () => void, host: DesktopControlHost): void {
     if (this.timer !== undefined) return
     this.lost = onLost
+    this.url = `data:text/html;charset=utf-8,${encodeURIComponent(overlayPage(host))}`
     this.build()
     this.unsubscribe = this.deps.screen.onChange(() => this.build())
     this.timer = this.deps.setInterval(() => this.tick(), OVERLAY_TICK_MS)
@@ -185,7 +189,7 @@ export class DesktopOverlay {
     win.setAlwaysOnTop(true, 'screen-saver')
     win.setContentProtection(OVERLAY_CONTENT_PROTECTION)
     // A page that fails to load draws no border; a window replaced by a rebuild or closed is not a failure.
-    win.loadURL(OVERLAY_URL).catch(() => {
+    win.loadURL(this.url).catch(() => {
       if (this.shown.some((entry) => entry.win === win) && !win.isDestroyed()) this.reportLost()
     })
     win.setBounds(display.bounds)

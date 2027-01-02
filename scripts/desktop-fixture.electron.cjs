@@ -5,8 +5,8 @@
  * only this window: the fake OMP computer-use persona (`src/main/agentChat/__fixtures__/fakeAgentCli.mjs`, `[computer]`)
  * clicks it, types into it and presses Escape after a foreground check that names its `--title`. It shows one small
  * always-on-top window with a "Probe button" and a "Probe input" text box, and records what reaches it: button
- * clicks, the input's text, every keydown (Escape included, with `isTrusted`), the wheel's total and the last drag (in
- * page pixels). Each change is written to `--state`
+ * clicks, the input's text, every keydown (Escape included, with `isTrusted`), the wheel's total, every mouse button
+ * going down or up and the last drag (in page pixels). Each change is written to `--state`
  * as JSON and printed as one `{"fixture":...}` line on stdout, together with the window's bounds in DIPs and in
  * physical screen pixels, so a test can check that its coordinates fall inside the window. Imported by no product
  * code. It sends no input of its own.
@@ -18,7 +18,7 @@ const arg = (name) => process.argv.find((value) => value.startsWith(`--${name}=`
 const STATE = arg('state')
 const TITLE = arg('title') ?? 'DM desktop fixture'
 const MODE = arg('mode') ?? 'normal'
-const state = { title: TITLE, ready: false, clicks: 0, text: '', keys: [], wheel: { x: 0, y: 0 }, drag: null, bounds: null, hwnd: null, pid: process.pid }
+const state = { title: TITLE, ready: false, clicks: 0, text: '', keys: [], wheel: { x: 0, y: 0 }, drag: null, mouse: [], bounds: null, hwnd: null, pid: process.pid }
 
 app.setPath('userData', arg('profile'))
 app.on('window-all-closed', () => app.quit())
@@ -44,9 +44,10 @@ input.addEventListener('input', () => { show(); ipcRenderer.send('fx', { text: i
 document.addEventListener('keydown', (event) => { keys.push(event.key); show(); ipcRenderer.send('fx', { key: { key: event.key, trusted: event.isTrusted, at: Date.now() } }) }, true)
 const wheel = { x: 0, y: 0 }; let pressed = null
 document.addEventListener('wheel', (event) => { wheel.x += event.deltaX; wheel.y += event.deltaY; ipcRenderer.send('fx', { wheel }) })
-document.addEventListener('mousedown', (event) => { pressed = { x: event.clientX, y: event.clientY } })
+document.addEventListener('mousedown', (event) => { pressed = { x: event.clientX, y: event.clientY }; ipcRenderer.send('fx', { mouse: { type: 'down', button: event.button } }) })
 document.addEventListener('mouseup', (event) => {
   const to = { x: event.clientX, y: event.clientY }
+  ipcRenderer.send('fx', { mouse: { type: 'up', button: event.button } })
   if (pressed && (to.x !== pressed.x || to.y !== pressed.y)) ipcRenderer.send('fx', { drag: { from: pressed, to } })
   pressed = null
 })
@@ -108,6 +109,7 @@ ipcMain.on('fx', (_event, change) => {
   if (change.key) state.keys.push(change.key)
   if (change.wheel) state.wheel = change.wheel
   if (change.drag) state.drag = change.drag
+  if (change.mouse) state.mouse.push(change.mouse)
   publish()
 })
 

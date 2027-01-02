@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { DM_CLIENT_DESCRIPTOR_ENV } from '../../../resources/skitarii/extension/dmClient'
 import { removeScratch } from '../../test/removeScratch'
 import { SENDER, desktopControlRig } from '../desktopControl/__mocks__/desktopControlRig'
 import { ompFilePaths } from '../terminals/ompSession'
@@ -64,6 +65,41 @@ describe('restart resume of a Magos that held desktop control (DM-1156)', () => 
     expect(after.control.phaseOf(chat.id)).toBe('off')
     expect(after.hooks).toEqual([])
   })
+})
+
+describe('restart resume of an Antigravity chat that held desktop control (DM-1249)', () => {
+  it.each([['a Magos', { runId: 'rn_restart' }], ['a tooling repair chat', { repairIncidentId: 'ti_repair', cardId: 'kc_repair' }]])(
+    'relaunches %s on its same session with no computer tools and no owner', async (_case, fields) => {
+      const r = agentChatRig('antigravity')
+      cleanups.push(() => r.cleanup())
+      r.deps.assertRecoveryLaunch = async () => r.repo
+      const flags: boolean[] = []
+      const start = r.deps.startProcess!
+      r.deps.startProcess = spec => { flags.push('computer' in JSON.parse(readFileSync(spec.env![DM_CLIENT_DESCRIPTOR_ENV]!, 'utf8'))); return start(spec) }
+      const chat = r.store.createChat({ folder: r.repo, agent: 'antigravity', model: null, role: 'orchestrator', allowSave: false, surface: 'gui', firstPrompt: 'Run the epic, turn_text.', ...fields })
+      await r.sessions.start(chat)
+      await eventually(() => r.sessions.snapshot(chat).status === 'idle')
+      const before = desktopControlRig(r, r.sessions)
+      expect(await before.control.set(SENDER, chat, true)).toEqual({ phase: 'active' })
+      expect(JSON.stringify(r.store.getChat(chat))).not.toMatch(/computer|desktop/i)
+      await before.dispose()
+      await r.sessions.dispose()
+      expect(before.helpers.map(helper => helper.state.ended)).toEqual([true])
+
+      const sessions = createAgentChatSessions(r.deps)
+      cleanups.push(() => sessions.dispose())
+      const after = desktopControlRig(r, sessions)
+      cleanups.push(() => after.dispose())
+      if ('runId' in fields) {
+        const file = join(r.userData, 'agents', 'restart-resume.json')
+        writeRestartMarker(file, { fromVersion: '1.0.0', writtenAt: new Date().toISOString(), chats: [{ folder: r.repo, chatId: chat.id }] })
+        await resumeAfterRestart({ file, version: '1.1.0', now: Date.now(), trackedFolder: folder => folder, store: r.store, runActive: async () => true, sessions,
+          log: { info: () => {}, warn: (line: string) => { throw new Error(line) } } })
+      } else await sessions.start(chat)
+      await eventually(() => sessions.snapshot(chat).status === 'idle')
+      expect(flags).toEqual([false, true, false])
+      expect([after.control.owner(), after.control.phaseOf(chat.id), after.helpers]).toEqual([null, 'off', []])
+    })
 })
 
 function markerFile(): string {

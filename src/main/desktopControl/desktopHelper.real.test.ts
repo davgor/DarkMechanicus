@@ -29,6 +29,8 @@ interface FixtureState {
   keys: { key: string; trusted: boolean }[]
   wheel: { x: number; y: number }
   drag: { from: { x: number; y: number }; to: { x: number; y: number } } | null
+  /** Mouse buttons the page saw go down and up, in order. */
+  mouse: { type: 'down' | 'up'; button: number }[]
   buttonPhysical: { x: number; y: number }
   bounds: { scaleFactor: number }
 }
@@ -84,7 +86,8 @@ beforeAll(async () => {
   vi.stubEnv('TEMP', temp)
   vi.stubEnv('TMP', temp)
   const started = performance.now()
-  helper = await startDesktopHelper()
+  helper = startDesktopHelper()
+  await helper.ready
   console.log(`desktop helper ready in ${(performance.now() - started).toFixed(0)} ms`)
   vi.unstubAllEnvs()
   rig = await desktopActionsRig(helper)

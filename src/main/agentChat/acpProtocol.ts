@@ -2,8 +2,9 @@
  * Antigravity `agy acp`: the Agent Client Protocol v1 (docs/reports/antigravity-acp.md), newline-delimited JSON-RPC 2.0
  * both ways. A pure translator: no I/O, clocks or raw lines in events. Only `events` are safe for storage and IPC;
  * `lines` are stdin lines main writes at once; `blobs` are tool-result image bytes that travel beside the events.
- * Nothing is ever auto-approved: a request from agy this module does not handle is refused with -32601.
- * Every approval and question is held until a person answers (or Stop cancels it); a request that cannot be shown is refused.
+ * This module approves nothing: a request from agy it does not handle is refused with -32601, one that cannot be shown
+ * too, and every approval and question is held until an answer is encoded (or Stop cancels it). The person answers; only
+ * while a chat controls the desktop does main answer for them, for the computer tools (`DesktopControl.allowsTool`).
  * The permission, elicitation, plan, native subagent and model behaviour rests on SYNTHETIC goldens (the signed-in account
  * cannot run a model turn: docs/reports/antigravity-acp.md D1, D2, D6 are UNVERIFIED), so it is what the ACP schema says.
  */
@@ -42,6 +43,8 @@ interface HeldPrompt {
   prompt: PendingPrompt
   choices: Partial<Record<Decision, string>>
   fields: QuestionField[]
+  /** The call a permission is asked for, as agy sent it: never shown, stored or logged. */
+  rawInput?: unknown
 }
 
 /**
@@ -438,7 +441,7 @@ function permissionRequest(context: Reduction, id: RequestId, params: JsonObject
   const options: Extract<PendingPrompt, { kind: 'approval' }>['options'] = [{ id: 'allow_once', label: 'Allow' },
     ...(choices.allow_chat ? [{ id: 'allow_chat' as const, label: 'Allow for this chat' }] : []), { id: 'deny', label: 'Deny' }]
   const prompt: PendingPrompt = { ...promptBase(context, id, string(call.toolCallId)), kind: 'approval', title: clip(string(call.title) || name, 200), tool: { name, input: shown }, options }
-  hold(context, { requestId: id, prompt, choices, fields: [] }, { category: category(call, name), tool: name, input: shown })
+  hold(context, { requestId: id, prompt, choices, fields: [], rawInput: call.rawInput }, { category: category(call, name), tool: name, input: shown })
 }
 
 // ---- Questions (D1, synthetic) -------------------------------------------------------------------------------

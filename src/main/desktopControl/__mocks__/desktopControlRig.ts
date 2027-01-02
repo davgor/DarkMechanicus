@@ -5,9 +5,10 @@ import { vi } from 'vitest'
 import type { AgentChatEvent } from '../../../shared/agents/agentChat'
 import type { ChatRecord } from '../../../shared/agents/chat'
 import type { ChatStore } from '../../agents/chatStore'
-import type { AgentChatSessions, AgentChatSessionsDeps } from '../../agentChat/agentChatSessions'
+import type { AgentChatSessions, AgentChatSessionsDeps, ComputerLaunch } from '../../agentChat/agentChatSessions'
 import { builtInAgent } from '../../agents/__mocks__/chatFixtures'
-import { COMPUTER_PRELUDE_MARKER, createDesktopControl, type DesktopControl, type DesktopControlOverlay } from '../desktopControl'
+import { COMPUTER_PRELUDE_MARKER, createDesktopControl, type DesktopControl, type DesktopControlEndReason, type DesktopControlHost, type DesktopControlOverlay } from '../desktopControl'
+import type { DesktopHelper, HeldButton } from '../desktopHelper'
 import type { EscHook, EscKill } from '../escHook'
 import { ANOTHER_WINDOW, createMachineOwner, type MachineOwner } from '../machineOwner'
 import type { MutexProbe, MutexState } from '../mutexProbe'
@@ -43,6 +44,8 @@ function fakeProbe(): FakeProbe {
 interface FakeOverlay extends DesktopControlOverlay {
   /** Each call in order: `open` and `close`. */
   calls: Array<'open' | 'close'>
+  /** The host each `open` named, whose note the border shows. */
+  hosts: DesktopControlHost[]
   /** Reports the open overlay lost, as its tick would (`overlayWindows`). */
   lose(): void
 }
@@ -51,13 +54,43 @@ interface FakeOverlay extends DesktopControlOverlay {
 export function fakeOverlay(): FakeOverlay {
   let lost: (() => void) | undefined
   const calls: Array<'open' | 'close'> = []
+  const hosts: DesktopControlHost[] = []
   return {
-    calls,
-    open: vi.fn((onLost: () => void) => { calls.push('open'); lost = onLost }),
+    calls, hosts,
+    open: vi.fn((onLost: () => void, host: DesktopControlHost) => { calls.push('open'); hosts.push(host); lost = onLost }),
     close: vi.fn(() => { calls.push('close'); lost = undefined }),
     lose: () => lost?.()
   }
 }
+
+/** A desktop helper the test drives: `readied` answers its start, `exit` ends it, and `state.held` is the button it held then. */
+export function fakeDesktopHelper(order: string[] = []) {
+  const listeners = new Set<() => void>()
+  const state: { held: HeldButton | null; ended: boolean } = { held: null, ended: false }
+  // The repository's ES library predates Promise.withResolvers.
+  let readied: () => void = () => {}, failed: (error: Error) => void = () => {}, exited: (held: HeldButton | null) => void = () => {}
+  const ready = new Promise<void>((resolve, reject) => { readied = resolve; failed = reject })
+  ready.catch(() => {})
+  const gone = new Promise<HeldButton | null>(resolve => { exited = resolve })
+  let terminated = false
+  const exit = (): void => {
+    if (state.ended) return
+    state.ended = true
+    for (const listener of listeners) listener()
+    failed(new Error('The desktop helper ended before it was ready'))
+    exited(state.held)
+  }
+  const helper: DesktopHelper = {
+    pid: 5151, ready, request: vi.fn(async () => ({})) as unknown as DesktopHelper['request'],
+    onExit: listener => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    terminate: vi.fn(() => {
+      if (!terminated) { terminated = true; order.push('helper-terminate'); queueMicrotask(exit) }
+      return gone
+    })
+  }
+  return { helper, state, exit, readied: () => { order.push('helper-ready'); readied() } }
+}
+type FakeDesktopHelper = ReturnType<typeof fakeDesktopHelper>
 
 interface DesktopControlRigOptions {
   /** Shared by two instances so each reads the other's owner record. */
@@ -66,6 +99,12 @@ interface DesktopControlRigOptions {
   answer?: boolean
   platform?: NodeJS.Platform
   agentFor?: AgentChatSessionsDeps['agentFor']
+  /** Each desktop helper waits for the test's `readied()`; by default it is ready at once. */
+  holdHelper?: boolean
+  /** Starts the desktop helpers instead of the fake ones. */
+  startHelper?: () => DesktopHelper
+  /** The machine-wide owner instead of the one over a fake probe and hooks. */
+  machine?: MachineOwner
 }
 
 /**
@@ -80,9 +119,9 @@ export function desktopControlRig(
   const probe = fakeProbe()
   const kills: Array<(kill: EscKill) => void> = []
   const hooks: EscHook[] = []
-  const machine = createMachineOwner({ userData: r.userData, ownerDir, startProbe: () => probe, startHook: async onKill => {
+  const machine = options.machine ?? createMachineOwner({ userData: r.userData, ownerDir, startProbe: () => probe, startHook: async onKill => {
     kills.push(onKill)
-    const hook: EscHook = { pid: 4242, onLine: () => () => {}, selfTestEscape: () => {}, stop: vi.fn(async () => {}) }
+    const hook: EscHook = { pid: 4242, onLine: () => () => {}, selfTestEscape: () => {}, releaseButton: vi.fn(async () => true), stop: vi.fn(async () => {}) }
     hooks.push(hook)
     return hook
   } })
@@ -90,6 +129,7 @@ export function desktopControlRig(
   const dialogs: ChatRecord[] = []
   const pushes: AgentChatEvent[] = []
   const overlay = fakeOverlay()
+  const helpers: FakeDesktopHelper[] = []
   const platform = options.platform ?? 'win32'
   const control: DesktopControl<typeof SENDER> = createDesktopControl<typeof SENDER>({
     platform, userData: r.userData, store: r.store, agentFor: options.agentFor ?? r.deps.agentFor, sessions, overlay,
@@ -99,10 +139,16 @@ export function desktopControlRig(
       dialogs.push(chat)
       return options.answer ?? true
     },
+    startHelper: options.startHelper ?? (() => {
+      const fake = fakeDesktopHelper()
+      helpers.push(fake)
+      if (options.holdHelper !== true) fake.readied()
+      return fake.helper
+    }),
     push: event => { pushes.push(event) }
   })
   return {
-    control, machine, probe, kills, hooks, dialogs, pushes, ownerDir, overlay,
+    control, machine, probe, kills, hooks, helpers, dialogs, pushes, ownerDir, overlay,
     dispose: async () => {
       probe.dispose()
       await control.dispose()
@@ -116,13 +162,19 @@ export const EXIT_AFTER_MS = 120
 
 /** The controlling chat of the kill rig. */
 export const KILL_CHAT = { id: 'chat_a', folder: 'C:\\repo', agent: 'omp', surface: 'gui', title: 'A' } as ChatRecord
+/** The launch generation of the kill rig's running process. */
+export const KILL_GENERATION = 'generation-1'
 
 /** The mutex both of the kill rig's instances see: held from an acquire until its release. */
 interface SharedMutex { held: boolean }
 
 /** A machine owner over the shared mutex whose hook a test fires through `kill`; each step lands in `order`. */
 function sharedMachine(mutex: SharedMutex, order: string[], early?: EscKill) {
-  const hook: EscHook = { pid: 4242, onLine: () => () => {}, selfTestEscape: () => {}, stop: vi.fn(async () => { order.push('hook-stop') }) }
+  const hook: EscHook = {
+    pid: 4242, onLine: () => () => {}, selfTestEscape: () => {},
+    releaseButton: vi.fn(async (button: HeldButton) => { order.push(`hook-release:${button}`); return true }),
+    stop: vi.fn(async () => { order.push('hook-stop') })
+  }
   const state: { kill?: (kill: EscKill) => void } = {}
   const machine: MachineOwner = {
     acquire: vi.fn(async (_owner: { folder: string; chatId: string }, onKill: (kill: EscKill) => void) => {
@@ -158,19 +210,35 @@ interface KillRigOptions {
   launchFails?: boolean
   /** The profile folder (default a path no test creates): a test that reads the chat's `computer` folder names a temp one. */
   userData?: string
+  /** The controlling chat's host (default `omp`). */
+  host?: DesktopControlHost
+  /** More fields of the controlling chat. */
+  chat?: Partial<ChatRecord>
+  /** Each desktop helper waits for the test's `readied()`; by default it is ready at once. */
+  holdHelper?: boolean
+  /** Starting a desktop helper throws. */
+  helperThrows?: boolean
+}
+
+/** Waits for the desktop helper of an Antigravity launch, as the session manager does before its spawn; false when it failed. */
+async function helperReady(computer: ComputerLaunch | undefined): Promise<boolean> {
+  return computer === undefined || !('helperReady' in computer) || computer.helperReady.then(() => true, () => false)
 }
 
 /** A session manager whose running process exits `EXIT_AFTER_MS` after a stop; each step lands in `order`. */
 function killSessions(order: string[], options: KillRigOptions) {
   const exits = new Set<(chatId: string) => void>()
-  const owned = { running: false }
+  const owned = { running: false, stops: 0 }
   const exit = (): void => {
     owned.running = false
     order.push('exit')
     for (const listener of exits) listener(KILL_CHAT.id)
   }
   const sessions = {
-    start: vi.fn(async () => {
+    start: vi.fn(async (_ref: unknown, launch?: { computer?: ComputerLaunch }) => {
+      const { stops } = owned
+      // A start stopped while it waits launches nothing.
+      if (!await helperReady(launch?.computer) || owned.stops !== stops) return {}
       order.push('start')
       if (options.launchFails) return { code: 'launch_failed' }
       owned.running = true
@@ -178,6 +246,7 @@ function killSessions(order: string[], options: KillRigOptions) {
     }),
     endChat: vi.fn((_chatId: string, stop: { force: boolean }) => {
       order.push(stop.force ? 'force-stop' : 'stop')
+      owned.stops++
       if (!owned.running) return Promise.resolve()
       return new Promise<void>(resolve => { setTimeout(() => { exit(); resolve() }, EXIT_AFTER_MS) })
     }),
@@ -189,6 +258,7 @@ function killSessions(order: string[], options: KillRigOptions) {
     onExit: (listener: (chatId: string) => void) => { exits.add(listener); return () => { exits.delete(listener) } },
     isRunning: () => owned.running,
     pidOf: () => owned.running ? 4321 : null,
+    generationOf: () => owned.running ? KILL_GENERATION : null,
     addComputerScreen: vi.fn(() => true)
   }
   return { sessions, exit }
@@ -201,7 +271,10 @@ function killSessions(order: string[], options: KillRigOptions) {
  */
 export function desktopKillRig(options: KillRigOptions = {}) {
   const order: string[] = []
+  const host = options.host ?? 'omp', chat: ChatRecord = { ...KILL_CHAT, agent: host, ...options.chat }
   const { sessions, exit } = killSessions(order, options)
+  const helpers: FakeDesktopHelper[] = []
+  const logged: string[] = []
   const lost: { report?: () => void } = {}
   const overlay: DesktopControlOverlay = {
     open: vi.fn((onLost: () => void) => { order.push('overlay-open'); lost.report = onLost }),
@@ -211,14 +284,23 @@ export function desktopKillRig(options: KillRigOptions = {}) {
   const pushes: AgentChatEvent[] = []
   const instance = (machine: MachineOwner, overlayOf: DesktopControlOverlay, push: (event: AgentChatEvent) => void): DesktopControl<typeof SENDER> =>
     createDesktopControl<typeof SENDER>({
-      platform: 'win32', userData: options.userData ?? 'C:\\dm-user-data', store: { getChat: () => KILL_CHAT }, agentFor: () => builtInAgent('omp'),
-      sessions: sessions as unknown as AgentChatSessions, overlay: overlayOf, machine, confirm: async () => true, push, nowMs: () => Date.now()
+      platform: 'win32', userData: options.userData ?? 'C:\\dm-user-data', store: { getChat: () => chat }, agentFor: () => builtInAgent(host),
+      sessions: sessions as unknown as AgentChatSessions, overlay: overlayOf, machine, confirm: async () => true, push, nowMs: () => Date.now(),
+      startHelper: () => {
+        order.push('helper-start')
+        if (options.helperThrows) throw new Error('no PowerShell')
+        const fake = fakeDesktopHelper(order)
+        helpers.push(fake)
+        if (options.holdHelper !== true) fake.readied()
+        return fake.helper
+      },
+      log: line => { logged.push(line) }
     })
   const mine = sharedMachine(mutex, order, options.early)
   const control = instance(mine.machine, overlay, event => { pushes.push(event) })
   const other = instance(sharedMachine(mutex, []).machine, { open: () => {}, close: () => {} }, () => {})
   return {
-    order, sessions, overlay, pushes, control, other, machine: mine.machine, hook: mine.hook,
+    order, chat, sessions, overlay, pushes, logged, helpers, control, other, machine: mine.machine, hook: mine.hook,
     /** The hook's kill decision. */
     kill: mine.kill,
     /** The overlay's tick finding a window lost. */
@@ -229,3 +311,20 @@ export function desktopKillRig(options: KillRigOptions = {}) {
     ends: () => pushes.filter(event => event.type === 'desktop_control' && event.phase === 'off')
   }
 }
+
+export type KillRig = ReturnType<typeof desktopKillRig>
+
+/** Each reason's trigger while control is on; an exit of the owner's process or of its helper has its own tests. */
+export const KILL_TRIGGERS: ReadonlyArray<[DesktopControlEndReason, (k: KillRig) => void]> = [
+  ['physical-esc', k => k.kill({ reason: 'physical-esc', atMs: 0 })],
+  ['heartbeat-lost', k => k.kill({ reason: 'heartbeat-lost', atMs: 0 })],
+  ['ping-lost', k => k.kill({ reason: 'ping-lost', atMs: 0 })],
+  ['hook-exited', k => k.kill({ reason: 'hook-exited', atMs: 0 })],
+  ['overlay-lost', k => k.lose()],
+  ['stop', k => { void k.control.set(SENDER, k.chat, false) }],
+  ['chat-stop', k => { void k.control.endDesktopControl('chat-stop', chat => chat.id === k.chat.id) }],
+  ['chat-delete', k => { void k.control.endDesktopControl('chat-delete', chat => chat.id === k.chat.id) }],
+  ['untrack', k => { void k.control.endDesktopControl('untrack', chat => chat.folder === k.chat.folder) }],
+  ['agent-removed', k => { void k.control.endDesktopControl('agent-removed', chat => chat.agent === k.chat.agent) }],
+  ['quit', k => { void k.control.dispose() }]
+]

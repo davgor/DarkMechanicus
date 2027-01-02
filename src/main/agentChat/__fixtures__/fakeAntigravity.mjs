@@ -10,12 +10,14 @@
  * A `bridge` prompt has no golden: the fake starts the first `mcpServers` entry of its session as agy does (its own
  * environment plus the entry's `env`), performs MCP `initialize`, `tools/list` and one `tools/call` of
  * `dm_call {command:'get_capabilities'}`, and reports that call as a `call_mcp_tool` tool call with the result's text.
+ * A `[computer]` prompt drives the desktop fixture through the same server (`fakeAgyComputer.mjs`).
  */
 import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { computerAnswered, computerKeyword, computerTurn } from './fakeAgyComputer.mjs'
 
 const GOLDENS = join(dirname(fileURLToPath(import.meta.url)), 'antigravity')
 const DEFAULT_SCENARIO = 'turn_text'
@@ -113,6 +115,7 @@ class FakeAcp {
 
   /** A client reply to the agent's own request resumes the paused turn, or ends it when the reply cancels the request. */
   receiveReply(message) {
+    if (computerAnswered(message)) return
     if (message.id === undefined || message.id !== this.waitingOn) return
     if (cancelsRequest(message)) { this.cancelTurn(); return }
     this.waitingOn = null
@@ -213,6 +216,8 @@ const REQUESTS = {
   'session/prompt': (acp, id, params) => {
     const text = promptText(params)
     if (text.includes('[crash]')) { crash(); return }
+    const computer = computerKeyword(text)
+    if (computer !== null) { void computerTurn(acp, id, params?.sessionId, computer); return }
     if (/\bbridge\b/.test(text)) { bridgeTurn(acp, id, params?.sessionId); return }
     const turn = turnOf(scenarioIn(text))
     acp.promptId = turn.promptId
