@@ -184,6 +184,21 @@ describe('openDatabase pragmas', () => {
   })
 })
 
+describe('a new database opened without flushes', () => {
+  it('turns synchronous off before the switch to WAL, which flushes a new database', () => {
+    const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+    try {
+      open(tempDbPath(), { synchronous: 'off' })
+      const statements = exec.mock.calls.map(([sql]) => sql)
+      expect(statements).toContain('PRAGMA journal_mode = WAL')
+      expect(statements.indexOf('PRAGMA synchronous = OFF')).toBeLessThan(statements.indexOf('PRAGMA journal_mode = WAL'))
+      expect(statements).toContain('PRAGMA synchronous = OFF')
+    } finally {
+      exec.mockRestore()
+    }
+  })
+})
+
 describe('SQLite contention deadline', () => {
   it('bounds the WAL transition when a rollback-journal writer holds the database', () => {
     const path = tempDbPath()
