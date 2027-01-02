@@ -5,7 +5,7 @@ import type { AgentView } from '../../shared/desktop/api'
 import { antigravityCultOptions, antigravityTierOf, createAntigravityCultModelCatalog } from './antigravityModels'
 import { cheapest } from './ompModels'
 
-/** The recorded `session/new` of agy 1.5.25 (`agentChat/__fixtures__/antigravity/init.out.jsonl`). */
+/** The recorded `session/new` of agy 1.6.7 (`agentChat/__fixtures__/antigravity/init.out.jsonl`). */
 const RECORDED = antigravityModelOptions(JSON.parse(readFileSync(new URL('../agentChat/__fixtures__/antigravity/init.out.jsonl', import.meta.url), 'utf8').split(/\r?\n/).filter(Boolean)[1]).result)
 const FLASH: ChatModelOption = { ...RECORDED[0], id: 'gemini-4-flash', name: 'Gemini 4 Flash' }
 const tiers = (models: readonly ChatModelOption[]): Record<string, string> =>
@@ -15,8 +15,8 @@ describe('the pinned tier table', () => {
   it('puts every recorded model in a tier: orchestrators and Opus high, Neon and the rest normal', () => {
     expect(RECORDED.length).toBeGreaterThan(0)
     expect(tiers(RECORDED)).toEqual({
-      'gemini-4-neon': 'normal', 'gemini-4-carbon': 'normal', 'gemini-4-hydrogen': 'normal',
-      'gemini-pro-orchestrator-neon': 'high', 'gemini-pro-orchestrator': 'high', 'gemini-pro-orchestrator-argon': 'high',
+      'gemini-4-neon': 'normal', 'gemini-4-carbon': 'normal', 'gemini-helium': 'normal', 'gemini-4-hydrogen': 'normal',
+      'gemini-pro-orchestrator-neon': 'high', 'gemini-pro-orchestrator': 'high',
       'claude-opus-5-5': 'high', 'claude-sonnet-5-5': 'normal'
     })
   })

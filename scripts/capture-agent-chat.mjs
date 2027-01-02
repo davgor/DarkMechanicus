@@ -56,7 +56,7 @@ export const CODEX_CHAT_CAPTURES = Object.freeze(['codex-transcript', 'codex-app
 /** DM-1235's summoned-agent states, each captured at 1024x768 and 1440x900: the tree with the node, its host label and its docked prompt, and the child's own chat open. */
 export const SUMMONED_AGENT_CAPTURES = Object.freeze(['summoned-agent-tree', 'summoned-agent-open'])
 /**
- * DM-1224's Antigravity chat states, each captured at 1024x768 and 1440x900: the Magos on Gemini 4 Neon · High with the Auto
+ * DM-1224's Antigravity chat states, each captured at 1024x768 and 1440x900: the Magos on Gemini Neon · High with the Auto
  * mode chip and its Changes card (agy's write and edit), and the same chat busy in Ask mode with its mode menu open
  * (the five modes, Unattended disabled with its reason).
  */
@@ -669,7 +669,7 @@ function startModelChecks(label, dialog, model, effort) {
 
 /** The Antigravity chip pair of DM-1224: the mode chip just before the model chip, neither clipped nor overlapping the other. */
 const ANTIGRAVITY_CHIP_CHECKS = (mode) => [
-  [`the mode chip reads ${mode} and the model chip Gemini 4 Neon · High, the mode chip first`,
+  [`the mode chip reads ${mode} and the model chip Gemini Neon · High, the mode chip first`,
     (o) => o.modeChip?.chip === mode && o.modeChip.beforeModel === true, (o) => JSON.stringify(o.modeChip)],
   ['the chips do not overlap and neither label is clipped', (o) => o.modeChip?.overlap === false && o.modeChip.clipped === false, (o) => JSON.stringify(o.modeChip)]
 ]
@@ -683,7 +683,7 @@ const HOST_MENU_CHECKS = [
   ['an Antigravity group after them, headed Antigravity with the hint Moves this chat to Antigravity',
     (o) => o.modelPicker?.host?.name === 'Antigravity' && o.modelPicker.host.hint === 'Moves this chat to Antigravity' && o.modelPicker.host.afterCurrent === true,
     (o) => JSON.stringify(o.modelPicker?.host)],
-  ['the group lists Gemini 4 Neon and shows inside the menu', (o) => o.modelPicker?.host?.rows?.includes('Gemini 4 Neon') === true && o.modelPicker.host.inView === true,
+  ['the group lists Gemini Neon and shows inside the menu', (o) => o.modelPicker?.host?.rows?.includes('Gemini Neon') === true && o.modelPicker.host.inView === true,
     (o) => JSON.stringify(o.modelPicker?.host)]
 ]
 
@@ -1151,7 +1151,7 @@ const STATE_CHECKS = {
       (o) => JSON.stringify(o.modelPicker?.host)]
   ],
   'transcript-host-change': [
-    ['one marker line reading Moved to Antigravity with the model label', (o) => JSON.stringify(o.hostChanges) === '["Moved to Antigravity · Gemini 4 Neon"]',
+    ['one marker line reading Moved to Antigravity with the model label', (o) => JSON.stringify(o.hostChanges) === '["Moved to Antigravity · Gemini Neon"]',
       (o) => JSON.stringify(o.hostChanges)]
   ],
   'codex-model-picker': codexModelChecks('GPT-6.2-Astra', 'Low'),

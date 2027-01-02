@@ -169,15 +169,15 @@ describe('antigravityModelOptions', () => {
 
   it('lists each model value of the recorded session/new result with exactly the efforts that exist', () => {
     const options = antigravityModelOptions(recorded())
-    expect(options.map((option) => option.id)).toEqual(['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator',
-      'gemini-pro-orchestrator-argon', 'claude-opus-5-5', 'claude-sonnet-5-5'])
+    expect(options.map((option) => option.id)).toEqual(['gemini-4-neon', 'gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen', 'gemini-pro-orchestrator-neon',
+      'gemini-pro-orchestrator', 'claude-opus-5-5', 'claude-sonnet-5-5'])
     const efforts = Object.fromEntries(options.map((option) => [option.id, option.efforts]))
     expect(efforts['gemini-4-neon']).toEqual(['low', 'medium', 'high', 'xhigh'])
     expect(efforts['gemini-4-carbon']).toEqual(['low', 'medium', 'high'])
     expect(efforts['claude-sonnet-5-5']).toEqual(['low', 'medium', 'high'])
-    for (const id of ['gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator', 'gemini-pro-orchestrator-argon']) expect(efforts[id]).toEqual([])
+    for (const id of ['gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator']) expect(efforts[id]).toEqual([])
     expect(options.find((option) => option.id === 'gemini-pro-orchestrator')).toMatchObject({ reasoning: false, name: 'Orchestrator (Carbon)' })
-    expect(options.find((option) => option.id === 'gemini-4-neon')).toMatchObject({ provider: 'antigravity', reasoning: true, isDefault: true, name: 'Gemini 4 Neon' })
+    expect(options.find((option) => option.id === 'gemini-4-neon')).toMatchObject({ provider: 'antigravity', reasoning: true, isDefault: true, name: 'Gemini Neon' })
     expect(options.filter((option) => option.isDefault)).toHaveLength(1)
   })
 

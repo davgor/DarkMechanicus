@@ -2485,7 +2485,7 @@ describe('capture-agent-chat: the Antics scene preview', () => {
 })
 
 /** DM-1239's host move states, as the page reads the Skitarii chat's two-host model menu and the Moved to marker line. */
-const GEMINI = ['Gemini 4 Neon', 'Gemini 4 Neon Fast']
+const GEMINI = ['Gemini Neon', 'Gemini Neon Fast']
 const hostGroup = (patch = {}) => ({
   name: 'Antigravity', hint: 'Moves this chat to Antigravity', kept: false, reason: null, rows: GEMINI, disabledRows: 0, inView: true, afterCurrent: true, ...patch
 })
@@ -2495,7 +2495,7 @@ function hostMoveRecords() {
   return Object.fromEntries(['1024', '1440'].flatMap((size) => [
     [`model-menu-two-hosts-${size}`, menuRecord(`model-menu-two-hosts-${size}`)],
     [`model-menu-move-disabled-${size}`, menuRecord(`model-menu-move-disabled-${size}`, MOVE_DISABLED)],
-    [`transcript-host-change-${size}`, ready(`transcript-host-change-${size}`, { hostChanges: ['Moved to Antigravity · Gemini 4 Neon'] })]
+    [`transcript-host-change-${size}`, ready(`transcript-host-change-${size}`, { hostChanges: ['Moved to Antigravity · Gemini Neon'] })]
   ]))
 }
 
@@ -2514,7 +2514,7 @@ describe('capture-agent-chat: host move states (DM-1239)', () => {
   it('passes the enabled menu, the disabled menu with its reason and the single marker line', () => {
     expect(validateObservations('model-menu-two-hosts-1024', menuRecord('model-menu-two-hosts-1024'))).toEqual([])
     expect(validateObservations('model-menu-move-disabled-1440', menuRecord('model-menu-move-disabled-1440', disabled))).toEqual([])
-    expect(validateObservations('transcript-host-change-1440', ready('transcript-host-change-1440', { hostChanges: ['Moved to Antigravity · Gemini 4 Neon'] }))).toEqual([])
+    expect(validateObservations('transcript-host-change-1440', ready('transcript-host-change-1440', { hostChanges: ['Moved to Antigravity · Gemini Neon'] }))).toEqual([])
   })
 
   it('fails a missing hint, a group scrolled out of the menu, an enabled disabled-state and a missing or doubled marker', () => {
@@ -2525,6 +2525,6 @@ describe('capture-agent-chat: host move states (DM-1239)', () => {
     expect(validateObservations('model-menu-move-disabled-1024', menuRecord('model-menu-move-disabled-1024', { ...disabled, disabledRows: 1 }))).toHaveLength(1)
     const marker = (hostChanges) => validateObservations('transcript-host-change-1024', ready('transcript-host-change-1024', { hostChanges }))
     expect(marker([])).toHaveLength(1)
-    expect(marker(['Moved to Antigravity · Gemini 4 Neon', 'Moved to Antigravity · Gemini 4 Neon'])).toHaveLength(1)
+    expect(marker(['Moved to Antigravity · Gemini Neon', 'Moved to Antigravity · Gemini Neon'])).toHaveLength(1)
   })
 })

@@ -1,5 +1,5 @@
 /**
- * The fake agent CLI's Antigravity persona (`__fixtures__/fakeAntigravity.mjs`) against the DM-1215 goldens, in process,
+ * The fake agent CLI's Antigravity persona (`__fixtures__/fakeAntigravity.mjs`) against the recorded goldens, in process,
  * plus one real process run for the launch log. The goldens' `.in` lines are the client side of each scenario.
  */
 import { spawnSync } from 'node:child_process'
@@ -15,7 +15,6 @@ import { stubMcpServer } from './__mocks__/stubMcpServer'
 
 const goldens = resolve('src/main/agentChat/__fixtures__/antigravity')
 const lines = (file: string): string[] => readFileSync(join(goldens, file), 'utf8').split(/\r?\n/).filter(line => line.trim() !== '')
-const outFile = (name: string): string => `${name}.${name === 'init' || name === 'resume_unknown' || name === 'resume' ? '' : 'synthetic.'}out.jsonl`
 
 /** Plays the golden's client lines (a prompt's text becomes the scenario keyword) and returns what the fake wrote. */
 async function replay(name: string, argvMode = 'acp'): Promise<string[]> {
@@ -34,18 +33,20 @@ async function replay(name: string, argvMode = 'acp'): Promise<string[]> {
   return written
 }
 
-const goldenOut = (name: string): string[] => lines(outFile(name))
+/** The golden's agent lines without the settings updates, which the fake leaves out of a turn. Key order does not count. */
+const parsed = (rows: string[]) => rows.map(row => JSON.parse(row)).filter(row => !['config_option_update', 'current_mode_update'].includes(row.params?.update?.sessionUpdate))
+const goldenOut = (name: string): string[] => lines(`${name}.out.jsonl`)
 afterEach(() => { /* each test owns its streams */ })
 
 describe('fake Antigravity replay', () => {
   it('replays turn_text: initialize, session/new, set_model and the keyword prompt equal the golden agent lines', async () => {
     const written = await replay('turn_text')
-    expect(written).toEqual(goldenOut('turn_text'))
+    expect(parsed(written)).toEqual(parsed(goldenOut('turn_text')))
   })
 
   it('replays approval_allow, pausing at the permission request until the client answers it', async () => {
     const written = await replay('approval_allow')
-    expect(written).toEqual(goldenOut('approval_allow'))
+    expect(parsed(written)).toEqual(parsed(goldenOut('approval_allow')))
   })
 
   it('stops the turn at the permission request while the client has not answered', async () => {
@@ -58,7 +59,7 @@ describe('fake Antigravity replay', () => {
       input.write(`${JSON.stringify(message)}\n`)
     }
     await tick(); await tick()
-    expect(JSON.parse(written.at(-1)!)).toMatchObject({ id: 102, method: 'session/request_permission' })
+    expect(JSON.parse(written.at(-1)!)).toMatchObject({ id: '1', method: 'session/request_permission' })
     expect(written.some(row => JSON.parse(row).id === 5)).toBe(false)
   })
 
@@ -94,8 +95,8 @@ describe('fake Antigravity requests', () => {
     input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'session/close', params: { sessionId: 'session-0001' } })}\n`)
     await tick()
     expect(written.map(row => JSON.parse(row))).toEqual([
-      { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'session-0001', update: { sessionUpdate: 'current_mode_update', currentModeId: 'plan' } } },
       { jsonrpc: '2.0', id: 3, result: {} },
+      { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'session-0001', update: { sessionUpdate: 'current_mode_update', currentModeId: 'plan' } } },
       { jsonrpc: '2.0', id: 4, result: {} }
     ])
   })
@@ -164,7 +165,7 @@ describe('fake Antigravity persona', () => {
   })
 })
 
-type Row = { id?: number; method?: string; result?: { sessionId?: string; stopReason?: string }; error?: { code: number }; params?: { sessionId?: string; update?: { sessionUpdate: string; toolCallId?: string; content?: { text?: string } } } }
+type Row = { id?: number | string; method?: string; result?: { sessionId?: string; stopReason?: string }; error?: { code: number }; params?: { sessionId?: string; update?: { sessionUpdate: string; toolCallId?: string; content?: { text?: string } } } }
 
 /** The run's own home folder with kept sessions on (FAKE_AGENT_AGY_SESSIONS), for each test of the block that calls it. */
 let home: string
@@ -200,32 +201,32 @@ describe('fake Antigravity kept sessions', () => {
   it('speaks of its own session, and gives each turn\'s requests and tool calls ids of their own', async () => {
     const run = agy(), sessionId = await run.open()
     expect(sessionId).not.toBe('session-0001')
-    for (const [turn, id] of [[1, 1102], [2, 2102]] as const) {
+    for (const [turn, id] of [[1, '1'], [2, '2']] as const) {
       const done = run.prompt(10 + turn, sessionId, 'question words, then [approval_allow]')
       expect(await run.seen(row => row.id === id)).toMatchObject({ method: 'session/request_permission', params: { sessionId } })
-      run.send({ id, result: { outcome: { outcome: 'selected', optionId: 'allow_once' } } })
+      run.send({ id, result: { outcome: { outcome: 'selected', optionId: 'allow' } } })
       expect((await done).result).toMatchObject({ stopReason: 'end_turn' })
     }
     const text = JSON.stringify(run.rows)
-    expect([text.includes('session-0001'), text.includes('"toolCallId":"T1-tc-'), text.includes('"toolCallId":"T2-tc-')]).toEqual([false, true, true])
+    expect([text.includes('session-0001'), /"toolCallId":"call_\d+-T1"/.test(text), /"toolCallId":"call_\d+-T2"/.test(text)]).toEqual([false, true, true])
   })
 
   it('gives two [image_result] turns of one chat tool calls of their own, the permission request\'s included', async () => {
     const run = agy(), sessionId = await run.open()
-    for (const [turn, id] of [[1, 1105], [2, 2105]] as const) {
+    for (const [turn, id] of [[1, '1'], [2, '2']] as const) {
       const done = run.prompt(10 + turn, sessionId, '[image_result]')
       await run.seen(row => row.id === id)
-      run.send({ id, result: { outcome: { outcome: 'selected', optionId: 'allow_once' } } })
+      run.send({ id, result: { outcome: { outcome: 'selected', optionId: 'allow' } } })
       await done
     }
     const ids = [...JSON.stringify(run.rows).matchAll(/"toolCallId":"([^"]+)"/g)].map(([, id]) => id)
-    expect(ids).toEqual([...Array<string>(5).fill('T1-call_1'), ...Array<string>(5).fill('T2-call_1')])
+    expect(ids.map(id => id.replace(/^call_\d+/, 'call'))).toEqual([...Array<string>(5).fill('call-T1'), ...Array<string>(5).fill('call-T2')])
   })
 
   it('takes the last bracketed scenario, never an ordinary word, and runs [cancel] until it is cancelled', async () => {
     const run = agy(), sessionId = await run.open()
     await run.prompt(2, sessionId, 'please cancel the question')
-    expect(run.replies().join('')).toBe('Seven is the only prime number that is one less than a power of two.')
+    expect(run.replies().join('')).toMatch(/^Seven is the fourth prime number/)
     const stopped = run.prompt(3, sessionId, '[question] then [cancel]')
     await tick()
     expect(run.rows.some(row => row.id === 3)).toBe(false)

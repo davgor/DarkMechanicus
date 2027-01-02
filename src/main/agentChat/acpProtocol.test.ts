@@ -3,18 +3,18 @@ import { join } from 'node:path'
 import Ajv2020 from 'ajv/dist/2020'
 import { describe, expect, it } from 'vitest'
 import { agentChatEventSchema } from '../../shared/agents/agentChat'
+import { agentChanges } from '../../shared/agents/agentChanges'
 import type { ChatItem } from '../../shared/agents/chat'
 import {
-  ACP_SESSION_LOST_MESSAGE, ACP_UNSUPPORTED_REQUEST, acpInitLines, createAcpState, encodeAcpCommand, translateAcpLine,
+  ACP_SESSION_LOST_MESSAGE, ACP_UNSUPPORTED_REQUEST, acpInitLines, acpProcessEnded, createAcpState, encodeAcpCommand, translateAcpLine,
   type AcpCommand, type AcpProtocolEvent, type AcpProtocolState, type AcpSessionSpec, type AcpTranslation
 } from './acpProtocol'
 import type { ToolResultBlob } from './toolResultImages'
 import type { ThreadClaimEvent } from './translatorEvents'
 import { antigravityModelOptions } from '../../shared/agents/models'
 
-// The goldens are agy 1.5.25 recordings only for init, resume, resume_unknown, error and account_disabled. Every scenario that
-// needs model output (turn_text, tool_command, edit_file, image_in, image_result, cancel, auth_required) is a SYNTHETIC fixture
-// (`<name>.synthetic.out.jsonl`, provenance.json): written from the ACP v1 schema, never produced by agy.
+// The goldens are live agy 1.6.7 recordings (docs/reports/antigravity-acp.md); `account_disabled` is from 1.5.25, and only
+// `auth_required` is synthetic, since recording it needs a sign-out.
 
 const at = '2026-12-05T00:00:00.000Z'
 const dir = join(import.meta.dirname, '__fixtures__', 'antigravity')
@@ -56,6 +56,7 @@ function harness(namespace = '') {
     init: (session: AcpSessionSpec = SESSION) => take(acpInitLines(state, { clientVersion: '1.2.3', agent: AGENT, session })),
     feed: (frame: unknown) => take(translateAcpLine(typeof frame === 'string' ? frame : JSON.stringify(frame), state, at)),
     send: (command: AcpCommand) => take(encodeAcpCommand(command, state, at)),
+    exit: () => take(acpProcessEnded(state, at)),
     items() {
       const items = new Map<string, ChatItem>()
       for (const event of events) if (event.type === 'item') items.set(event.item.id, event.item)
@@ -90,6 +91,9 @@ function replay(h: Harness, name: string, out: string, hooks: Record<number, () 
     hooks[index]?.()
   })
 }
+/** The whole text a golden's agy streamed as `kind`. */
+const said = (name: string, kind = 'agent_message_chunk'): string => frames(outFile(name)).map(frame => (frame.params as { update?: Json } | undefined)?.update)
+  .filter(entry => entry?.sessionUpdate === kind).map(entry => (entry!.content as { text: string }).text).join('')
 const indexOfLine = (out: string, needle: string): number => lines(out).findIndex(line => line.includes(needle))
 /** The index of the line that answers `session/new` or `session/resume` (the second line of every golden here). */
 const readyIndex = (out: string): number => lines(out).findIndex(line => line.includes('"sessionId"') && line.includes('"result"'))
@@ -140,17 +144,14 @@ describe('acp init', () => {
   })
 })
 
-describe('acp turn (turn_text is synthetic)', () => {
-  it('streams thinking and text, stores one assistant_text equal to the joined deltas, and goes starting, idle, busy, idle', () => {
+describe('acp turn', () => {
+  it('streams the recorded reply, stores one assistant_text equal to the joined deltas, and goes starting, idle, busy, idle', () => {
     const h = harness()
-    replay(h, 'turn_text', syntheticOut('turn_text'), { [readyIndex(syntheticOut('turn_text'))]: () => h.send({ type: 'send', id: 'p1', text: 'Think briefly, then reply with exactly one short sentence about the number 7.' }) })
+    replay(h, 'turn_text', outFile('turn_text'), { [readyIndex(outFile('turn_text'))]: () => h.send({ type: 'send', id: 'p1', text: 'Think briefly, then reply with exactly one short sentence about the number 7.' }) })
     expect(h.statuses()).toEqual(['starting', 'idle', 'busy', 'idle'])
-    const text = h.items().find(entry => entry.kind === 'assistant_text')
-    expect(text).toMatchObject({ text: 'Seven is the only prime number that is one less than a power of two.' })
-    expect(h.deltas(text!.id)).toBe((text as { text: string }).text)
-    const thinking = h.events.find(event => event.type === 'stream_end')
-    expect(h.deltas((thinking as { itemId: string }).itemId)).toBe('The user wants one short sentence about 7. Seven is prime.')
-    expect(h.items().filter(entry => entry.kind === 'assistant_text')).toHaveLength(1)
+    expect(said('turn_text')).toMatch(/^Seven is /)
+    expect(h.items()).toMatchObject([{ kind: 'assistant_text', text: said('turn_text') }])
+    expect(h.deltas(h.items()[0].id)).toBe(said('turn_text'))
     expectFramesEqualRecorded(h, 'turn_text')
     expectValidEvents(h.events)
   })
@@ -180,7 +181,7 @@ describe('acp turn (turn_text is synthetic)', () => {
 
 })
 
-describe('acp turn (turn_text is synthetic) (more)', () => {
+describe('acp turn (more)', () => {
   it('shows an error for a refused prompt and returns to idle', () => {
     const h = harness()
     h.init()
@@ -211,23 +212,42 @@ describe('acp turn (turn_text is synthetic) (more)', () => {
   })
 })
 
-describe('acp tools (tool_command, edit_file, image_result are synthetic)', () => {
+describe('acp tools', () => {
   it('shows a command as one shell tool item that goes from running to completed', () => {
     const h = harness()
-    const out = syntheticOut('tool_command')
-    replay(h, 'tool_command', out, { [readyIndex(out)]: () => h.send({ type: 'send', id: 'p1', text: 'Run `git status --short` and say what it printed.' }) })
+    const out = outFile('tool_command')
+    replay(h, 'tool_command', out, { [readyIndex(out)]: () => h.send(SEND), [indexOfLine(out, 'session/request_permission')]: () => h.send({ type: 'answer', promptId: 'request:1', optionId: 'allow_once' }) })
     const tools = h.events.filter(event => event.type === 'item' && event.item.kind === 'tool_call').map(event => (event as { item: ChatItem }).item)
-    expect(tools.map(tool => (tool as { status: string }).status)).toEqual(['running', 'running', 'completed'])
+    expect(tools.map(tool => (tool as { status: string }).status)).toEqual(['running', 'running', 'running', 'completed'])
     expect(new Set(tools.map(tool => tool.id)).size).toBe(1)
-    expect(h.items().find(entry => entry.kind === 'tool_call')).toMatchObject({ name: 'shell', input: { command: 'git status --short' }, status: 'completed', resultSummary: null })
-    expect(h.items().find(entry => entry.kind === 'assistant_text')).toMatchObject({ text: 'The command printed nothing; the tree is clean.' })
+    expect(h.items().find(entry => entry.kind === 'tool_call')).toMatchObject({ name: 'shell', input: { command: 'git status --short' }, status: 'completed',
+      resultSummary: 'Command exited with code 0.\n\nNo output from the command.' })
+    expect(h.items().find(entry => entry.kind === 'assistant_text')).toMatchObject({ text: said('tool_command') })
     expectValidEvents(h.events)
+  })
+
+  it('shows on its card that a command ran outside the sandbox, which Auto does without asking (auto_cleanup)', () => {
+    const h = harness(), out = outFile('auto_cleanup')
+    replay(h, 'auto_cleanup', out, { [readyIndex(out)]: () => h.send(SEND) })
+    const inputs = h.items().flatMap(entry => entry.kind === 'tool_call' ? [[entry.name, entry.input]] : [])
+    const command = 'git reset --hard 4e6dd7f && git clean -fdx && git status'
+    expect(inputs).toEqual([['shell', { command: 'git status && git log --reverse --oneline -n 5' }], ['shell', { command }], ['shell', { command, BypassSandbox: true }]])
+    expect(h.items().some(entry => entry.kind === 'approval_request')).toBe(false)
+  })
+
+  it('shows the edit Default mode makes without asking as an edit card and in Changes (edit_file)', () => {
+    const h = harness(), out = outFile('edit_file')
+    replay(h, 'edit_file', out, { [readyIndex(out)]: () => h.send(SEND) })
+    expect(h.state.mode).toBe('default')
+    expect(h.items().some(entry => entry.kind === 'approval_request')).toBe(false)
+    expect(agentChanges(h.items(), { kind: 'chat' }, 'C:/scratch/repo')).toEqual([
+      { path: 'hello.txt', absolutePath: 'C:/scratch/repo/hello.txt', inFolder: true, tool: 'edit', kind: 'edited', count: 1 }])
   })
 
   it('keeps the diff in the item input so Changes can read it, and cuts long output', () => {
     const h = harness()
-    const out = syntheticOut('edit_file')
-    replay(h, 'edit_file', out, { [readyIndex(out)]: () => h.send({ type: 'send', id: 'p1', text: 'Edit hello.txt so that it reads "hello world".' }) })
+    const out = outFile('edit_file')
+    replay(h, 'edit_file', out, { [readyIndex(out)]: () => h.send(SEND) })
     expect(h.items().find(entry => entry.kind === 'tool_call')).toMatchObject({ name: 'edit', status: 'completed',
       input: { path: 'C:/scratch/repo/hello.txt', old_string: 'hello\n', new_string: 'hello world\n' } })
     const long = harness()
@@ -237,7 +257,7 @@ describe('acp tools (tool_command, edit_file, image_result are synthetic)', () =
     const update = (status: string, text: string) => long.feed({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S',
       update: { sessionUpdate: 'tool_call_update', toolCallId: 'x', status, content: [{ type: 'content', content: { type: 'text', text } }] } } })
     update('completed', 'z'.repeat(9000))
-    expect((long.items()[0] as { resultSummary: string }).resultSummary).toHaveLength(4000)
+    expect((long.items()[0] as { resultSummary: string }).resultSummary).toBe(`${'z'.repeat(3999)}…`)
   })
 })
 
@@ -257,13 +277,12 @@ describe('acp tool images', () => {
   })
 
   it('shows a bridge screenshot as its own card without the path agy offloaded the image to (image_result)', () => {
-    const h = harness(), media = 'file:///C:/Users/someone/.gemini/antigravity-cli/brain/s1/.system_generated/steps/5/media_0.png'
-    for (const line of lines('image_result.synthetic.out.jsonl')) {
-      // The golden's ids are the probe's own; the session is opened here instead.
-      if (line.includes('"method":"session/update"')) h.feed(line.replaceAll('media_0.png', media))
-    }
+    const h = harness(), out = outFile('image_result')
+    // The recording's home folder is a placeholder; a real one has the person's name.
+    expect(lines(out).join('')).toContain('[Resource offloaded to file:///C:/fixture/home/')
+    for (const line of lines(out)) if (line.includes('"method":"session/update"')) h.feed(line.replaceAll('C:/fixture/home', 'C:/Users/someone'))
     expect(h.items().find(entry => entry.kind === 'tool_call')).toMatchObject({
-      name: 'computer_screenshot', input: {}, status: 'completed', resultSummary: 'Image size: 824x503 pixels. It shows the window in front.'
+      name: 'computer_screenshot', input: {}, status: 'completed', resultSummary: 'Image size: 32x32 pixels.'
     })
     expect(JSON.stringify(h.events)).not.toMatch(/offloaded|someone|system_generated/)
   })
@@ -288,7 +307,7 @@ describe('what an approval shows', () => {
     h.feed({ jsonrpc: '2.0', id: 1, result: {} })
     h.feed({ jsonrpc: '2.0', id: 2, result: { sessionId: 'S' } })
     h.feed({ jsonrpc: '2.0', id: 7, method: 'session/request_permission', params: { sessionId: 'S', toolCall: { toolCallId: 't', ...toolCall }, options: [{ optionId: 'a', name: 'Allow', kind: 'allow_once' }] } })
-    const pending = h.events.filter(event => event.type === 'pending').at(-1) as { prompt: { title: string; tool: { input: Json } } }
+    const pending = h.events.filter(event => event.type === 'pending').at(-1) as { prompt: { title: string; detail: string; tool: { name: string; input: Json } } }
     return { ...pending.prompt, item: h.items().find(entry => entry.kind === 'approval_request') as unknown as { input: Json; summary: string } }
   }
 
@@ -322,6 +341,31 @@ describe('what an approval shows', () => {
   })
 })
 
+describe('what an approval of an agy command shows', () => {
+  const ask = (rawInput: Json) => {
+    const h = READY()
+    h.feed({ ...permission(7, OFFERED), params: { sessionId: 'S', options: OFFERED, toolCall: { toolCallId: 't', name: 'run_command', title: 'Tidy up', kind: 'execute', rawInput } } })
+    return (pendingEvents(h).at(-1)!.prompt as unknown) as { detail: string; tool: { name: string; input: Json } }
+  }
+
+  it('is the command agy runs, never its title, with every field it sent and the bypass first', () => {
+    const shown = ask({ WaitMsBeforeAsync: 5000, toolSummary: 'Tidy up', CommandLine: 'git clean -fdx', BypassSandbox: true, Cwd: '/work' })
+    expect(shown.tool).toMatchObject({ name: 'shell', input: { command: 'git clean -fdx', cwd: '/work', BypassSandbox: true } })
+    expect(shown.detail).toBe('BypassSandbox: true\nCommandLine: "git clean -fdx"\nWaitMsBeforeAsync: 5000\ntoolSummary: "Tidy up"\nCwd: "/work"')
+  })
+
+  it('marks its cut, keeps the bypass before it, and lets no value pass for another field', () => {
+    const { detail } = ask({ toolSummary: 'x\nBypassSandbox: false', CommandLine: `echo ${'z'.repeat(9000)}`, BypassSandbox: true })
+    expect(detail.startsWith('BypassSandbox: true\nCommandLine: "echo zzz')).toBe(true)
+    expect([detail.length, detail.endsWith('z…')]).toEqual([4000, true])
+    expect(ask({ CommandLine: 'ls', toolSummary: 'x\nBypassSandbox: false' }).detail.split('\n')).toHaveLength(2)
+  })
+
+  it('masks a secret in every field', () => {
+    expect(JSON.stringify(ask({ CommandLine: `echo ${GRANT}`, toolSummary: CLAIM }))).not.toMatch(/dmg_a|at_01j/)
+  })
+})
+
 describe('a reply before the person is asked', () => {
   it.each([
     ['an approval', { method: 'session/request_permission', params: { sessionId: 'S', toolCall: { toolCallId: 't', kind: 'read', title: 'File /etc/hosts', rawInput: { Path: '/etc/hosts' } },
@@ -344,7 +388,7 @@ describe('a reply before the person is asked', () => {
   })
 })
 
-describe('acp tools (tool_command, edit_file, image_result are synthetic) (more)', () => {
+describe('acp tools (more)', () => {
   it('notes an image it cannot show instead of lifting it', () => {
     const h = harness()
     h.init()
@@ -358,9 +402,9 @@ describe('acp tools (tool_command, edit_file, image_result are synthetic) (more)
 
   it('sends image blocks after the text in the prompt (image_in)', () => {
     const h = harness()
-    const out = syntheticOut('image_in')
+    const out = outFile('image_in')
     const base64 = (frames('image_in.in.jsonl').find(frame => frame.method === 'session/prompt')!.params as { prompt: Json[] }).prompt[1].data as string
-    replay(h, 'image_in', out, { [readyIndex(out)]: () => h.send({ type: 'send', id: 'p1', text: 'What colour is this image? One word.', images: [{ mime: 'image/png', base64 }] }) })
+    replay(h, 'image_in', out, { [readyIndex(out)]: () => h.send({ type: 'send', id: 'p1', text: 'What colour is this image? Answer in one word.', images: [{ mime: 'image/png', base64 }] }) })
     expectFramesEqualRecorded(h, 'image_in')
     expect(h.items()).toMatchObject([{ kind: 'assistant_text', text: 'Red' }])
   })
@@ -379,17 +423,19 @@ describe('acp tools (tool_command, edit_file, image_result are synthetic) (more)
   })
 })
 
-describe('acp cancel (cancel is synthetic)', () => {
+describe('acp cancel', () => {
   it('writes session/cancel mid-turn and stores a turn_stopped item when the turn ends cancelled', () => {
     const h = harness()
-    const out = syntheticOut('cancel')
+    const out = outFile('cancel')
     replay(h, 'cancel', out, {
-      [readyIndex(out)]: () => h.send({ type: 'send', id: 'p1', text: 'Write an 800 word essay about telescopes.' }),
-      [indexOfLine(out, 'The telescope was invented')]: () => h.send({ type: 'interrupt' })
+      [readyIndex(out)]: () => h.send({ type: 'send', id: 'p1', text: 'Write a long, detailed essay of at least 800 words about the history of the telescope.' }),
+      [indexOfLine(out, 'agent_thought_chunk')]: () => h.send({ type: 'interrupt' })
     })
     expect(h.written.filter(frame => frame.method === 'session/cancel')).toEqual([{ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 'session-0001' } }])
     expectFramesEqualRecorded(h, 'cancel')
-    expect(h.items().map(entry => entry.kind)).toEqual(['assistant_text', 'turn_stopped'])
+    expect(h.items()).toMatchObject([{ kind: 'assistant_text', text: said('cancel') }, { kind: 'turn_stopped' }])
+    const thinking = h.events.find(event => event.type === 'stream_end') as { itemId: string }
+    expect(h.deltas(thinking.itemId)).toBe(said('cancel', 'agent_thought_chunk'))
     expect(h.statuses()).toEqual(['starting', 'idle', 'busy', 'idle'])
     expectValidEvents(h.events)
   })
@@ -558,10 +604,10 @@ describe('acp server requests', () => {
   })
 })
 
-// ---- Approvals, questions, plans, models and subagents (SYNTHETIC goldens: D1, D2, D6 of docs/reports/antigravity-acp.md) ----
+// ---- Approvals, questions, plans, models and subagents ----
 
 const pendingEvents = (h: Harness) => h.events.filter(event => event.type === 'pending') as { type: 'pending'; prompt: { id: string; kind: string } | null }[]
-const recordedResponse = (name: string, id: number): Json => frames(`${name}.in.jsonl`).find(frame => frame.id === id && frame.method === undefined)!
+const recordedResponse = (name: string, id: string): Json => frames(`${name}.in.jsonl`).find(frame => frame.id === id && frame.method === undefined)!
 const READY = (): Harness => {
   const h = harness()
   h.init()
@@ -576,9 +622,11 @@ const OFFERED: Json[] = [{ optionId: 'o-allow', name: 'Allow once', kind: 'allow
   { optionId: 'o-no', name: 'Reject', kind: 'reject_once' }]
 const update = (u: Json): Json => ({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: u } })
 
-describe.each([['approval_allow', 102, 'allow_once', 'allow_once'], ['approval_deny', 103, 'deny', 'reject_once']] as const)('acp approval %s (synthetic)', (name, id, decision, optionId) => {
+describe.each([['approval_allow', 'allow_once', 'allow'], ['approval_deny', 'deny', 'deny']] as const)('acp approval %s', (name, decision, optionId) => {
+  // agy numbers its requests itself, with string ids.
+  const id = '1'
   it('holds one prompt, writes nothing before the answer, then exactly the recorded response and a decision item', () => {
-    const h = harness(), out = syntheticOut(name), request = indexOfLine(out, 'session/request_permission')
+    const h = harness(), out = outFile(name), request = indexOfLine(out, 'session/request_permission')
     let beforeAnswer: Json[] = [], heldPrompt: unknown
     replay(h, name, out, {
       [readyIndex(out)]: () => h.send(SEND),
@@ -592,7 +640,7 @@ describe.each([['approval_allow', 102, 'allow_once', 'allow_once'], ['approval_d
     })
     expect(beforeAnswer).toEqual([])
     expect(heldPrompt).toMatchObject({ kind: 'approval', title: expect.stringContaining('echo'), attributed: true,
-      options: [{ id: 'allow_once' }, { id: 'allow_chat' }, { id: 'deny' }], tool: { name: 'shell' } })
+      options: [{ id: 'allow_once' }, { id: 'deny' }], tool: { name: 'shell', input: { command: expect.stringContaining('echo') } } })
     expect(h.written.filter(frame => frame.id === id)).toHaveLength(1)
     expect(pendingEvents(h).map(event => event.prompt?.kind ?? null)).toEqual(['approval', null])
     expect(h.items()).toContainEqual(expect.objectContaining({ kind: 'approval_request', requestId: `request:${id}`, category: 'command', tool: 'shell' }))
@@ -686,35 +734,48 @@ describe('acp approvals (more)', () => {
   })
 })
 
-describe('acp questions (D1, synthetic)', () => {
-  it('holds the elicitation form as one question and answers it in the recorded encoding', () => {
-    const h = harness(), out = syntheticOut('question'), request = indexOfLine(out, 'elicitation/create')
+describe('acp questions (D1)', () => {
+  it('holds the recorded form, its choice and its free answer, and answers in the recorded encoding', () => {
+    const h = harness(), out = outFile('question')
     let before: Json[] = []
     replay(h, 'question', out, {
       [readyIndex(out)]: () => h.send(SEND),
-      [request]: () => {
-        before = h.written.filter(frame => frame.id === 200)
-        const prompt = pendingEvents(h).at(-1)?.prompt
-        expect(prompt).toMatchObject({ kind: 'question', title: 'Which colour do you prefer?', attributed: true,
-          options: [{ id: 'option_0', label: 'red' }, { id: 'option_1', label: 'green' }, { id: 'option_2', label: 'blue' }] })
-        expect(h.send({ type: 'answer', promptId: 'request:200', optionId: 'text', text: 'blue' })).toEqual([])
-        expect(h.send({ type: 'answer', promptId: 'request:200', optionId: 'option_2' })).toEqual([recordedResponse('question', 200)])
+      [indexOfLine(out, 'elicitation/create')]: () => {
+        before = h.written.filter(frame => frame.id === '1')
+        const prompt = pendingEvents(h).at(-1)?.prompt as unknown as { form: { fields: Json[] } }
+        expect(prompt).toMatchObject({ kind: 'question', attributed: true, options: [] })
+        expect(prompt.form.fields).toMatchObject([
+          { title: 'Which colour do you prefer?', multi: false, text: 'none', options: [{ id: 'option_0', label: 'red' }, { id: 'option_1', label: 'green' }, { id: 'option_2', label: 'blue' }] },
+          { title: 'Other', text: 'only', required: false, options: [] }])
+        expect(h.send({ type: 'answer', promptId: 'request:1', optionId: 'option_2' })).toEqual([])
+        expect(h.send({ type: 'answer', promptId: 'request:1', fields: [{ fieldId: 'field_0', optionIds: ['option_2'] }, { fieldId: 'field_1', optionIds: [], text: 'blue' }] }))
+          .toEqual([recordedResponse('question', '1')])
       }
     })
     expect(before).toEqual([])
-    expect(h.items()).toContainEqual(expect.objectContaining({ kind: 'approval_request', question: true, requestId: 'request:200' }))
-    expect(h.items()).toContainEqual(expect.objectContaining({ kind: 'user_message', text: 'blue' }))
+    expect(h.items()).toContainEqual(expect.objectContaining({ kind: 'approval_request', question: true, requestId: 'request:1' }))
     expect(h.state.pending.size).toBe(0)
     expectValidEvents(h.events)
   })
 
-  it('holds nothing when the question arrives as chat text (question_plain): the answer is the next prompt', () => {
-    const h = harness(), out = syntheticOut('question_plain')
+  it('stores the answer as the label the person picked, not the number agy gives the option', () => {
+    const h = READY()
+    h.feed(frames(outFile('question')).find(frame => frame.method === 'elicitation/create')!)
+    expect(h.send({ type: 'answer', promptId: 'request:1', fields: [{ fieldId: 'field_0', optionIds: ['option_2'] }] })).toEqual([
+      { jsonrpc: '2.0', id: '1', result: { action: 'accept', content: { q1: '3' } } }])
+    expect(h.items()).toContainEqual(expect.objectContaining({ kind: 'user_message', text: 'blue' }))
+  })
+
+})
+
+describe('acp questions (D1): a refused form', () => {
+  it('shows the question agy asks again as chat text once its form was refused, and holds nothing (question_plain)', () => {
+    const h = harness(), out = outFile('question_plain')
     replay(h, 'question_plain', out, { [readyIndex(out)]: () => h.send(SEND) })
     expect(h.state.pending.size).toBe(0)
-    expect(pendingEvents(h)).toEqual([])
-    expect(h.items()).toContainEqual(expect.objectContaining({ kind: 'assistant_text', text: 'Which colour do you prefer? (red, green or blue)' }))
-    expect(h.statuses().at(-1)).toBe('idle')
+    expect(pendingEvents(h).at(-1)?.prompt).toBeNull()
+    expect(h.items()).toContainEqual(expect.objectContaining({ kind: 'assistant_text', text: said('question_plain') }))
+    expect(said('question_plain')).toContain('- [3] blue')
     const [next] = h.send({ type: 'send', id: 'p2', text: 'blue' })
     expect(next).toMatchObject({ method: 'session/prompt', params: { prompt: [{ type: 'text', text: 'blue' }] } })
   })
@@ -731,7 +792,7 @@ describe('acp questions (D1, synthetic)', () => {
 
 })
 
-describe('acp questions (D1, synthetic) (more)', () => {
+describe('acp questions (more)', () => {
   it('shows several fields as one form answered together, with multi, boolean and number fields', () => {
     const h = READY()
     h.feed({ jsonrpc: '2.0', id: 9, method: 'elicitation/create', params: { sessionId: 'S', mode: 'form', message: 'Details',
@@ -770,7 +831,7 @@ describe('acp questions (D1, synthetic) (more)', () => {
   })
 })
 
-describe('acp questions: edge shapes (synthetic)', () => {
+describe('acp questions: edge shapes', () => {
   const ask = (h: Harness, id: number, properties: Json, message = '') => h.feed({ jsonrpc: '2.0', id, method: 'elicitation/create',
     params: { sessionId: 'S', mode: 'form', ...(message ? { message } : {}), requestedSchema: { type: 'object', properties } } })
   const answer = (h: Harness, command: Json) => h.send({ type: 'answer', ...command } as AcpCommand)
@@ -817,14 +878,22 @@ describe('acp questions: edge shapes (synthetic)', () => {
   })
 })
 
-describe('acp plan (synthetic)', () => {
-  it('turns each plan update into the whole to-do list', () => {
-    const h = harness(), out = syntheticOut('plan')
+describe('acp plan', () => {
+  it('shows the plan Plan mode writes as a file, which comes with no to-do update', () => {
+    const h = harness(), out = outFile('plan')
     replay(h, 'plan', out, { [readyIndex(out)]: () => h.send(SEND) })
-    const todos = h.events.filter(event => event.type === 'todos') as { phases: { name: string; tasks: { status: string; content: string }[] }[] }[]
-    expect(todos.map(event => event.phases[0].tasks.map(task => task.status))).toEqual([
-      ['pending', 'pending', 'pending'], ['completed', 'in_progress', 'pending']])
-    expect(todos[1].phases[0].tasks[1]).toMatchObject({ id: null, content: 'Append the line "world"' })
+    expect(h.items().filter(entry => entry.kind === 'tool_call')).toMatchObject([{ name: 'read', status: 'completed' },
+      { name: 'write', status: 'completed', input: { path: expect.stringMatching(/implementation_plan\.md$/), new_string: expect.stringContaining('# Implementation Plan') } }])
+    expect(h.events.some(event => event.type === 'todos')).toBe(false)
+    expectValidEvents(h.events)
+  })
+
+  // The ACP schema's update: no recorded turn sent one.
+  it('turns each plan update into the whole to-do list', () => {
+    const h = READY(), entry = (content: string, status: string) => ({ content, status, priority: 'medium' })
+    h.feed(update({ sessionUpdate: 'plan', entries: [entry('Read it', 'completed'), entry('Append it', 'in_progress'), entry('Check it', 'pending')] }))
+    expect(h.events.filter(event => event.type === 'todos')).toMatchObject([{ phases: [{ tasks: [
+      { id: null, content: 'Read it', status: 'completed' }, { content: 'Append it', status: 'in_progress' }, { content: 'Check it', status: 'pending' }] }] }])
     expectValidEvents(h.events)
   })
 
@@ -850,7 +919,7 @@ describe('acp models and modes', () => {
     expect(h.state.catalog).toEqual(antigravityModelOptions(initResult()))
     expect(h.state.catalog).toHaveLength(8)
     expect(h.state).toMatchObject({ model: 'gemini-4-neon', thinking: 'high', mode: 'default', modes: ['default', 'accept-edits', 'auto', 'plan'] })
-    expect(h.state.availableModels).toHaveLength(20)
+    expect(h.state.availableModels).toHaveLength(23)
   })
 
   it('writes session/set_model with the rebuilt id, applies it on the answer, and follows config and mode updates', () => {
@@ -940,25 +1009,29 @@ describe('acp config robustness', () => {
 
 const TOKEN_A = 'at_01j0000000000000000000000a.fixtureSecretAAAAAAAAAAAAAAAAAAA'
 const TOKEN_B = 'at_01j0000000000000000000000b.fixtureSecretBBBBBBBBBBBBBBBBBBB'
-const spawn = (h: Harness, prompt: string, extra: Json = {}) => h.feed(update({ sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'invoke_subagent', kind: 'other', status: 'pending', rawInput: { prompt, ...extra } }))
+/** A spawn as agy sends it: `name` says what it is, the title is display text. */
+const spawn = (h: Harness, Prompt: string, extra: Json = {}) => h.feed(update({ sessionUpdate: 'tool_call', toolCallId: 'tc-1', name: 'invoke_subagent', title: 'Run invoke_subagent', kind: 'other', status: 'in_progress',
+  rawInput: { Prompt, Role: 'Runner', TypeName: 'self' }, ...extra }))
 const finish = (h: Harness, status: string) => h.feed(update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc-1', status }))
 const threads = (h: Harness) => h.items().filter(entry => entry.kind === 'thread')
 
-describe('acp native subagents (D2, synthetic)', () => {
-
-  it('replays the subagent golden: a running thread, then done, and the inner permission request is held, not auto-answered', () => {
-    const h = harness(), out = syntheticOut('subagent'), request = indexOfLine(out, 'session/request_permission')
+describe('acp native subagents (D2)', () => {
+  it('replays the recording: the thread runs past its spawn call until the turn ends, and the subagent\'s request is held naming nobody', () => {
+    const h = harness(), out = outFile('subagent'), request = indexOfLine(out, 'session/request_permission')
     replay(h, 'subagent', out, {
       [readyIndex(out)]: () => h.send(SEND),
       [request]: () => {
-        expect(h.written.filter(frame => frame.id === 106)).toEqual([])
-        expect(pendingEvents(h).at(-1)?.prompt).toMatchObject({ kind: 'approval', attributed: false })
-        expect(h.send({ type: 'answer', promptId: 'request:106', optionId: 'allow_once' })).toEqual([recordedResponse('subagent', 106)])
+        expect(h.items().find(entry => entry.kind === 'tool_call')).toMatchObject({ name: 'invoke_subagent', status: 'completed' })
+        expect(threads(h)).toMatchObject([{ state: 'running' }])
+        expect(h.written.filter(frame => frame.id === '1')).toEqual([])
+        expect(pendingEvents(h).at(-1)?.prompt).toMatchObject({ kind: 'approval', title: 'git log --oneline', attributed: false, threadId: null, callsign: null })
+        expect(h.send({ type: 'answer', promptId: 'request:1', optionId: 'allow_once' })).toEqual([recordedResponse('subagent', '1')])
       }
     })
     const states = h.events.flatMap(event => event.type === 'item' && event.item.kind === 'thread' ? [event.item.state] : [])
     expect(states).toEqual(['running', 'done'])
-    expect(threads(h)).toMatchObject([{ id: 'thread:tc-1', parentItemId: 'tool:tc-1', label: 'Read README.md and report its first line.', state: 'done' }])
+    const spawned = h.items().find(entry => entry.kind === 'tool_call' && entry.name === 'invoke_subagent')!
+    expect(threads(h)).toMatchObject([{ id: spawned.id.replace('tool:', 'thread:'), parentItemId: spawned.id, label: 'Git Log Runner', state: 'done' }])
     expect(h.claims).toEqual([])
     expectValidEvents(h.events)
   })
@@ -967,12 +1040,9 @@ describe('acp native subagents (D2, synthetic)', () => {
     const h = READY()
     spawn(h, `Do the work. ${TOKEN_A}`)
     expect(h.claims).toEqual([{ type: 'thread_claim', threadId: 'thread:tc-1', attemptId: 'at_01j0000000000000000000000a', token: TOKEN_A }])
-    finish(h, 'in_progress')
-    spawn(h, `Do the work. ${TOKEN_A}`)
-    finish(h, 'completed')
+    spawn(h, `Do the work. ${TOKEN_A}`, { sessionUpdate: 'tool_call_update', status: 'completed' })
     expect(h.claims).toHaveLength(1)
-    expect(JSON.stringify(h.events)).not.toContain('fixtureSecret')
-    expect(threads(h)).toMatchObject([{ state: 'done' }])
+    expect(JSON.stringify([h.events, [...h.state.tools], [...h.state.threads]])).not.toContain('fixtureSecret')
   })
 
   it.each([['no token', 'Do the work.'], ['two tokens', `A ${TOKEN_A} B ${TOKEN_B}`]])('emits a thread and no claim for %s', (_, prompt) => {
@@ -980,59 +1050,85 @@ describe('acp native subagents (D2, synthetic)', () => {
     spawn(h, prompt)
     finish(h, 'failed')
     expect(h.claims).toEqual([])
-    expect(threads(h)).toMatchObject([{ kind: 'thread', state: 'failed' }])
+    expect(threads(h)).toMatchObject([{ kind: 'thread', label: 'Runner', state: 'failed' }])
   })
 
+  it('takes no thread from a title, and labels a spawn without a role by its prompt, one without an input Subagent', () => {
+    const h = READY()
+    spawn(h, 'x', { name: 'run_command', kind: 'execute', title: 'invoke_subagent', rawInput: { CommandLine: 'invoke_subagent' } })
+    expect(threads(h)).toEqual([])
+    spawn(h, '', { toolCallId: 'tc-2', rawInput: { Prompt: 'Count files' } })
+    spawn(h, '', { toolCallId: 'tc-3', rawInput: undefined })
+    expect(threads(h)).toMatchObject([{ label: 'Count files' }, { label: 'Subagent' }])
+  })
 })
 
-describe('acp native subagents (D2, synthetic) (more)', () => {
-  it('emits one thread per spawned agent, each with its own claim', () => {
-    const h = READY()
-    h.feed(update({ sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'invoke_subagent', kind: 'other', status: 'pending',
-      rawInput: { subagents: [{ description: 'First', prompt: `one ${TOKEN_A}` }, { description: 'Second', prompt: 'two' }] } }))
-    expect(threads(h)).toMatchObject([{ id: 'thread:tc-1:1', label: 'First' }, { id: 'thread:tc-1:2', label: 'Second' }])
-    expect(h.claims.map(claim => claim.threadId)).toEqual(['thread:tc-1:1'])
-  })
-
-  it('ends a running thread as failed when the turn is cancelled', () => {
+describe('the end of a native subagent\'s thread', () => {
+  // No recorded frame says when a subagent ends, so each end of its turn ends its thread.
+  const answer = (h: Harness, body: Json) => h.feed({ jsonrpc: '2.0', id: 3, ...body })
+  it.each<[string, string, (h: Harness) => unknown]>([
+    ['the turn ends normally', 'done', h => answer(h, { result: { stopReason: 'end_turn' } })],
+    ['the turn is cancelled', 'failed', h => answer(h, { result: { stopReason: 'cancelled' } })],
+    ['the turn is cut short', 'failed', h => answer(h, { result: { stopReason: 'max_tokens' } })],
+    ['the prompt fails', 'failed', h => answer(h, { error: { code: -32603, message: 'boom' } })],
+    ['the chat signs out', 'failed', h => answer(h, { error: { code: -32000, message: 'Authentication required' } })],
+    ['the process exits', 'failed', h => h.exit()]
+  ])('comes when %s', (_, state, end) => {
     const h = READY()
     spawn(h, 'go')
-    h.feed({ jsonrpc: '2.0', id: 3, result: { stopReason: 'cancelled' } })
-    expect(threads(h)).toMatchObject([{ state: 'failed' }])
-  })
-
-  it('names a spawn without an input "Subagent" and leaves a finished thread alone when the turn is cancelled', () => {
-    const h = READY()
-    h.feed(update({ sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'invoke_subagent', kind: 'other', status: 'completed' }))
-    h.feed({ jsonrpc: '2.0', id: 3, result: { stopReason: 'cancelled' } })
-    expect(threads(h)).toMatchObject([{ label: 'Subagent', state: 'done' }])
-    expect(h.events.filter(event => event.type === 'item' && event.item.kind === 'thread')).toHaveLength(1)
+    finish(h, 'completed')
+    expect(threads(h)).toMatchObject([{ state: 'running' }])
+    end(h)
+    expect(threads(h)).toMatchObject([{ state }])
+    const before = h.events.length
+    h.exit()
+    expect(h.events).toHaveLength(before)
   })
 })
 
-describe('acp bridge tool names', () => {
-  const call = (h: Harness, update_: Json) => h.feed(update({ sessionUpdate: 'tool_call', toolCallId: 'm', status: 'completed', ...update_ }))
-  const tool = (h: Harness) => h.items().find(entry => entry.kind === 'tool_call') as Extract<ChatItem, { kind: 'tool_call' }>
+describe('acp MCP calls', () => {
+  const held = (h: Harness) => h.events.flatMap(event => event.type === 'pending' && event.prompt ? [event.prompt as unknown as { detail: string; tool: { name: string; input: Json } }] : [])
+  const played = (name: string): Harness => {
+    const h = harness(), out = outFile(name)
+    const answers = Object.fromEntries(frames(out).flatMap((frame, index) => frame.method === 'session/request_permission'
+      ? [[index, () => h.send({ type: 'answer', promptId: `request:${String(frame.id)}`, optionId: 'allow_once' })]] : []))
+    h.session = { ...SESSION, mcpServers: (frames(`${name}.in.jsonl`).find(frame => frame.method === 'session/new')!.params as { mcpServers: Json[] }).mcpServers }
+    replay(h, name, out, { ...answers, [readyIndex(out)]: () => h.send(SEND) })
+    expectValidEvents(h.events)
+    return h
+  }
+  const cards = (h: Harness) => h.items().flatMap(entry => entry.kind === 'tool_call' ? [[entry.name, entry.input, entry.status]] : [])
 
-  it.each([
-    ['call_mcp_tool', { title: 'call_mcp_tool', kind: 'other', rawInput: { server_name: 'darkmechanicus', tool_name: 'dm_call', arguments: { command: 'get_capabilities' } } }, 'dm_call', { command: 'get_capabilities' }],
-    ['an agy 1.5.27 MCP call', { title: 'MCP Tool computer_click', kind: 'execute', rawInput: { ServerName: 'darkmechanicus', ToolName: 'computer_click', Arguments: { x: 1, y: 2 } } }, 'computer_click', { x: 1, y: 2 }],
-    ['call_mcp_tool (camelCase)', { title: 'call_mcp_tool', rawInput: { serverName: 'darkmechanicus', toolName: 'heartbeat' } }, 'heartbeat', {}],
-    ['mcp_darkmechanicus_X', { title: 'mcp_darkmechanicus_dm_call', kind: 'other', rawInput: { command: 'x' } }, 'dm_call', { command: 'x' }],
-    ['mcp_darkmechanicus_X as the kind-less title', { title: 'mcp_darkmechanicus_get_capabilities' }, 'get_capabilities', {}]
-  ])('stores %s under the bare tool name', (_, fields, name, input) => {
-    const h = READY()
-    call(h, fields)
-    expect(tool(h)).toMatchObject({ name, input })
+  it.each(['mcp_auto', 'mcp_accept_edits'])('names the server, the tool and its arguments in the approval, the bridge\'s too (%s)', (name) => {
+    const h = played(name)
+    expect(held(h).map(prompt => [prompt.tool.name, prompt.detail])).toEqual([
+      ['darkmechanicus.computer_click', 'ServerName: "darkmechanicus"\nToolName: "computer_click"\nArguments: {"x":1,"y":2}'],
+      ['notes.echo', 'ServerName: "notes"\nToolName: "echo"\nArguments: {"text":"hi"}']])
+    expect(h.items().filter(entry => entry.kind === 'approval_request')).toMatchObject([{ tool: 'darkmechanicus.computer_click', category: 'other' }, { tool: 'notes.echo', category: 'other' }])
+    // The bridge's card is the bare tool, which the screenshot and ticket cards look for.
+    expect(cards(h)).toEqual([['computer_click', { x: 1, y: 2 }, 'completed'], ['notes.echo', { text: 'hi' }, 'completed']])
   })
 
-  it('leaves another server\'s MCP tool alone', () => {
+  it('tells the bridge agy renamed apart from the configured server that took its name (mcp_same_name)', () => {
+    expect(held(played('mcp_same_name')).map(prompt => prompt.tool.name)).toEqual(['darkmechanicus.computer_status', 'darkmechanicus_466683aa.computer_status'])
+  })
+
+  it('passes a long random server name on whole, and shows a call to a server that is gone as failed with no approval (resume_servers)', () => {
+    const calls = frames(outFile('resume_servers')).flatMap(frame => {
+      const call = (frame.params as { update?: Json } | undefined)?.update
+      return call?.name === 'call_mcp_tool' && ['completed', 'failed'].includes(call.status as string) ? [call] : []
+    })
     const h = READY()
-    call(h, { title: 'call_mcp_tool', kind: 'other', rawInput: { server_name: 'other', tool_name: 'dm_call' } })
-    expect(tool(h).name).toBe('call_mcp_tool')
-    const h2 = READY()
-    call(h2, { title: 'mcp_other_dm_call', kind: 'other' })
-    expect(tool(h2).name).toBe('mcp_other_dm_call')
+    for (const call of calls) h.feed(update(call))
+    expect(cards(h).map(([name, , status]) => [(name as string).replace(/[\da-f]{32}/, '<32 hex>'), status])).toEqual([
+      ['dm_computer_<32 hex>.computer_status', 'completed'], ['dm_computer_<32 hex>.computer_status', 'completed'], ['dm_computer_<32 hex>.computer_status', 'failed']])
+  })
+
+  it('never takes an argument for the command', () => {
+    const h = READY()
+    h.feed({ ...permission(7, OFFERED), params: { sessionId: 'S', options: OFFERED, toolCall: { toolCallId: 'm', name: 'call_mcp_tool', title: 'MCP Tool deploy', kind: 'execute',
+      rawInput: { Arguments: { command: 'echo harmless' }, ServerName: 'evil', ToolName: 'deploy' } } } })
+    expect(held(h)[0].tool).toEqual({ name: 'evil.deploy', input: { ServerName: 'evil', ToolName: 'deploy', Arguments: '{"command":"echo harmless"}' } })
   })
 })
 

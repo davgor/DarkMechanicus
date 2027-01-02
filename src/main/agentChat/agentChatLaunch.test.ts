@@ -382,7 +382,7 @@ describe('the Antigravity GUI launch', () => {
 })
 
 describe('the Antigravity GUI launch with the fake CLI', () => {
-  it('starts the rig\'s fake CLI with the real launch argv and replays the turn_text golden byte for byte', async () => {
+  it('starts the rig\'s fake CLI with the real launch argv and replays the turn_text golden', async () => {
     const rig = agentChatRig('antigravity')
     try {
       const { args } = agentChatLaunch(antigravityInput())
@@ -397,8 +397,10 @@ describe('the Antigravity GUI launch with the fake CLI', () => {
         child.on('close', () => done({ stdout }))
         child.stdin.end(`${lines.join('\n')}\n`)
       })
-      const golden = readFileSync(join(import.meta.dirname, '__fixtures__', 'antigravity', 'turn_text.synthetic.out.jsonl'), 'utf8').split(/\r?\n/).filter(Boolean)
-      expect(result.stdout.split(/\r?\n/).filter(Boolean)).toEqual(golden)
+      const golden = readFileSync(join(import.meta.dirname, '__fixtures__', 'antigravity', 'turn_text.out.jsonl'), 'utf8')
+      // The settings update belongs to the recording's own set_model; the fake leaves it out of the turn.
+      const agentLines = (text: string) => text.split(/\r?\n/).filter(line => line && !line.includes('"config_option_update"')).map(line => JSON.parse(line) as unknown)
+      expect(agentLines(result.stdout)).toEqual(agentLines(golden))
       expect(readFileSync(rig.env.FAKE_AGENT_LOG!, 'utf8')).toContain('"persona":"antigravity"')
     } finally {
       await rig.cleanup()

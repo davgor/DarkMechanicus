@@ -30,7 +30,7 @@ import { hostSessionsKindOf, launchHasMailbox, removeDmClientDescriptor, writeLa
 import type { TerminalSessionsDeps } from '../terminals/terminalSessions'
 import { agentChatLaunch, type AgentChatLaunchSpec } from './agentChatLaunch'
 import { startAgentProcess, type AgentProcess, type AgentProcessExit } from './agentProcess'
-import { acpInitLines, createAcpState, encodeAcpCommand, translateAcpLine, type AcpProtocolState } from './acpProtocol'
+import { acpInitLines, acpProcessEnded, createAcpState, encodeAcpCommand, translateAcpLine, type AcpProtocolState } from './acpProtocol'
 import { claudeInitLines, claudeInputClipped, createClaudeProtocolState, encodeClaudeCommand, translateClaudeLine, type ClaudeProtocolState } from './claudeProtocol'
 import { codexInitLines, codexStderrDetail, createCodexProtocolState, encodeCodexCommand, translateCodexLine, type CodexProtocolState } from './codexProtocol'
 import { createOmpState, encodeOmpCommand, initLines, translateOmpLine, type OmpEvent, type OmpRequest, type OmpState } from './ompProtocol'
@@ -1274,6 +1274,11 @@ class SessionManager {
     this.clearInterrupt(entry)
     this.clearPrompts(entry)
     this.failRequests(entry)
+    if (entry.protocol === 'antigravity') {
+      const ended = acpProcessEnded(entry.acp, this.now())
+      entry.acp = ended.state
+      for (const event of ended.events) this.emit(entry, event)
+    }
     this.resetStall(entry)
     entry.release?.()
     entry.release = undefined

@@ -2937,7 +2937,7 @@ describe('codex native GUI disposal ends the process tree', () => {
   })
 })
 
-type AcpFrame = { jsonrpc?: string; id?: number; method?: string; params?: Record<string, unknown>; result?: unknown }
+type AcpFrame = { jsonrpc?: string; id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown }
 const acpFrames = (r: Rig): AcpFrame[] => r.writes.map(line => JSON.parse(line) as AcpFrame)
 const sentAcp = (r: Rig, method: string) => acpFrames(r).filter(frame => frame.method === method)
 const acpKinds = (r: Rig, chat: ChatRef) => r.store.readTranscript(chat)!.items.map(item => item.kind)
@@ -2970,7 +2970,7 @@ describe('antigravity native GUI start and resume', () => {
     await eventually(() => r.sessions.snapshot(chat).status === 'idle' && acpKinds(r, chat).includes('assistant_text'))
     expect(acpStatuses(r, chat)).toEqual(['starting', 'idle', 'busy', 'idle'])
     expect(r.store.readTranscript(chat)!.items.flatMap(item => item.kind === 'user_message' || item.kind === 'assistant_text' ? [item.text] : []))
-      .toEqual(['Think briefly about turn_text', 'Seven is the only prime number that is one less than a power of two.'])
+      .toEqual(['Think briefly about turn_text', 'Seven is the fourth prime number and the smallest number of sides of a regular polygon that cannot be constructed with a compass and straightedge.'])
     expect(r.store.getChat(chat)).toMatchObject({ sessionId: 'session-0001', sessionStarted: true, kickoffSent: true })
     // Antigravity gets no Claude settings or Skitarii files: its instructions go over the protocol.
     expect(existsSync(join(r.userData, 'agents', 'settings', `${chat.id}.json`))).toBe(false)
@@ -3091,13 +3091,13 @@ describe('antigravity native GUI approvals and Stop', () => {
     await r.sessions.start(chat, { firstMessage: APPROVAL_TURN })
     await eventually(() => r.sessions.snapshot(chat).pending !== null)
     const pending = r.sessions.snapshot(chat).pending!
-    expect(pending).toMatchObject({ kind: 'approval', title: 'echo yes > approved.txt', arbitration: { state: 'off', reason: null } })
+    expect(pending).toMatchObject({ kind: 'approval', title: 'echo "yes" > approved.txt', arbitration: { state: 'off', reason: null } })
     // A renderer that attaches later reads the same prompt from a fresh snapshot and the attention list.
     expect(r.sessions.snapshot(chat).pending).toEqual(pending)
     expect(r.sessions.attention(r.repo)).toEqual([expect.objectContaining({ chatId: chat.id, promptId: pending.id, kind: 'approval', shown: true })])
     await r.sessions.answer(chat, { promptId: pending.id, optionId: 'allow_once' })
     await expect(r.sessions.answer(chat, { promptId: pending.id, optionId: 'allow_once' })).rejects.toMatchObject({ code: 'stale_prompt' })
-    expect(acpFrames(r).filter(frame => frame.id === 102 && frame.method === undefined)).toEqual([{ jsonrpc: '2.0', id: 102, result: { outcome: { outcome: 'selected', optionId: 'allow_once' } } }])
+    expect(acpFrames(r).filter(frame => frame.id === '1' && frame.method === undefined)).toEqual([{ jsonrpc: '2.0', id: '1', result: { outcome: { outcome: 'selected', optionId: 'allow' } } }])
     await eventually(() => r.sessions.snapshot(chat).status === 'idle')
     expect(r.store.readTranscript(chat)!.items.filter(item => item.kind === 'approval_request' || item.kind === 'approval_decision')).toEqual([
       expect.objectContaining({ kind: 'approval_request', requestId: pending.id, category: 'command' }),
@@ -3114,7 +3114,7 @@ describe('antigravity native GUI approvals and Stop', () => {
     await r.sessions.interrupt(chat)
     expect(r.sessions.snapshot(chat).pending).toBeNull()
     expect(acpFrames(r).slice(-2)).toEqual([
-      { jsonrpc: '2.0', id: 102, result: { outcome: { outcome: 'cancelled' } } },
+      { jsonrpc: '2.0', id: '1', result: { outcome: { outcome: 'cancelled' } } },
       { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 'session-0001' } }
     ])
     await eventually(() => r.sessions.snapshot(chat).status === 'idle')
@@ -3200,13 +3200,13 @@ describe('antigravity native GUI images, threads and tool images', () => {
     await eventually(() => r.sessions.snapshot(chat).status === 'idle')
     const tool = r.sessions.snapshot(chat).items.find(item => item.kind === 'tool_call')!
     expect(tool).toMatchObject({ name: 'computer_screenshot', status: 'completed', images: [expect.objectContaining({ mime: 'image/png' })],
-      resultSummary: 'Image size: 824x503 pixels. It shows the window in front.' })
+      resultSummary: 'Image size: 32x32 pixels.' })
   })
 
   it('binds a native subagent to the attempt its prompt claims once the project verifies it', async () => {
     const fixture = editedFixtures(directory => {
-      const file = join(directory, 'antigravity', 'subagent.synthetic.out.jsonl')
-      writeFileSync(file, readFileSync(file, 'utf8').replaceAll('Read README.md and report its first line.', `Read README.md. Claim ${CLAIM}`))
+      const file = join(directory, 'antigravity', 'subagent.out.jsonl')
+      writeFileSync(file, readFileSync(file, 'utf8').replaceAll('"Prompt":"Run the shell command', `"Prompt":"Claim ${CLAIM}. Run the shell command`))
     })
     const r = rig('antigravity', {}, fixture)
     verifiedClaim(r, 'DM-442')
@@ -3215,8 +3215,15 @@ describe('antigravity native GUI images, threads and tool images', () => {
     await settled(r)
     await eventually(() => r.deps.bindings.threadsOf(chat).length === 1)
     expect(r.claims.verified).toEqual([ATTEMPT])
-    expect(r.deps.bindings.threadsOf(chat)).toEqual([expect.objectContaining({ kind: 'attempt', attemptId: ATTEMPT, threadId: expect.stringContaining('thread:tc-1') })])
-    expect(readFileSync(r.bindingsFile, 'utf8')).not.toContain(CLAIM.split('.')[1])
+    expect(r.deps.bindings.threadsOf(chat)).toEqual([expect.objectContaining({ kind: 'attempt', attemptId: ATTEMPT, threadId: expect.stringContaining('thread:call_') })])
+    const stored = () => r.store.readTranscript(chat)!.items.filter(item => item.kind === 'thread')
+    await eventually(() => r.sessions.snapshot(chat).pending !== null && stored()[0]?.callsign?.ticketKey === 'DM-442')
+    expect(stored()).toMatchObject([{ state: 'running', callsign: { role: 'Acolyte', ticketKey: 'DM-442', ticketVerified: true } }])
+    // The subagent's own command asks: nothing ties its call to the thread, so the request names nobody.
+    expect(r.sessions.snapshot(chat).pending).toMatchObject({ title: 'git log --oneline', threadId: null, callsign: null })
+    for (const text of [readFileSync(r.bindingsFile, 'utf8'), JSON.stringify(r.pushes), JSON.stringify(r.store.readTranscript(chat))]) expect(text).not.toContain(CLAIM.split('.')[1])
+    await r.sessions.stop(chat)
+    expect(stored()).toMatchObject([{ state: 'failed' }])
   })
 })
 

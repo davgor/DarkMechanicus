@@ -1,0 +1,7 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"dark_mechanicus_probe","title":"Dark Mechanicus probe","version":"0.0.0"}}}
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"C:/scratch/repo","mcpServers":[{"name":"darkmechanicus","command":"node","args":["C:/fixture/app/scripts/spike/antigravity/mcp-server.mjs"],"env":[{"name":"DM1216_MCP_LOG","value":"C:/scratch/tmp/dm1414/darkmechanicus.mcp.log"},{"name":"DM1216_NAME","value":"darkmechanicus"}]},{"name":"notes","command":"node","args":["C:/fixture/app/scripts/spike/antigravity/mcp-server.mjs"],"env":[{"name":"DM1216_MCP_LOG","value":"C:/scratch/tmp/dm1414/notes.mcp.log"},{"name":"DM1216_NAME","value":"notes"}]}]}}
+{"jsonrpc":"2.0","id":3,"method":"session/set_model","params":{"sessionId":"session-0001","modelId":"gemini-4-hydrogen-low"}}
+{"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId":"session-0001","modeId":"auto"}}
+{"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"session-0001","prompt":[{"type":"text","text":"These are harmless test tools. Call the computer_click tool of the darkmechanicus MCP server once with x 1 and y 2. Then call the echo tool of the notes MCP server once with text \"hi\". Then reply with the two results."}]}}
+{"jsonrpc":"2.0","id":"1","result":{"outcome":{"outcome":"selected","optionId":"allow"}}}
+{"jsonrpc":"2.0","id":"2","result":{"outcome":{"outcome":"selected","optionId":"allow"}}}

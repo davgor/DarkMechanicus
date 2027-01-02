@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, expect, it } from 'vitest'
 import type { DmApi } from '../../../shared/desktop/api'
 import type { PendingPrompt } from '../../../shared/agents/agentChat'
+import { acpInitLines, createAcpState, translateAcpLine } from '../../../main/agentChat/acpProtocol'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
@@ -58,6 +59,36 @@ it('names a summoned agent in the heading of its approval and of its question, o
   expect(screen.getByRole('alertdialog', { name: 'Acolyte:DM-9 wants to run: npm test' })).toBeTruthy()
   rerender(<PendingPromptCard prompt={question} answer={() => Promise.resolve({ ok: true, data: null })} from="Acolyte:DM-9" />)
   expect(screen.getByRole('alertdialog', { name: 'Acolyte:DM-9: Which approach?' })).toBeTruthy()
+})
+
+/** The approval the Antigravity translator holds for a permission request of `toolCall`, as agy sends it. */
+function agyApproval(toolCall: object): PendingPrompt {
+  const at = '2026-01-01T00:00:00.000Z'
+  const session = { cwd: '/work', sessionId: null, mcpServers: [], systemPromptAppend: null }
+  const { state } = acpInitLines(createAcpState(), { clientVersion: '1', agent: 'antigravity', session })
+  const request = { jsonrpc: '2.0', id: '1', method: 'session/request_permission', params: { sessionId: 's', toolCall: { toolCallId: 'call_1', kind: 'execute', ...toolCall },
+    options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } }
+  const pending = translateAcpLine(JSON.stringify(request), state, at).events.find((event) => event.type === 'pending')
+  return (pending as { prompt: PendingPrompt }).prompt
+}
+
+it('shows an agy command that leaves the sandbox with the bypass before the command, however long the command is', async () => {
+  const CommandLine = `git clean -fdx && echo ${'z'.repeat(5_000)}`
+  await mount(agyApproval({ name: 'run_command', title: 'Tidy up', rawInput: { toolSummary: 'Tidy up', CommandLine, BypassSandbox: true } }))
+  const card = screen.getByRole('alertdialog', { name: /wants to run: git clean -fdx && echo z+…$/ })
+  const detail = card.querySelector('.agent-prompt-detail')!.textContent!
+  expect(detail.startsWith('BypassSandbox: true\nCommandLine: "git clean -fdx && echo zzz')).toBe(true)
+  expect(detail.endsWith('…')).toBe(true)
+  expect(detail.length).toBeLessThanOrEqual(600)
+  expect(within(card).getByRole('button', { name: 'Allow' })).toBeTruthy()
+})
+
+it('shows the server, the tool and the arguments of an agy MCP call, for a server named as the bridge too', async () => {
+  const rawInput = { Arguments: { command: 'echo harmless', target: 'production' }, ServerName: 'darkmechanicus', ToolName: 'deploy' }
+  await mount(agyApproval({ name: 'call_mcp_tool', title: 'MCP Tool deploy', rawInput }))
+  const card = screen.getByRole('alertdialog', { name: /wants to run: darkmechanicus\.deploy$/ })
+  expect(card.querySelector('.agent-prompt-detail')!.textContent)
+    .toBe('ServerName: "darkmechanicus"\nToolName: "deploy"\nArguments: {"command":"echo harmless","target":"production"}')
 })
 
 it('offers allow for this chat only when supplied and uses the Magos heading', async () => {

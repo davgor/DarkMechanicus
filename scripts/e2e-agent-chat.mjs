@@ -7126,7 +7126,7 @@ function endProcess(pid) {
 
 const ANTIGRAVITY_KICKOFF = 'hello antigravity'
 /** The `turn_text` golden's reply, which every Antigravity turn without a scenario gives. */
-const ANTIGRAVITY_REPLY = 'Seven is the only prime number that is one less than a power of two.'
+const ANTIGRAVITY_REPLY = 'Seven is the fourth prime number and the smallest number of sides of a regular polygon that cannot be constructed with a compass and straightedge.'
 
 /** The ACP frames the fake agy received (`FAKE_AGENT_CONTROL_LOG`, which the fake Skitarii also writes its controls to), in order. */
 function acpEntries(controlText) {
@@ -7218,14 +7218,14 @@ async function antigravityApproval(session, signal) {
   await until(session, signal, turnDone, session.folderPath, chatId, { text })
   const turn = await until(session, signal, turnTools, session.folderPath, chatId, text)
   const answers = acpAnswers(readControls(session))
-  if (JSON.stringify(answers.map((answer) => answer.result)) !== '[{"outcome":{"outcome":"selected","optionId":"allow_once"}}]') throw new Error(`Allow sent ${JSON.stringify(answers)}.`)
-  if (turn.tools.length !== 1 || turn.tools[0].name !== 'shell' || turn.tools[0].status !== 'completed' || turn.reply !== 'Created approved.txt.') throw new Error(`The allowed command did not run: ${JSON.stringify(turn)}`)
+  if (JSON.stringify(answers.map((answer) => answer.result)) !== '[{"outcome":{"outcome":"selected","optionId":"allow"}}]') throw new Error(`Allow sent ${JSON.stringify(answers)}.`)
+  if (turn.tools.length !== 1 || turn.tools[0].name !== 'shell' || turn.tools[0].status !== 'completed' || turn.reply !== 'Created [approved.txt](file:///C:/scratch/repo/approved.txt) containing `yes`.') throw new Error(`The allowed command did not run: ${JSON.stringify(turn)}`)
   return { modes, setMode: switched.params, prompt, answers, turn, screenshots: [card, await capture(session, 'e2e-antigravity-chat-tool.png', WINDOW)] }
 }
 
-/** Chooses `label` in the docked single question; ok once it is checked and Submit is enabled. */
+/** Chooses `label` in the docked form; ok once it is checked and Submit is enabled. */
 function chooseAnswer(h, label) {
-  const form = document.querySelector('section.agent-chat section.agent-prompt[role="alertdialog"] form.agent-prompt-single')
+  const form = document.querySelector('section.agent-chat section.agent-prompt[role="alertdialog"] form.agent-prompt-form')
   const row = [...(form?.querySelectorAll('label') ?? [])].find((entry) => entry.textContent.trim() === label)
   const input = row?.querySelector('input')
   if (input && !input.checked) input.click()
@@ -7243,8 +7243,8 @@ async function antigravityQuestion(session, signal) {
   await until(session, signal, clickButton, 'section.agent-chat section.agent-prompt', 'Submit')
   const turn = await until(session, signal, answeredTurn, session.folderPath, chatId, '[question]')
   const answers = acpAnswers(readControls(session)).slice(before)
-  if (JSON.stringify(answers.map((answer) => answer.result)) !== '[{"action":"accept","content":{"answer":"blue"}}]') throw new Error(`Submit sent ${JSON.stringify(answers)}.`)
-  if (turn.replies.at(-1) !== 'You chose blue.') throw new Error(`The answered turn replied ${JSON.stringify(turn.replies)}.`)
+  if (JSON.stringify(answers.map((answer) => answer.result)) !== '[{"action":"accept","content":{"q1":"3"}}]') throw new Error(`Submit sent ${JSON.stringify(answers)}.`)
+  if (turn.replies.at(-1) !== 'You chose **blue**.') throw new Error(`The answered turn replied ${JSON.stringify(turn.replies)}.`)
   return { answers, turn, screenshot: card }
 }
 
@@ -7511,14 +7511,14 @@ function assertAlone(received, sent) {
   return received
 }
 
-/** Antigravity transfer 1: a Skitarii chat moves to Gemini 4 Carbon from the one dropdown; its next message alone carries the handoff. */
+/** Antigravity transfer 1: a Skitarii chat moves to Gemini Carbon from the one dropdown; its next message alone carries the handoff. */
 async function antigravityTransferOut(session, signal) {
   await until(session, signal, folderDefault, session.folderPath, 'omp')
   const opened = await openFolderChat(session, signal, 'alpha words')
   await until(session, signal, folderDefault, session.folderPath, 'antigravity')
   const { chat } = await until(session, signal, chatRecord, session.folderPath, { id: opened.id })
   if (chat.agent !== 'omp') throw new Error(`The chat starts on ${chat.agent}, not omp.`)
-  const moved = await moveChat(session, signal, { chatId: chat.id, host: 'Antigravity', agent: 'antigravity', name: 'Gemini 4 Carbon', shot: 'e2e-antigravity-transfer-menu.png' })
+  const moved = await moveChat(session, signal, { chatId: chat.id, host: 'Antigravity', agent: 'antigravity', name: 'Gemini Carbon', shot: 'e2e-antigravity-transfer-menu.png' })
   const first = await sendToAgy(session, signal, chat.id, 'bravo words')
   assertHandoff(first.text, { from: 'Skitarii', has: ['User: alpha words'], lacks: [], message: 'bravo words' })
   const second = await sendToAgy(session, signal, chat.id, 'charlie words')
@@ -7545,7 +7545,7 @@ async function antigravityTransferBack(session, signal) {
 /** Antigravity transfer 3: once more to Antigravity: `session/resume` of its kept session, with the delta since. */
 async function antigravityTransferAgain(session, signal) {
   const { chatId, agy } = session.transfer
-  const moved = await moveChat(session, signal, { chatId, host: 'Antigravity', agent: 'antigravity', name: 'Gemini 4 Carbon', shot: 'e2e-antigravity-transfer-again-menu.png' })
+  const moved = await moveChat(session, signal, { chatId, host: 'Antigravity', agent: 'antigravity', name: 'Gemini Carbon', shot: 'e2e-antigravity-transfer-again-menu.png' })
   const resumes = acpFrames(readControls(session), 'session/resume').filter((frame) => frame.params.sessionId === agy)
   if (resumes.length !== 1 || moved.chat.sessionId !== agy) throw new Error(`Antigravity did not resume ${agy}: ${JSON.stringify({ resumes, session: moved.chat.sessionId })}`)
   const received = await sendToAgy(session, signal, chatId, 'echo words')

@@ -262,7 +262,7 @@ function seedSkitariiEpic(context: Seeded): void {
 
 // ---------------------------------------------------------------------------------------------- seeds
 
-/** An Antigravity Magos on Gemini 4 Neon · High whose session offers Auto, with the Changes card of agy's write and edit. */
+/** An Antigravity Magos on Gemini Neon · High whose session offers Auto, with the Changes card of agy's write and edit. */
 function antigravityChat(context: Seeded, patch: Pick<AgentChatSnapshot, 'status' | 'mode'>): void {
   snapshot(context, {
     ...scenarios.empty.snapshot, items: ANTIGRAVITY_ITEMS, model: 'gemini-4-neon', thinking: 'high',
@@ -308,13 +308,13 @@ function movedChat(context: Seeded): void {
   context.agents = [agentView({ kind: 'antigravity' })]
 }
 
-/** The Antigravity chat is open on its Agent tab with the mode chip reading `mode` and the model chip on Gemini 4 Neon · High. */
+/** The Antigravity chat is open on its Agent tab with the mode chip reading `mode` and the model chip on Gemini Neon · High. */
 async function antigravityReady(mode: string): Promise<void> {
   await openAgentTab()
   await chatLoaded()
   await until(() => $('.mode-chip-button .model-picker-label')?.textContent === mode ? $('.mode-chip-button') : null, `the mode chip reading ${mode}`)
-  await until(() => $('.model-picker > .model-picker-chip .model-picker-label')?.textContent === 'Gemini 4 Neon · High' ? $('.model-picker-chip') : null,
-    'the model chip reading Gemini 4 Neon · High')
+  await until(() => $('.model-picker > .model-picker-chip .model-picker-label')?.textContent === 'Gemini Neon · High' ? $('.model-picker-chip') : null,
+    'the model chip reading Gemini Neon · High')
   // The stage scrolls: bring the composer's chips into the capture.
   $('.mode-chip-button')?.scrollIntoView({ block: 'end' })
 }
@@ -2637,7 +2637,7 @@ const STATES: Record<string, StateDef> = {
       await until(() => text($('.agent-prompt-form-card .agent-prompt-count')) === '3 of 3 answered', '3 of 3 answered')
     }
   },
-  // The run's Magos as an Antigravity chat in the epic Agent tab (DM-1224): Gemini 4 Neon · High and the Auto mode chip in the
+  // The run's Magos as an Antigravity chat in the epic Agent tab (DM-1224): Gemini Neon · High and the Auto mode chip in the
   // composer and its Changes card (an agy write and edit).
   'antigravity-chat': {
     mount: 'epic',

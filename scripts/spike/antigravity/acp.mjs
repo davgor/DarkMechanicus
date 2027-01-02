@@ -1,8 +1,12 @@
 // Minimal ACP (JSON-RPC over stdio) client for the DM-1216 probes. Spawns without a shell.
 import { spawn } from 'node:child_process'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-export const AGY = process.env.AGY_EXE || join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe')
+/** The person's own install: `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows, `~/.local/bin/agy` elsewhere. */
+export const AGY = process.env.AGY_EXE || (process.platform === 'win32'
+  ? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'agy', 'bin', 'agy.exe')
+  : join(homedir(), '.local', 'bin', 'agy'))
 
 export class Acp {
   constructor(args, { cwd, env } = {}) {
