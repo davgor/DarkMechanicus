@@ -157,7 +157,7 @@ describe('Settings → Keyboard: what the recorder ignores, refuses and cancels 
     await click('Add key to New chat')
     fireEvent.keyDown(document.activeElement!, { key: 'Control', code: 'ControlLeft', ctrlKey: true })
     fireEvent.keyDown(document.activeElement!, { ...CTRL_ALT_K, repeat: true })
-    expect(screen.getByRole('status').textContent).toBe('Press the new key. Esc cancels.')
+    expect(screen.getByRole('status').textContent).toBe('Press a key. Esc cancels.')
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp', code: 'ArrowUp', ctrlKey: true })
     expect(within(row('New chat')).getByRole('alert').textContent).toContain('That key cannot be used.')
     expect(dm.settings.savedKeymap).toEqual([])
@@ -199,7 +199,7 @@ describe('Settings → Keyboard: a full command, IME input and the focus leaving
     await click('Add key to New chat')
     expect(fireEvent.keyDown(document.activeElement!, press)).toBe(false)
     await settle()
-    expect(screen.getByRole('status').textContent).toBe('Press the new key. Esc cancels.')
+    expect(screen.getByRole('status').textContent).toBe('Press a key. Esc cancels.')
     expect(screen.queryByRole('alert')).toBeNull()
     expect(dm.settings.savedKeymap).toEqual([])
     fireEvent.keyDown(document.activeElement!, CTRL_ALT_K)
@@ -485,6 +485,30 @@ describe('Settings → Keyboard: the focus after a change', () => {
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Reset all keys?' })).getByRole('button', { name: 'Cancel' }))
     await settle()
     expect(focused()).toBe(button('Reset all keys'))
+  })
+})
+
+describe('Settings → Keyboard: the focus when a change takes the row out of a filtered list', () => {
+  const filter = (): HTMLElement => screen.getByRole('searchbox', { name: 'Filter commands' })
+
+  it.each([
+    ['removing the key the filter found it by', {}, 'ctrl+/', 'Remove Ctrl+/ from Show keyboard shortcuts'],
+    ['resetting it', { 'chat.new': [ALT_K] }, 'ctrl+alt+k', 'Reset New chat']
+  ])('goes to the filter field after %s', async (_case, keymap, typed, press) => {
+    await mount(keymap)
+    fireEvent.change(filter(), { target: { value: typed } })
+    expect(rows()).toHaveLength(1)
+    await click(press)
+    expect(rows()).toEqual([])
+    expect(document.activeElement).toBe(filter())
+  })
+
+  it('stays where it is when a row leaves the list without holding the focus', async () => {
+    await mount({ 'chat.new': [ALT_K] })
+    button('Reset all keys').focus()
+    fireEvent.change(filter(), { target: { value: 'palette' } })
+    expect(rows()).toEqual(['Command palette'])
+    expect(document.activeElement).toBe(button('Reset all keys'))
   })
 })
 

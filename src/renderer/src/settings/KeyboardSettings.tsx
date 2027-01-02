@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { KEYBOARD_COMMANDS, type KeyboardCommandId } from '../../../shared/keyboard/catalog'
 import { chordLabel, chordsEqual, type KeyChord, type KeyboardSystem } from '../../../shared/keyboard/chords'
 import {
@@ -90,10 +90,11 @@ function KeymapEditor({ keymap }: { keymap: SavedKeymap }): JSX.Element {
   const [resetting, setResetting] = useState(false)
   const [resets, setResets] = useState(0)
   const filterField = useRef<HTMLInputElement>(null)
+  const focusFilter = useCallback(() => filterField.current?.focus(), [])
   // The dialog hands the focus back to Reset all keys, which the reset disables; the filter field stays usable.
   useEffect(() => {
-    if (resets > 0) filterField.current?.focus()
-  }, [resets])
+    if (resets > 0) focusFilter()
+  }, [resets, focusFilter])
   const shown = KEYBOARD_COMMANDS.filter((command) => matches(command, form, filter))
   return (
     <div className="keyboard-settings">
@@ -115,7 +116,7 @@ function KeymapEditor({ keymap }: { keymap: SavedKeymap }): JSX.Element {
         <p className="settings-empty">No command matches.</p>
       ) : (
         <ul className="keyboard-commands" aria-label="Keyboard commands">
-          {shown.map((command) => <CommandRow key={command.id} command={command} form={form} />)}
+          {shown.map((command) => <CommandRow key={command.id} command={command} form={form} onGone={focusFilter} />)}
         </ul>
       )}
       {resetting ? (
@@ -207,9 +208,26 @@ function rowChanges(command: Command, { system, say }: KeymapForm) {
   }
 }
 
-function CommandRow({ command, form }: { command: Command; form: KeymapForm }): JSX.Element {
+/**
+ * Tells `onGone` when the row leaves the list while the focus is in it: a change to its keys can take it out of a
+ * filtered list, and the focus would go with it. Runs while the row is still in the document.
+ */
+function useRowGone(onGone: () => void): RefObject<HTMLLIElement> {
+  const row = useRef<HTMLLIElement>(null)
+  useLayoutEffect(() => {
+    const element = row.current
+    return () => {
+      if (element?.contains(document.activeElement)) onGone()
+    }
+  }, [onGone])
+  return row
+}
+
+function CommandRow({ command, form, onGone }: { command: Command; form: KeymapForm; onGone(): void }): JSX.Element {
   const labelId = useId()
+  const row = useRowGone(onGone)
   const actions = useRef<HTMLDivElement>(null)
+  const [recording, setRecording] = useState(false)
   const changes = rowChanges(command, form)
   const notice = form.notice?.id === command.id ? form.notice.notice : null
   // The pressed Remove, Move or Reset button goes away or is disabled by its change; Add key never is, so it takes the focus.
@@ -218,11 +236,15 @@ function CommandRow({ command, form }: { command: Command; form: KeymapForm }): 
     form.change(update)
   }
   return (
-    <li className="keyboard-command" aria-labelledby={labelId}>
-      <span id={labelId} className="keyboard-command-label">{command.label}</span>
+    <li ref={row} className="keyboard-command" aria-labelledby={labelId}>
+      <div className="keyboard-command-name">
+        <span id={labelId} className="keyboard-command-label">{command.label}</span>
+        {/* Out of the flow, under the label: recording moves no control, so a click that ends it lands where it was aimed. */}
+        {recording ? <span role="status" className="keyboard-recording">Press a key. Esc cancels.</span> : null}
+      </div>
       <KeyChips command={command} form={form} onRemove={(chord) => change(changes.remove(chord))} />
       <div ref={actions} className="keyboard-command-actions">
-        <AddKey command={command} form={form} onChord={(chord) => form.change(changes.add(chord))} />
+        <AddKey command={command} form={form} recording={recording} setRecording={setRecording} onChord={(chord) => form.change(changes.add(chord))} />
         <Button
           size="sm"
           variant="ghost"
@@ -265,12 +287,20 @@ function KeyChips({ command, form, onRemove }: { command: Command; form: KeymapF
   )
 }
 
+interface AddKeyProps {
+  command: Command
+  form: KeymapForm
+  recording: boolean
+  setRecording(recording: boolean): void
+  onChord(chord: KeyChord): void
+}
+
 /**
  * Add key: once pressed, the next key press is recorded. Esc, a second press of the button or the focus leaving it
  * cancels. It is never disabled, so the focus stays on it through the save of a fourth key; a full command says so.
+ * It is as wide while it reads Cancel as while it reads Add key, so the controls beside it stay where they are.
  */
-function AddKey({ command, form, onChord }: { command: Command; form: KeymapForm; onChord(chord: KeyChord): void }): JSX.Element {
-  const [recording, setRecording] = useState(false)
+function AddKey({ command, form, recording, setRecording, onChord }: AddKeyProps): JSX.Element {
   const say = (notice: Notice | null): void => form.say(command.id, notice)
   useKeyRecorder(recording, (event) => {
     const press = readPress(event, form.system)
@@ -285,17 +315,17 @@ function AddKey({ command, form, onChord }: { command: Command; form: KeymapForm
     setRecording(true)
   }
   return (
-    <>
-      {recording ? <span role="status" className="keyboard-recording">Press the new key. Esc cancels.</span> : null}
-      <Button
-        size="sm"
-        aria-label={recording ? `Cancel adding a key to ${command.label}` : `Add key to ${command.label}`}
-        onBlur={() => setRecording(false)}
-        onClick={recording ? () => setRecording(false) : start}
-      >
-        {recording ? 'Cancel' : 'Add key'}
-      </Button>
-    </>
+    <Button
+      size="sm"
+      aria-label={recording ? `Cancel adding a key to ${command.label}` : `Add key to ${command.label}`}
+      onBlur={() => setRecording(false)}
+      onClick={recording ? () => setRecording(false) : start}
+    >
+      <span className="keyboard-add-words">
+        <span data-shown={!recording}>Add key</span>
+        <span data-shown={recording}>Cancel</span>
+      </span>
+    </Button>
   )
 }
 
