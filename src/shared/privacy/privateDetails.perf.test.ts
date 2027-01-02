@@ -4,9 +4,9 @@
  * that is what blocks a window: waiting for a processor and the work of other threads are no part of it.
  *
  * A slower processor does stretch that time, and a runner can be several times slower than usual. So each case also times
- * a fixed reference on the same thread, and the limit grows by as much as the reference is slower than usual. It is never
- * under 100 ms, so a faster machine is held to no less. The reference uses nothing of the finder, so a finder that slows
- * down does not stretch its own limit.
+ * a fixed reference on the same thread, and the limit grows by as much as the reference is slower than usual. The limit is
+ * never under 100 ms, so a faster machine gets no tighter one. One step of Windows' clock can raise it to about 194 ms.
+ * The reference uses nothing of the finder, so a slower finder hardly moves its own limit.
  */
 import { expect, it } from 'vitest'
 import { findPrivateDetails } from './privateDetails'
