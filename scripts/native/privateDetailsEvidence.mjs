@@ -20,7 +20,8 @@ import { createFolderRegistry } from '../../src/main/desktop/folderRegistry.ts'
 
 const AGENT = 'cu_01m7excm4q4w8k80je8vrvffej'
 const KEY = `ghp_${'madeup0'.repeat(5)}`
-const LONG_CHAT = 2_000
+/** The messages of the chats the cost is measured on: an ordinary one and a very long one. */
+const LOGS = [200, 2_000]
 const repo = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const output = resolve(process.argv[2] ?? 'out/private-details')
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm-private-')))
@@ -58,8 +59,8 @@ const TALK = [
   })
 ]
 
-function longTalk() {
-  return Array.from({ length: LONG_CHAT }, (_, index) => item(index, 'assistant_text', {
+function log(length) {
+  return Array.from({ length }, (_, index) => item(index, 'assistant_text', {
     text: `Step ${index}: wrote /Users/sam/forge/part-${index}.txt and told ada@ironworks.example.\n\nThe gear turns, and nothing else here is private.`
   }))
 }
@@ -80,7 +81,7 @@ async function seed() {
     createAgentRegistry({ db }).addCustom({ id: AGENT, displayName: 'Fixture agent', executablePath: process.execPath, args: ['-e', 'process.stdin.resume()'] })
   } finally { db.close() }
   const chats = createChatStore({ root: join(userData, 'agents', 'chats') })
-  for (const [title, items] of [['Long casting log', longTalk()], ['Ask about the gear', TALK]]) {
+  for (const [title, items] of [...LOGS.map((length) => [`Casting log of ${length}`, log(length)]), ['Ask about the gear', TALK]]) {
     const chat = chats.createChat({ folder: mars, agent: AGENT, model: null, role: 'worker', allowSave: false, surface: 'gui', title })
     chats.appendItems(chat, items)
   }
@@ -121,7 +122,7 @@ try {
   await captureWindow()
   const { captures, cost } = JSON.parse(readFileSync(join(output, 'manifest.json'), 'utf8'))
   console.log(`Captured ${captures.map(({ file }) => file).join(', ')} into ${output}`)
-  console.log('Cost on a long chat:', cost)
+  console.log('Cost on a chat, by its messages:', cost)
 } finally {
   rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }

@@ -87,9 +87,9 @@ function Brand({ version }: { version: string }): JSX.Element {
       <div className="brand-text">
         <span className="brand-name">DARK MECHANICUS</span>
         <span className="brand-tagline">{BRAND_TAGLINE}</span>
+        <PrivateBadge />
         <AppVersionLabel version={version} />
       </div>
-      <PrivateBadge />
     </div>
   )
 }

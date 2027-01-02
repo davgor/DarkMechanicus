@@ -24,10 +24,11 @@ const MAC = process.platform === 'darwin'
 const TOGGLE = MAC ? 1 | 4 : 1 | 2
 const SIZE = { width: 1280, height: 800 }
 
-/** In the page: the bars in view that nothing covers, with their words and box. */
+/** In the page: the bars in view that nothing covers, with their words and box. A stand-in's own words are not drawn at all. */
 const BARS = `(() => {
   const bars = []
   for (const { startContainer, startOffset, endContainer, endOffset } of CSS.highlights.get('dm-private') ?? []) {
+    if (startContainer.parentElement.closest('[data-private-stand-in]') !== null) continue
     const range = document.createRange()
     range.setStart(startContainer, startOffset)
     range.setEnd(endContainer, endOffset)
@@ -81,12 +82,12 @@ async function controls(win) {
 async function readable({ image, bars }) {
   const boxes = await bars()
   const shot = await image()
-  const { width } = shot.getSize()
+  const { width, height } = shot.getSize()
   const pixels = shot.toBitmap()
   return boxes.filter((box) => {
     const colors = new Set()
-    for (let y = Math.ceil(box.y) + 2; y < Math.floor(box.y + box.height) - 2; y++) {
-      for (let x = Math.ceil(box.x) + 2; x < Math.floor(box.x + box.width) - 2; x++) colors.add(pixels.readUInt32LE((y * width + x) * 4))
+    for (let y = Math.ceil(box.y) + 2; y < Math.min(height, Math.floor(box.y + box.height) - 2); y++) {
+      for (let x = Math.ceil(box.x) + 2; x < Math.min(width, Math.floor(box.x + box.width) - 2); x++) colors.add(pixels.readUInt32LE((y * width + x) * 4))
     }
     return colors.size > 1
   })
@@ -104,6 +105,9 @@ async function offAndOn(page, name, words) {
   const covered = (await bars()).map((bar) => bar.words)
   for (const word of words) assert(covered.includes(word), `${name}: no bar over ${word}; bars: ${covered.join(' | ')}`)
   assert.deepEqual(await readable(page), [], `${name}: words readable under a bar`)
+  const unclipped = await evaluate(`Array.from(document.querySelectorAll('[data-private-stand-in] > *'))
+    .filter(each => each.offsetWidth > 1 || each.offsetHeight > 1 || getComputedStyle(each).clip !== 'rect(0px, 0px, 0px, 0px)').length`)
+  assert.equal(unclipped, 0, `${name}: a stand-in draws its real words`)
   assert.equal(await evaluate('document.querySelector("main").textContent'), text, `${name}: the page text changed`)
   await capture(`${name}-on`, 'on')
   console.log(`${name}: ${covered.length} bars in view`)
@@ -202,7 +206,7 @@ async function exercise(win) {
   await click('button', 'History')
   await until('document.querySelector(".history-commit") !== null')
   await evaluate('document.querySelector(".history-commit").click()')
-  await until('document.querySelector(".history-body") !== null')
+  await until('document.querySelector(".history-files")?.textContent.includes("gear.txt")')
   await offAndOn(page, 'history', ['/Users/sam/forge/gear', 'orders@rivers.example', '192.168.4.20'])
   await proveBars(page)
   await turnOff(page)
@@ -214,9 +218,13 @@ async function exercise(win) {
   await reveal(page, 'orders@rivers.example')
   await turnOff(page)
 
-  await openInSidebar('Long casting log')
-  await until('document.querySelector("main").textContent.includes("Step 1999")')
-  const cost = await measure(page)
+  const cost = {}
+  for (const length of [200, 2000]) {
+    if (length !== 200) await turnOff(page)
+    await openInSidebar(`Casting log of ${length}`)
+    await until(`document.querySelector("main").textContent.includes("Step ${length - 1}:")`)
+    cost[length] = await measure(page)
+  }
   await click('button', 'Settings')
   await until('document.querySelector("input[role=switch]")?.checked === true')
   await evaluate('document.querySelector("input[role=switch]").scrollIntoView({ block: "center" })')

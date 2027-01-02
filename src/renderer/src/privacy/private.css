@@ -67,9 +67,14 @@
   margin: 0;
 }
 
+/* The badge takes the tagline's place, so the brand's name keeps its room. */
+.brand-tagline:has(+ .private-badge) {
+  display: none;
+}
+
 .private-badge {
-  flex-shrink: 0;
-  padding: 1px 6px;
+  justify-self: start;
+  padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--ink-2);
