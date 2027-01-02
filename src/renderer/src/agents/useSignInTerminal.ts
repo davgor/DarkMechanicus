@@ -13,8 +13,9 @@ import { errorMessage } from '../api/dm'
 import type { Scheduler } from '../app/scheduler'
 import { useLatest } from '../app/useLatest'
 import { useWindowChord } from '../keyboard/KeyboardProvider'
+import { appTerminalLook, rootTokens } from './terminalTheme'
 import type { TerminalKit, TerminalView, TerminalViewOptions } from './terminalView'
-import { NOT_SHOWN, showTerminal, type Shown } from './useTerminal'
+import { NOT_SHOWN, showTerminal, useThemeFollowing, type Shown } from './useTerminal'
 
 /** Where the sign-in is: `checking` once the login has ended and the status is being asked. */
 export type SignInPhase =
@@ -122,6 +123,7 @@ export function useSignInTerminal({ agent, kit, scheduler, onStatus, onSignedIn 
   const [phase, setPhase] = useState<SignInPhase>(STARTING)
   const [attempt, setAttempt] = useState(0)
   const windowChord = useWindowChord()
+  useThemeFollowing(view, () => appTerminalLook(rootTokens(document)))
   const handlers = useLatest({ onStatus, onSignedIn })
   useEffect(() => {
     const showing: Showing = { gone: false, terminal: null, shown: null, setPhase, handlers }

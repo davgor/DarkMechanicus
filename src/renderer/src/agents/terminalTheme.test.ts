@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
 import { installRootTokens, tokenSource } from '../__mocks__/rootTokens'
-import { chatTerminalTheme, rootTokens, terminalTheme, type TerminalTheme } from './terminalTheme'
+import { appTerminalLook, chatTerminalTheme, rootTokens, terminalTheme, type TerminalTheme } from './terminalTheme'
 
 /** A token of styles.css without its spaces: the browser serializes `rgba(1, 2, 3, 0.2)` without them. */
 const token = (name: string): string => tokenSource(name).replace(/\s/g, '')
@@ -9,6 +9,7 @@ const squashed = (theme: TerminalTheme): Record<string, string> => Object.fromEn
 
 afterEach(() => {
   document.head.innerHTML = ''
+  delete document.documentElement.dataset.theme
 })
 
 describe('terminalTheme', () => {
@@ -79,6 +80,25 @@ describe('chatTerminalTheme', () => {
     const theme = chatTerminalTheme(read, 'omp', { background: 'url(x)', red: 'red', foreground: '#fff', nope: '#123456' } as TerminalTheme)
 
     expect(theme).toEqual({ background: '#000000', cursorAccent: '#000000' })
+  })
+})
+
+describe('appTerminalLook', () => {
+  it('prints every color as the CLI asked on Mechanicus, and lifts text to 4.5:1 on the light theme', () => {
+    installRootTokens()
+    const dark = appTerminalLook(rootTokens(document))
+    expect(dark).toEqual({ theme: terminalTheme(rootTokens(document)), minimumContrast: 1 })
+
+    document.documentElement.dataset.theme = 'light'
+    const light = appTerminalLook(rootTokens(document))
+    expect(light.minimumContrast).toBe(4.5)
+    expect(light.theme).toMatchObject({ background: '#faf7f1', foreground: '#1f1a16', white: '#5a5046', brightWhite: '#3d342c' })
+  })
+
+  it('goes by the background, so an own theme follows its base and a missing token leaves colors alone', () => {
+    expect(appTerminalLook((name) => (name === '--code-bg' ? '#fdfdfb' : '')).minimumContrast).toBe(4.5)
+    expect(appTerminalLook((name) => (name === '--code-bg' ? '#071207' : '')).minimumContrast).toBe(1)
+    expect(appTerminalLook(() => '').minimumContrast).toBe(1)
   })
 })
 

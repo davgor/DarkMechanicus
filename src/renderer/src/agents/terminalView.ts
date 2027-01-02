@@ -2,7 +2,7 @@
  * What a chat's pane needs of a terminal emulator: xterm in the app (`xtermKit.ts`), a fake in tests, since
  * xterm needs a canvas and layout that jsdom does not have.
  */
-import type { TerminalTheme } from './terminalTheme'
+import type { TerminalLook } from './terminalTheme'
 
 /** A grid size in whole cells. */
 export interface TerminalSize {
@@ -10,8 +10,7 @@ export interface TerminalSize {
   rows: number
 }
 
-export interface TerminalViewOptions {
-  theme: TerminalTheme
+export interface TerminalViewOptions extends TerminalLook {
   fontFamily: string
   /** Whether the app takes this key instead of the CLI; asked on every key, so it follows a rebinding. */
   windowChord(event: KeyboardEvent): boolean
@@ -27,6 +26,8 @@ export interface TerminalView {
   /** Subscribes to the title the CLI sets (OSC 0 or 2), raw as xterm reports it; returns the unsubscribe function. */
   onTitleChange(listener: (title: string) => void): () => void
   fit(): TerminalSize | null
+  /** Repaints what is on the screen, and all that follows, in another look. */
+  setTheme(look: TerminalLook): void
   focus(): void
   /** Unmounts the emulator and frees what it holds (its WebGL context). */
   dispose(): void

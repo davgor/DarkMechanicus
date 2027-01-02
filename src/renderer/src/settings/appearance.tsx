@@ -1,7 +1,8 @@
 /**
  * The Appearance settings as the renderer shares them: `AppearanceProvider` (mounted once by the app) reads main's
  * value through `window.dm.settings.getAppearance` and keeps it for every Agent surface; a save through `save` goes to
- * main, which validates it, and main's answer replaces the shared value, so every open chat switches at once.
+ * main, which validates it, and main's answer replaces the shared value, so every open chat switches at once. Each value
+ * main answers is put on `<html>` (`app/applyTheme.ts`) before anything below reads it.
  *
  * Without a provider (a chat rendered on its own, as in the previews and the component tests) the backdrop is the
  * default, Antics. While the provider is still reading main's value the backdrop is `null`: a surface mounts no stage
@@ -11,13 +12,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { CommandResult } from '../../../shared/desktop/api'
 import { DEFAULT_APPEARANCE_SETTINGS, type AppearanceSettings, type Backdrop } from '../../../shared/desktop/appearanceSettings'
 import { CommandError, errorMessage } from '../api/dm'
+import { applyTheme } from '../app/applyTheme'
 
 type AppearanceLoad = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'loaded'; settings: AppearanceSettings }
 
 interface AppearanceContextValue {
   load: AppearanceLoad
   retry(): void
-  /** Saves `next` through main; on success every surface reading `useBackdrop` switches to it. */
+  /** Saves `next` through main; on success the window wears its theme and every surface reading `useBackdrop` switches to it. */
   save(next: AppearanceSettings): Promise<CommandResult<AppearanceSettings>>
 }
 
@@ -33,10 +35,14 @@ export function AppearanceProvider({ children }: { children: ReactNode }): JSX.E
       .getAppearance()
       .then((result) => {
         if (!result.ok) throw new CommandError(result.error)
-        if (live) setLoad({ kind: 'loaded', settings: result.data })
+        if (!live) return
+        applyTheme(document.documentElement, result.data)
+        setLoad({ kind: 'loaded', settings: result.data })
       })
       .catch((error: unknown) => {
-        if (live) setLoad({ kind: 'failed', message: errorMessage(error) })
+        if (!live) return
+        applyTheme(document.documentElement, DEFAULT_APPEARANCE_SETTINGS)
+        setLoad({ kind: 'failed', message: errorMessage(error) })
       })
     return () => {
       live = false
@@ -48,7 +54,10 @@ export function AppearanceProvider({ children }: { children: ReactNode }): JSX.E
   }, [])
   const save = useCallback(async (next: AppearanceSettings): Promise<CommandResult<AppearanceSettings>> => {
     const result = await window.dm.settings.setAppearance(next)
-    if (result.ok) setLoad({ kind: 'loaded', settings: result.data })
+    if (result.ok) {
+      applyTheme(document.documentElement, result.data)
+      setLoad({ kind: 'loaded', settings: result.data })
+    }
     return result
   }, [])
   const value = useMemo(() => ({ load, retry, save }), [load, retry, save])
@@ -77,4 +86,10 @@ export function useBackdrop(): Backdrop | null {
     case 'loaded':
       return value.load.settings.backdrop
   }
+}
+
+/** The worn theme's id, which changes after `<html>` took another theme: what painted from tokens in JavaScript reads them again. */
+export function useWornTheme(): string {
+  const load = useContext(AppearanceContext)?.load
+  return load?.kind === 'loaded' ? load.settings.theme : DEFAULT_APPEARANCE_SETTINGS.theme
 }
