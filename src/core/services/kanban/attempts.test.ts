@@ -231,6 +231,19 @@ describe('a card from Backlog to Done', () => {
 })
 
 describe('transition records and the Done summary', () => {
+  it('appends exactly one kanban.submitted workspace event per submission, naming the card and attempt', () => {
+    const ctx = board()
+    const packet = claimedCard(ctx)
+    submit(ctx, packet)
+
+    const card = getKanbanCard(ctx.desktop, { cardId: packet.cardId })
+    expect(card.lane).toBe('ready_for_review')
+    const events = ctx.desktop.db.all<{ payload_json: string }>("SELECT payload_json FROM events WHERE kind = 'kanban.submitted'")
+    expect(events.map((event): unknown => JSON.parse(event.payload_json))).toEqual([
+      { cardId: card.id, key: card.key, attemptId: packet.attemptId }
+    ])
+  })
+
   it('records every transition as a kanban event of the attempt and a workspace event with the card id and no epic', () => {
     const ctx = board()
     const packet = cardInReview(ctx)

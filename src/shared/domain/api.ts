@@ -516,6 +516,8 @@ export interface CommandApi {
   /** Selected-agent first-message metadata; target comes only from a live authenticated terminal binding. */
   askHuman(input: { question: string; responseRequired: true; humanEngaged: false; waitId?: string }): Promise<{ questionId: string; state: 'queued' }>
   getHumanAnswer(input: { questionId: string }): Promise<{ state: string; answer: string | null }>
+  /** A one-way milestone notice to the person (`human.notify`); a repeated key answers `duplicate` for 24 hours. */
+  notifyHuman(input: { title: string; body: string; key?: string }): Promise<{ noticeId: string; state: 'queued' | 'duplicate' }>
   nameChat(input: NameChatArgs): Promise<{ applied: boolean }>
   /** Interrupt a tooling failure and establish an incident-only repair connection, never general Play authority. */
   recoverTooling(input: ToolingRecoveryInput): Promise<ToolingRecoveryResult>

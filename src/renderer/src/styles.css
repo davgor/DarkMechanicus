@@ -2916,6 +2916,12 @@ summary.board-group-title::marker {
 .telegram-switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
 .telegram-switch[aria-checked="true"]::before { transform: translateX(15px); background: var(--accent-ink); }
 .telegram-switch:disabled { opacity: .55; cursor: default; }
+.telegram-choices { display: grid; gap: 8px; width: 100%; margin: 0; padding: 0; border: 0; }
+.telegram-choices legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.telegram-choices label { display: flex; align-items: center; gap: 8px; }
+.telegram-choices input { margin: 0; accent-color: var(--accent); }
+.telegram-choices p { margin-left: 22px; font-size: 12px; }
+.telegram-choices:disabled { opacity: .55; }
 
 /* Each world adds one tree level; all project rows keep the shared folder/bucket rhythm. */
 .forge-projects {

@@ -228,6 +228,7 @@ A session lists only the tools its role may call. Each tool adapts one command, 
 | Read-only (38): `get_capabilities`, `get_project`, `list_projects`, `get_storage_status`, `get_context`, `search_history`, `list_branch_epics`, `list_sessions`, `list_epics`, `get_epic`, `list_tickets`, `get_ticket`, `get_attachment`, `get_plan`, `validate_plan`, `list_revisions`, `match_capabilities`, `get_run`, `get_ready_tickets`, `get_run_events`, `get_run_metrics`, `get_planned_baselines`, `get_sprint_report`, `get_checkpoint`, `get_retro_findings`, `get_experiment`, `preview_corrections`, `list_comments`, `list_profiles`, `get_profile`, `preview_board_import`, `get_transfer`, `list_kanban_cards`, `get_kanban_card`, `list_kanban_messages`, `list_learnings`, `get_learning`, `get_staged_learning_drafts` | yes | yes | yes | yes |
 | Scorecards and metrics (12, read-only): `get_ticket_grade`, `get_sprint_grade`, `get_run_grade`, `get_epic_grade`, `get_report_scorecard`, `reassess_report_scorecard`, `get_space_signals`, `get_ticket_performance`, `get_escaped_defects`, `get_run_efficiency`, `get_run_timing`, `get_metrics_summary` | yes | yes | yes | yes |
 | Required answers from a human away from the conversation via Telegram: `ask_human`, `get_human_answer` | yes | yes | yes | yes |
+| One-way Telegram notices for milestones ([Telegram notifications](notifications.md)): `notify_human` | yes | yes | | |
 | Comments, Kanban messages, images and chat names: `add_comment`, `add_kanban_message`, `add_attachment`, `name_chat` | yes | yes | yes | yes |
 | Connected tooling repair, the Techmarine (`tooling.recover`): `recover_tooling` | yes | yes | | |
 | Profiles: `save_profile` | yes | yes | | |
@@ -258,7 +259,7 @@ A session lists only the tools its role may call. Each tool adapts one command, 
 | Kanban reporting (`kanban.report`): `heartbeat_kanban_card`, `submit_kanban_card`, `fail_kanban_card` | | yes | yes | |
 | Browser (`browser.drive`; drives the GUI chat's visible in-app browser, page content is untrusted): `browser_status`, `browser_read` (read-only), `browser_navigate`, `browser_click`, `browser_type`, `browser_press`, `browser_screenshot` | | yes | yes | |
 | Agent mail (`mail.use`; listed, but always `unauthorized` over MCP): `get_agent_identity`, `list_agent_peers`, `send_agent_message`, `read_agent_inbox`, `acknowledge_agent_messages`, `get_agent_mail_status` | yes | yes | yes | yes |
-| **Total** | 83 (84 with `--allow-save`) | 126 (126 with `--allow-save`) | 77 | 67 |
+| **Total** | 84 (85 with `--allow-save`) | 127 (127 with `--allow-save`) | 77 | 67 |
 
 An `orchestrator` lists `save_plan` and the narrow permission decision tool with or without Allow save. Explicitly disabled sessions (`--no-allow-save`) gain general saving only after approval; their separate own-run saving rule remains. `decide_save_permission` always checks original explicit authority server-side, so acquired saving cannot delegate it. `--allow-save` has no effect for `worker` and `reviewer`. No role lists a tool for the desktop-only actions: no tool presses Play on a Kanban card, approves one or kicks one back (`kanban.play` and `kanban.review` belong to a person in the desktop app).
 

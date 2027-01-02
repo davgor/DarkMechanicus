@@ -921,7 +921,8 @@ export function acceptAttempt(
 
 /**
  * Applies the plan's `onTicketFailure` once the ticket has used every try (retry limit + grants):
- * `pause_run` pauses the run, `fail_run` ends it, `continue_independent` leaves it running.
+ * `pause_run` pauses the run, `fail_run` ends it, `continue_independent` leaves it running. When the run is
+ * left as it is, `ticket.retries_exhausted` records the exhaustion; otherwise the run's own event does.
  */
 function applyFailurePolicy(ctx: Ctx, row: AttemptRow): void {
   const context = loadRunContext(ctx, row.run_id)
@@ -933,10 +934,13 @@ function applyFailurePolicy(ctx: Ctx, row: AttemptRow): void {
   const reason = `ticket_failed:${view.key}`
   if (bundle.policies.onTicketFailure === 'pause_run' && PAUSABLE_STATES.includes(run.state)) {
     pauseRunRow(ctx, run, reason)
+    return
   }
   if (bundle.policies.onTicketFailure === 'fail_run' && isActiveRunState(run.state)) {
     failRunRow(ctx, run, reason)
+    return
   }
+  appendEvent(ctx, { kind: 'ticket.retries_exhausted', epicId: run.epic_id, runId: run.id, ticketId: row.ticket_id, payload: { key: view.key } })
 }
 
 /** Rejects a submission; the ticket stays retryable until it reaches its retry limit. */

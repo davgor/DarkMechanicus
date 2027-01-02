@@ -39,6 +39,8 @@ import type {
   KnowledgeChooseResult,
   KnowledgeStatusView,
   McpConfigView,
+  TelegramOptions,
+  TelegramStatus,
   TrackedFolderView,
   YoloStatus
 } from '../../../shared/desktop/api'
@@ -69,7 +71,10 @@ export const MCP_JSON = '{\n  "mcpServers": {\n    "darkmechanicus": { "command"
  */
 export class FakeDm implements DmApi {
   async setTelegramEnabled(_enabled: boolean) {}
-  async telegramStatus() { return { enabled: false, configured: false, paired: false, issue: '' } }
+  async telegramStatus(): Promise<TelegramStatus> {
+    return { enabled: false, configured: false, paired: false, issue: '', preview: 'masked', events: { blocking: true, agent: true } }
+  }
+  async setTelegramOptions(_options: TelegramOptions) {}
   async pairTelegram() { return 'pair-code' }
   chats = new FakeChats()
   cults = idleCults()
