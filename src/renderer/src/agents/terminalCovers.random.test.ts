@@ -1,28 +1,35 @@
 // @vitest-environment jsdom
 /**
  * The covers against xterm itself under random output: overwrites, erased lines and screens, wraps, line feeds and
- * cursor moves onto wrapped rows, resizes and scrolling. After every step the screen is read here cell by cell,
- * without the covers' code and without any wrap flag, and only in the columns the screen shows: what the cells of up to
- * eight rows in a row spell, each but the last full to its last cell, must be covered wherever it is a detail. Each run
- * is the same every time: its seed decides it.
+ * cursor moves onto wrapped rows, resizes and scrolling. The details are emails, a key, names and home paths, some with
+ * wide characters, which leave a blank at a row's edge when they go to the next row. After every step the screen is
+ * read here cell by cell, without the covers' code and without any wrap flag, and only in the columns the screen shows:
+ * what the cells of up to eight rows in a row spell, each but the last full to its last cell, must be covered wherever
+ * it is a detail. Each run is the same every time: its seed decides it.
  */
 import { Terminal, type IBufferLine } from '@xterm/xterm'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { PrivacyContext } from '../../../shared/privacy/privateDetails'
 import { createTerminalCovers } from './terminalCovers'
 
-const SAM: PrivacyContext = { homeDir: '/Users/sam', userName: 'sam', fullName: 'Sam Vimes' }
+/** An account named in wide characters, with a home folder of another name and a full name kept as "Last, First". */
+const PERSON: PrivacyContext = { homeDir: '/Users/sam', userName: '山田太郎', fullName: 'Vimes, Sam' }
 const COLOR = '#797165'
 const KEY = `ghp_${'a1B2c3D4'.repeat(3)}`
-const DETAILS = ['sam@ex.com', 'mail7@ex.com', KEY, 'sam', 'Sam Vimes']
+const EMAILS = ['sam@ex.com', 'mail7@ex.com', 'bob名@ex.com']
+const NAMES = ['山田太郎', 'Sam Vimes', 'Vimes, Sam']
+const PATHS = ['/Users/sam/code', '/Users/sam/名前/src', '/Users/山田太郎/src', '/Users/sam']
+const DETAILS = [...EMAILS, KEY, ...NAMES, ...PATHS]
 const WORDS = ['made by', 'token', 'ls -la', 'status: ok', '名前', '| box |', '----', 'samples']
 /** The rows a detail may take and still be found whatever the flags say, as the covers promise. */
 const ROWS = 8
 /** The details above as this file knows them; the covers' own search knows more kinds. */
 const PATTERNS = [
-  /[a-z0-9]+@ex\.com/gu,
+  /[\p{L}\p{N}]+@ex\.com/gu,
   /(?<![\p{L}\p{N}_])ghp_[A-Za-z0-9]{16,}/gu,
-  /(?<![\p{L}\p{N}_])sam(?: vimes)?(?![\p{L}\p{N}_])/giu
+  /(?<![\p{L}\p{N}_])(?:山田太郎|sam vimes|vimes, sam)(?![\p{L}\p{N}_])/giu,
+  // A home folder, whose name ends where another's would go on, and the folders in it.
+  /\/Users\/(?:sam|山田太郎)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}])(?:\/[\p{L}\p{N}]+)*/giu
 ]
 
 interface HeldDecoration {
@@ -64,7 +71,7 @@ afterEach(() => {
 function open(): Terminal {
   const terminal = new Terminal({ cols: 40, rows: 10, scrollback: 60, allowProposedApi: true })
   const covers = createTerminalCovers(terminal, document.createElement('div'), () => COLOR)
-  covers.setPrivate(SAM)
+  covers.setPrivate(PERSON)
   opened.push({ terminal, dispose: covers.dispose })
   return terminal
 }
