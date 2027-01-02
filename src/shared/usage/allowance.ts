@@ -6,7 +6,10 @@ type AllowanceSource = 'omp_usage' | 'codex_stream' | 'claude_stream'
 
 /** One allowance window as a CLI reported it. A missing usage figure drops the window; a missing reset or duration is left out, never guessed. */
 export interface AllowanceWindow {
-  /** Stable id shared by every source that reports this window, e.g. `anthropic:7d` or `openai-codex:7d`. */
+  /**
+   * Stable id, e.g. `anthropic:7d` or `openai-codex:7d`, shared by every source of a main window. An extra Codex limit
+   * has one id from `omp usage` and another from a live session, because the two name it differently.
+   */
   id: string
   /** The name shown to the person, e.g. `Claude 7 Day`. */
   label: string

@@ -136,8 +136,8 @@ npx electron . --user-data-dir="$env:PROFILE_DIR"
 
 1. Open **Settings** → **Usage**. With nothing recorded it says "No usage recorded for …".
 2. [Connect](agents.md#connect-an-agent) Claude Code, Skitarii and Codex, and sign in. Track a folder that has a saved epic.
-3. Run one turn in a Claude Code GUI chat that uses a subagent, one in a Skitarii terminal chat and one in a Codex GUI chat.
-4. Open **Settings** → **Usage**. The GUI turns appear within seconds; the terminal turn within 5 minutes, or when the terminal exits. Check the folder and epic under **Where it went**, each model under **By model** and today under **By day** → **Daily values**.
+3. Run one turn in a Claude Code GUI chat that uses a subagent, one in a Skitarii terminal chat and one in a Codex GUI chat, each started from the folder (**+** on its **Agents** group). Then start a chat from the epic: open the epic, choose **Agent** and press the **Lexmechanic** card. If the epic already has an agent, press **+** (**Start or reopen an agent**) first to see the card. The Lexmechanic runs on Skitarii when it is signed in, and its first turn starts by itself.
+4. Open **Settings** → **Usage**. The GUI turns appear within seconds; the terminal turn within 5 minutes, or when the terminal exits. Under **Where it went**, check the folder: the chats started from the folder are under **Chats and cards**, and only the chat started from the epic is under that epic. Check each model under **By model** and today under **By day** → **Daily values**.
 5. Switch between **Tokens** and **Estimated $**. Categories nobody reported read **Not available**.
 6. Check both allowance cards for a reset time, and press **Refresh**.
 7. Quit the app and start it again (on macOS, closing the window does not quit it). The history and the chosen unit are still there, and a reading keeps its age.
