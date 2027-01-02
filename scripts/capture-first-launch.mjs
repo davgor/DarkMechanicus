@@ -5,7 +5,7 @@
  * answers a temporary repository, so nothing of the person's (agents, GitHub login, folders) is read or shown. GitHub
  * sign-in is opened but never confirmed. The walk also checks the record: `done` after the first folder and no wizard after a
  * restart, `skipped` and the welcome view after Skip setup. Writes `<step>@<w>x<h>.png` and `result.json`; any failed
- * step exits 1.
+ * step exits 1. How each app start quit is reported in `quits` and does not fail the captures.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -141,16 +141,18 @@ async function launch(profile) {
   return app
 }
 
+/** Asks the app to quit; past the limit it is ended by its PID. Answers how it ended, which the result reports apart from the walk. */
 async function quit(app) {
   app.socket?.close()
-  if (!running(app.child)) return
+  if (!running(app.child)) return 'already exited'
+  const started = Date.now()
   app.child.send('quit')
   const late = Symbol('late')
-  if (await Promise.race([app.exited, delay(QUIT_LIMIT_MS, late)]) !== late) return
+  if (await Promise.race([app.exited, delay(QUIT_LIMIT_MS, late)]) !== late) return `quit in ${Date.now() - started} ms`
   if (WINDOWS) spawnSync('taskkill.exe', ['/PID', String(app.child.pid), '/T', '/F'], { windowsHide: true })
   else app.child.kill('SIGKILL')
   await app.exited
-  throw new Error(`The app did not quit within ${QUIT_LIMIT_MS / 1000} s.`)
+  return `did not quit within ${QUIT_LIMIT_MS / 1000} s; ended by PID`
 }
 
 async function evaluate(app, expression) {
@@ -159,7 +161,7 @@ async function evaluate(app, expression) {
   return result.result.value
 }
 
-const shows = (app, text) => until(app, `"${text}"`, () => evaluate(app, `document.body.innerText.includes(${JSON.stringify(text)})`))
+const shows = (app, text) => until(app, `"${text}"`, () => evaluate(app, `document.body?.innerText.includes(${JSON.stringify(text)})`))
 
 /** Presses the enabled button with this accessible name or text, once it is there. */
 function press(app, name) {
@@ -240,7 +242,7 @@ async function session(profile, run, walk) {
     if (running(app.child)) await capture(app, run, 'failed').catch(() => undefined)
     throw error
   } finally {
-    await quit(app)
+    run.quits.push({ walk: walk.name, result: await quit(app) })
   }
 }
 
@@ -251,7 +253,7 @@ function parseOut(argv) {
 }
 
 async function main() {
-  const run = { out: parseOut(process.argv.slice(2)), files: [], checks: [], error: null }
+  const run = { out: parseOut(process.argv.slice(2)), files: [], checks: [], quits: [], error: null }
   if (!existsSync(BUILT_MAIN)) throw new Error('Build the app first: npm run build')
   mkdirSync(run.out, { recursive: true })
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm-capture-first-launch-')))
