@@ -349,7 +349,7 @@ export interface DmApi {
   findAgent(kind: BuiltInAgentKind): Promise<AgentFindResult>
   /** The built-in CLIs found on this machine and not connected yet, each with its version. */
   detectAgents(): Promise<AgentDetection[]>
-  /** Connects a kind `detectAgents` found; main locates and probes it again, and refuses when it is gone. */
+  /** Connects a kind `detectAgents` found; main locates and probes it again, and refuses when it is gone or already connected. */
   connectDetectedAgent(kind: BuiltInAgentKind): Promise<AgentView>
   /**
    * Forgets the connection of the agent with this id (never uninstalls the CLI) and returns the remaining

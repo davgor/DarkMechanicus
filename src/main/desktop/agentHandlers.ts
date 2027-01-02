@@ -64,22 +64,25 @@ export interface AgentHandlers {
   downloadAgent(kind: unknown): Promise<AgentDownloadResult>
   /** The built-in CLIs found on this machine and not yet connected, with their versions; never a path. */
   detectAgents(): Promise<AgentDetection[]>
-  /** Connects a kind found by `detectAgents`, after locating and probing it again in main; refused when it is gone. */
+  /** Connects a kind found by `detectAgents`, after locating and probing it again in main; refused when it is gone or already connected. */
   connectDetectedAgent(kind: unknown): Promise<AgentView>
 }
 
-/** The whole detection, bounded: a slow probe counts as not found. */
+/** The whole detection, bounded: a kind that has not answered by then counts as not found. */
 export const DETECT_TIMEOUT_MS = 10_000
 
 /** Locates and probes one kind; null when it is not found, or what is found does not answer as that kind's CLI. */
-async function locateVerified(deps: AgentHandlerDeps, kind: BuiltInAgentKind): Promise<{ path: string; version: string | null } | null> {
+async function locateVerified(deps: AgentHandlerDeps, kind: BuiltInAgentKind): Promise<(AgentLocation & { version: string | null }) | null> {
   const found = await deps.locateAgent(kind)
   if (found === null) return null
   const probe = await deps.probeAgent(kind, found.path)
-  return probe.ok ? { path: found.path, version: probe.version } : null
+  return probe.ok ? { ...found, version: probe.version } : null
 }
 
-/** Every built-in kind not connected that is found on this machine and probes as its CLI. A slow probe is dropped at the bound. */
+/**
+ * Every built-in kind not connected that is found on this machine and probes as its CLI. All kinds share one time
+ * bound, and each is raced against it on its own, so a slow kind is left out without losing those that answered.
+ */
 async function detectAgents(deps: AgentHandlerDeps): Promise<AgentDetection[]> {
   const connected = new Set(deps.agents.list().map((agent) => agent.kind))
   const unconnected = AGENT_KINDS.filter((kind) => !connected.has(kind))
@@ -87,26 +90,29 @@ async function detectAgents(deps: AgentHandlerDeps): Promise<AgentDetection[]> {
   const bound = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), DETECT_TIMEOUT_MS)
   })
-  const detected = Promise.all(unconnected.map(async (kind) => {
-    const found = await deps.locateAgent(kind)
-    if (found === null) return null
-    const probe = await deps.probeAgent(kind, found.path)
-    return probe.ok ? { kind, version: probe.version, source: found.source } : null
-  }))
   try {
-    const results = await Promise.race([detected, bound])
-    return (results ?? []).filter((entry): entry is AgentDetection => entry !== null)
+    const results = await Promise.all(unconnected.map(async (kind): Promise<AgentDetection | null> => {
+      const found = await Promise.race([locateVerified(deps, kind), bound])
+      return found === null ? null : { kind, version: found.version, source: found.source }
+    }))
+    return results.filter((entry) => entry !== null)
   } finally {
     clearTimeout(timer)
   }
 }
 
-/** Connects a kind found by detection: re-located and re-probed here, so a file removed since is refused and stores nothing. */
+/**
+ * Connects a kind found by detection: re-located and re-probed here, so a file removed since is refused and stores
+ * nothing. It never replaces a row, including one connected while this was probing.
+ */
 async function connectDetectedAgent(deps: AgentHandlerDeps, input: unknown): Promise<AgentView> {
   const kind = parseInput(agentKindSchema, input, 'agent kind')
   const found = await locateVerified(deps, kind)
   if (found === null) {
     throw new DomainError('not_found', `${AGENT_DEFINITIONS[kind].displayName} is no longer found on this computer. Find it under Agents or reinstall it.`)
+  }
+  if (deps.agents.get(kind) !== null) {
+    throw new DomainError('conflict', `${AGENT_DEFINITIONS[kind].displayName} is already connected. To use another copy, choose Find under Agents.`)
   }
   return deps.agents.upsert({ kind, executablePath: found.path, version: found.version, connectedVia: 'found' })
 }
