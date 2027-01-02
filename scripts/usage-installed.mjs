@@ -34,8 +34,11 @@ const sum = (rows, key) => rows.reduce((total, row) => total + (row[key] ?? 0), 
 
 // ---- install ----
 
-function powershell(script, env = {}) {
-  const run = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true, env: { ...process.env, ...env } })
+/** Runs `script` in Windows PowerShell, without the module path of the PowerShell 7 a CI step runs in: its modules do not load here. */
+function powershell(script, extra = {}) {
+  const inherited = Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PSMODULEPATH')
+  const env = { ...Object.fromEntries(inherited), ...extra }
+  const run = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true, env })
   check(run.status === 0, 'PowerShell failed', run.stderr)
   return run.stdout.trim()
 }
