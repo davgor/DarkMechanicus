@@ -106,6 +106,7 @@ import {
   desktopRecords,
   endAtQuit,
   leftoverProcesses,
+  probesLeft,
   runHelpers,
   seamSource,
   assertHandoff,
@@ -502,6 +503,14 @@ describe('the macOS forced end at quit (DM-1413)', () => {
     expect(runHelpers([helper(7, '/t/run-1/user-data'), helper(8, '/t/run-2/user-data'), ' 9 1 S Electron app.cjs --user-data-dir=/t/run-1/user-data '].join('\n'), '/t/run-1/user-data')).toEqual([{ pid: 7, type: 'renderer' }])
   })
 
+  it('lets only a one-shot sign-in probe finish by itself, and refuses an agent, a bridge or a failed check', () => {
+    const left = (...commands) => ({ leftovers: commands.map((command, index) => ({ pid: index + 1, command })) })
+    expect(probesLeft(null)).toEqual([])
+    expect(probesLeft(left('node /repo/fakeAgentCli.mjs models', 'node /repo/fakeAgentCli.mjs usage --json')).map(({ pid }) => pid)).toEqual([1, 2])
+    for (const command of ['node /repo/fakeAgentCli.mjs acp', 'Electron /repo/out/main/chatBridge.js', 'node other.js models']) expect(() => probesLeft(left(command))).toThrow('outlived the app')
+    expect(() => probesLeft({ error: 'no ps' })).toThrow('outlived the app')
+  })
+
   it('records the leftovers before it ends the process, and only once quit fired', () => {
     const order = [], written = [], listeners = {}
     const run = (table) => ({ app: { on: (event, listener) => { listeners[event] = listener } }, process: { pid: 10, env: {}, reallyExit: (code) => order.push(`end ${code}`) },
@@ -555,7 +564,7 @@ describe('the antigravity dialog and clock seams (DM-1413)', () => {
 })
 
 describe('antigravity steps (DM-1413)', () => {
-  const STEPS = ['antigravity-chat', 'antigravity-terminal-toggle', 'antigravity-bridge', 'antigravity-wait', 'antigravity-transfer', 'antigravity-terminal-tools']
+  const STEPS = ['antigravity-chat', 'antigravity-terminal-toggle', 'antigravity-bridge', 'antigravity-mail', 'antigravity-wait', 'antigravity-transfer', 'antigravity-terminal-tools']
 
   it('accepts one handoff holding only what the host has not seen, and refuses any other', () => {
     const expected = { from: 'Skitarii', has: ['User: a'], lacks: ['User: old'], message: 'next' }

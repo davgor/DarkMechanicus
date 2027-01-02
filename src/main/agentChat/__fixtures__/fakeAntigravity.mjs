@@ -16,7 +16,8 @@
  * of their own. A scenario is then named only in brackets (`[question]`, `[bridge]`), the last one in the text, since kickoffs
  * and handoffs hold ordinary words; `[cancel]` runs until it is cancelled; `[mcp <tool>] <arguments JSON>` at the end of a
  * prompt calls that tool of the `darkmechanicus` server and replies `<tool> ok: <result>` or `<tool> failed: <result>`;
- * and with FAKE_AGENT_NAME_CHATS=1 a chat whose instructions ask for it is named through the same server.
+ * and with FAKE_AGENT_NAME_CHATS=1 a chat whose instructions ask for it is named through the same server. With
+ * FAKE_AGENT_LATE_MAIL=1 a prompt of peer mail is recorded in the session only once the run's input closes.
  * A `fake-antigravity` shim (FAKE_AGENT_PERSONA) also answers `--version`, `models` and `mcp`, and runs the terminal.
  */
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
@@ -32,6 +33,8 @@ const KNOWN_SESSION = 'session-0001'
 const SKIP_FLAG = '--dangerously-skip-permissions'
 /** The title an e2e's agents name their chats with (`fakeAgentCli.mjs`, FAKE_CHAT_TITLE). */
 const CHAT_TITLE = 'Fake agent conversation'
+/** How the app's peer mail turn starts (`contextDelivery.ts`, MAIL_DATA_NOTE). */
+const MAIL_NOTE = 'Skitarii mail data (JSON).'
 const SCENARIOS = ['turn_text', 'tool_command', 'edit_file', 'approval_allow', 'approval_deny', 'auto_mode', 'unattended', 'question', 'plan', 'image_in', 'image_result', 'cancel', 'steer', 'subagent']
 
 const keepsSessions = () => process.env.FAKE_AGENT_AGY_SESSIONS === '1'
@@ -96,6 +99,8 @@ class FakeAcp {
     this.sessionId = null
     this.turn = 0
     this.named = false
+    /** Prompts of peer mail not recorded in the session yet (FAKE_AGENT_LATE_MAIL). */
+    this.unrecorded = []
     /** Golden lines still to send; the turn pauses at an agent request until the client answers it. */
     this.queue = []
     this.waitingOn = null
@@ -109,6 +114,17 @@ class FakeAcp {
     if (this.sessionId === null) return value
     const line = typeof value === 'string' ? value : JSON.stringify(value)
     return line.replaceAll(KNOWN_SESSION, this.sessionId).replaceAll('"toolCallId":"tc-', `"toolCallId":"tc-T${this.turn}-`)
+  }
+
+  /** Records the prompt as the session's next input and turn; peer mail only in `close` with FAKE_AGENT_LATE_MAIL=1. */
+  record(text) {
+    if (process.env.FAKE_AGENT_LATE_MAIL !== '1' || !text.startsWith(MAIL_NOTE)) { this.turn = recordInput(this.sessionId, text); return }
+    this.unrecorded.push(text)
+    this.turn++
+  }
+
+  close() {
+    for (const text of this.unrecorded.splice(0)) recordInput(this.sessionId, text)
   }
 
   /** The scenario's turn; in a kept session its requests' ids are this turn's own, and `[cancel]` never ends by itself. */
@@ -253,7 +269,7 @@ const REQUESTS = {
     const text = promptText(params)
     if (text.includes('[crash]')) { crash(); return }
     if (acp.sessionId !== null) {
-      acp.turn = recordInput(acp.sessionId, text)
+      acp.record(text)
       nameChat(acp)
     }
     const call = mcpTurnIn(text)
@@ -293,6 +309,6 @@ export function antigravityRun({ mode, io, argv = [], env = {} }) {
     const acp = new FakeAcp(io.write)
     createInterface({ input: io.input }).on('line', (line) => {
       try { acp.receive(JSON.parse(line)) } catch { /* not JSON: ignored, as agy does */ }
-    })
+    }).on('close', () => acp.close())
   }
 }

@@ -504,7 +504,9 @@ export function withNodeFirst(env, nodePath = process.execPath, platform = proce
  */
 export function sessionEnv(base, root, keys, rehearse = false) {
   const env = withNodeFirst(isolatedEnv(base, root))
-  if (keys.some((key) => STEPS[key].coord)) env.FAKE_AGENT_DELIVER_MAIL = '1'
+  if (keys.some((key) => STEPS[key].coord || STEPS[key].mail)) env.FAKE_AGENT_DELIVER_MAIL = '1'
+  // The fake agy then records peer mail only as it exits, so a restart falls between the send and its receipt.
+  if (keys.some((key) => STEPS[key].mail)) env.FAKE_AGENT_LATE_MAIL = '1'
   if (keys.some((key) => STEPS[key].model)) {
     Object.assign(env, {
       FAKE_AGENT_OMP_START_MODEL: MODEL_START.model, FAKE_AGENT_OMP_START_THINKING: MODEL_START.thinking,
@@ -739,7 +741,7 @@ export function leftoverProcesses(table, { pid, fakePids, fixture, bridge }) {
     for (const row of rows) if (tree.has(row.ppid)) tree.add(row.pid)
   }
   const ours = (row) => tree.has(row.pid) || (row.command.includes(fixture) && fakePids.includes(row.pid)) || row.command.includes(bridge)
-  const ignored = (row) => row.pid === pid || row.stat.startsWith('Z') || row.command.includes('Electron Helper') || row.command.startsWith('/bin/ps ')
+  const ignored = (row) => row.pid === pid || row.stat.startsWith('Z') || row.command === '(node)' || row.command.includes('Electron Helper') || row.command.startsWith('/bin/ps ')
   return rows.filter((row) => ours(row) && !ignored(row)).map((row) => ({ pid: row.pid, ppid: row.ppid, command: row.command.slice(0, 300) }))
 }
 
@@ -2794,14 +2796,24 @@ async function quit(session, signal) {
   const forcedEnd = forcedEnds(session).find((end) => end.pid === child.pid) ?? null
   mark(session, forcedEnd === null ? 'app exited' : 'app ended by the wrapper after its quit event')
   if (code !== 0) throw new Error(`The app exited with code ${code}${killedBy ? ` (${killedBy})` : ''}.`)
-  assertNoLeftovers(forcedEnd)
+  const probes = probesLeft(forcedEnd)
+  await waitFor(() => probes.every(({ pid }) => !isAlive(pid)), AbortSignal.any([signal, AbortSignal.timeout(PROBE_EXIT_MS)]))
   await endHelpers(session)
-  return { exitCode: code, forcedEnd }
+  return { exitCode: code, forcedEnd, probesExited: probes.map(({ pid }) => pid) }
 }
 
-/** Throws unless the app's forced end, when it had one, found no process of the run still alive (a failed check counts as one). */
-function assertNoLeftovers(forcedEnd) {
-  if (forcedEnd !== null && forcedEnd.leftovers?.length !== 0) throw new Error(`Processes of the run outlived the app's quit: ${JSON.stringify(forcedEnd)}`)
+/** How long a sign-in probe still running as the app ended gets to finish by itself. */
+const PROBE_EXIT_MS = 3_000
+
+/**
+ * The one-shot sign-in probes (`agentAuth.ts`: `models`, `usage --json`) a forced end found running: each ends by itself.
+ * Throws on any other process of the run (an agent, a bridge, a helper child), and when the check itself failed.
+ */
+export function probesLeft(forcedEnd) {
+  if (forcedEnd === null) return []
+  const probe = ({ command }) => / (?:models|usage --json)$/.test(command) && command.includes(basename(FAKE_AGENT_CLI))
+  if (!forcedEnd.leftovers?.every(probe)) throw new Error(`Processes of the run outlived the app's quit: ${JSON.stringify(forcedEnd)}`)
+  return forcedEnd.leftovers
 }
 
 /** Cleanup for an app that can no longer be asked to quit: kills its process tree and waits for it to exit. */
@@ -7469,6 +7481,109 @@ async function otherModels(_h, folder, chatId) {
   return { ok: result.ok && result.data.other !== undefined, options: result.data?.other?.options.map(({ id, name, efforts }) => ({ id, name, efforts })) ?? [] }
 }
 
+/** The body the Antigravity Magos mails the Lexmechanic in antigravity-mail. */
+const AGY_MAIL_BODY = 'Antigravity coordination mail for the planner.'
+
+/** Sends `[mcp <tool>] <args>` in an Antigravity chat; the tool's answer as the fake replied it, or a throw when it failed. */
+async function agyTool(session, signal, chatId, [tool, args]) {
+  const text = `[mcp ${tool}] ${JSON.stringify(args)}`
+  await until(session, signal, composeAndSend, chatId, text)
+  await until(session, signal, turnDone, session.folderPath, chatId, { text })
+  const { reply } = await until(session, signal, turnItems, session.folderPath, chatId, text)
+  if (!reply?.startsWith(`${tool} ok: `)) throw new Error(`${tool} failed: ${reply}`)
+  return reply.slice(`${tool} ok: `.length)
+}
+
+/** Starts the seeded epic's run from its dialog on the folder's default agent; the Magos's chat, its tab selected. */
+async function startEpicMagos(session, signal) {
+  await until(session, signal, openEpic, EPIC_TITLE)
+  await until(session, signal, agentToggle)
+  await until(session, signal, startRunDialog)
+  await until(session, signal, clickButton, '.dialog[role="dialog"] .dialog-actions', 'Run with agent')
+  const { chat } = await until(session, signal, chatRecord, session.folderPath, { role: 'orchestrator', epicId: session.epicId })
+  await until(session, signal, openEpic, EPIC_TITLE)
+  await until(session, signal, agentToggle)
+  await tabsWhere(session, signal, (strip) => tabOf(strip, chat.id)?.selected)
+  if (chat.agent !== 'antigravity' || chat.surface !== 'gui') throw new Error(`The Magos is ${chat.agent} on ${chat.surface}, not antigravity on gui.`)
+  await until(session, signal, turnDone, session.folderPath, chat.id, { text: '', prefix: true })
+  return chat
+}
+
+/** The chat's mailbox as the app counts it: what its host transcript proves delivered, and what is still pending. */
+async function mailDelivery(_h, folder, chatId, delivered) {
+  const result = await window.dm.chats.mail.state({ folder, chatId })
+  if (!result.ok) return { ok: false, error: result.error.message }
+  const { delivery } = result.data
+  return { ok: delivery.deliveredCount === delivered && delivery.pendingCount === 1 - delivered, delivery }
+}
+
+/** How often `body` reached each end: prompts the fake agy received and inputs its session recorded, and inbox deliveries in the Skitarii session. */
+function mailArrivals(session, { magos, lex, toMagos, toLex }) {
+  const transcript = join(session.env.HOME, '.gemini', 'antigravity-cli', 'brain', magos.sessionId, '.system_generated', 'logs', 'transcript_full.jsonl')
+  const rows = (file, body) => readFileSync(file, 'utf8').split('\n').filter((line) => line.includes(body)).length
+  const sessions = join(session.userData, 'agents', 'omp', lex.id, 'sessions')
+  return {
+    agyPrompts: acpFrames(readControls(session), 'session/prompt').filter((frame) => frame.params.prompt[0].text.includes(toMagos)).length,
+    agyRecorded: rows(transcript, toMagos),
+    skitariiDelivered: readdirSync(sessions).flatMap((name) => readFileSync(join(sessions, name), 'utf8').split('\n')).filter((line) => line.includes('"customType":"dm-inbox-delivery"') && line.includes(toLex)).length
+  }
+}
+
+const sameCounts = (seen, expected) => Object.entries(expected).every(([key, count]) => seen[key] === count)
+
+/** Antigravity mail 1: an Antigravity Magos and a Skitarii Lexmechanic of one epic mail each other; neither session has recorded its message yet. */
+async function antigravityMailSend(session, signal) {
+  await until(session, signal, folderDefault, session.folderPath, 'antigravity')
+  const magos = await startEpicMagos(session, signal)
+  await until(session, signal, clickSelector, 'section.eap .ats button.ats-new')
+  await until(session, signal, pickLexmechanic)
+  const { chat: lex } = await until(session, signal, chatRecord, session.folderPath, { role: 'planner', epicId: session.epicId })
+  if (lex.agent !== 'omp') throw new Error(`The Lexmechanic runs ${lex.agent}, not omp.`)
+  await tabsWhere(session, signal, (strip) => tabOf(strip, lex.id)?.selected)
+  const mailed = await sendMail(session, signal, lex.id, 'orchestrator')
+  const toMagos = coordMailBody('orchestrator')
+  await waitFor(() => mailArrivals(session, { magos, lex, toMagos, toLex: AGY_MAIL_BODY }).agyPrompts > 0, signal)
+  await selectTab(session, signal, magos.id, 'Magos')
+  const peers = await agyTool(session, signal, magos.id, ['dm_agent_peers', { epicId: session.epicId, role: 'planner' }])
+  const [to] = peers.match(/me_[a-z0-9]+/) ?? []
+  if (to === undefined) throw new Error(`dm_agent_peers lists no planner: ${peers}`)
+  await agyTool(session, signal, magos.id, ['dm_message_send', { to, body: AGY_MAIL_BODY, clientMessageId: 'e2e-antigravity-mail' }])
+  session.mail = { magos, lex, toMagos, toLex: AGY_MAIL_BODY }
+  const arrivals = mailArrivals(session, session.mail)
+  if (!sameCounts(arrivals, { agyPrompts: 1, agyRecorded: 0, skitariiDelivered: 0 })) throw new Error(`A receipt came before the restart: ${JSON.stringify(arrivals)}`)
+  const pending = [await until(session, signal, mailDelivery, session.folderPath, magos.id, 0), await until(session, signal, mailDelivery, session.folderPath, lex.id, 0)]
+  return { magos, lex, mailed, to, arrivals, pending: pending.map(({ delivery }) => delivery), screenshot: await capture(session, 'e2e-antigravity-mail-sent.png', WINDOW) }
+}
+
+/** Antigravity mail 2: the app quits with both messages sent and no receipt read, and starts again on the same profile. */
+async function antigravityMailRestart(session, signal) {
+  const exited = await quit(session, signal)
+  const fakes = await fakeProcessesExited(session, signal)
+  return { ...exited, ...fakes, ...await repairLaunch(session, signal) }
+}
+
+/** How long antigravity-mail watches that nothing is sent again: past two mail sweeps (`agentMailDesktop.ts`, 2 s). */
+const NO_RESEND_MS = 5_000
+
+/** Antigravity mail 3: after the restart each message is proven delivered, once, and no later sweep sends it again; both cards show. */
+async function antigravityMailOnce(session, signal) {
+  const { magos, lex, toMagos, toLex } = session.mail
+  const delivered = [await until(session, signal, mailDelivery, session.folderPath, magos.id, 1), await until(session, signal, mailDelivery, session.folderPath, lex.id, 1)]
+  await delay(NO_RESEND_MS, undefined, { signal })
+  const arrivals = mailArrivals(session, session.mail)
+  if (!sameCounts(arrivals, { agyPrompts: 1, agyRecorded: 1, skitariiDelivered: 1 })) throw new Error(`The restart lost or repeated a message: ${JSON.stringify(arrivals)}`)
+  await until(session, signal, openEpic, EPIC_TITLE)
+  await until(session, signal, agentToggle)
+  await selectTab(session, signal, lex.id, 'Lexmechanic')
+  const lexCard = await until(session, signal, mailCard, 'Lexmechanic', 'received', toLex)
+  const lexShot = await capture(session, 'e2e-antigravity-mail-lexmechanic.png', WINDOW)
+  await selectTab(session, signal, magos.id, 'Magos')
+  const magosCard = await until(session, signal, mailCard, 'Magos', 'received', toMagos)
+  await until(session, signal, turnDone, session.folderPath, magos.id, { text: '', prefix: true })
+  if (lexCard.cards !== 1 || magosCard.cards !== 1) throw new Error(`Expected one received card each: ${JSON.stringify({ lexCard, magosCard })}`)
+  return { delivered: delivered.map(({ delivery }) => delivery), arrivals, watchedMs: NO_RESEND_MS, lexCard, magosCard, screenshots: [lexShot, await capture(session, 'e2e-antigravity-mail.png', WINDOW)] }
+}
+
 const STEPS = {
   ready: { name: 'app ready', run: appReady },
   'new-chat': { name: 'new-chat', run: newChat },
@@ -7516,6 +7631,14 @@ const STEPS = {
     ]
   },
   'antigravity-bridge': { name: 'antigravity-bridge', run: antigravityBridge, antigravity: true, deadlineMs: 20_000 },
+  'antigravity-mail': {
+    antigravity: true, mail: true,
+    phases: [
+      { name: 'antigravity-mail send', run: antigravityMailSend, deadlineMs: 30_000 },
+      { name: 'antigravity-mail restart', run: antigravityMailRestart, deadlineMs: 20_000 },
+      { name: 'antigravity-mail once', run: antigravityMailOnce, deadlineMs: 30_000 }
+    ]
+  },
   'antigravity-wait': { name: 'antigravity-wait', run: antigravityWait, antigravity: true, deadlineMs: 30_000 },
   'antigravity-transfer': {
     antigravity: true,
