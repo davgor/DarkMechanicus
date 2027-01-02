@@ -160,3 +160,116 @@
   display: block;
   font-size: 12px;
 }
+
+.settings-heading {
+  scroll-margin-top: 20px;
+}
+
+.settings-heading:focus {
+  outline: none;
+}
+
+.keyboard-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 760px;
+}
+
+.keyboard-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.keyboard-toolbar input {
+  flex: 1;
+  min-width: 0;
+}
+
+.keyboard-commands {
+  margin: 0;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  list-style: none;
+}
+
+.keyboard-command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.keyboard-command + .keyboard-command {
+  border-top: 1px solid var(--line-soft);
+}
+
+.keyboard-command-label {
+  flex: 1 1 170px;
+}
+
+.keyboard-keys,
+.keyboard-command-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.keyboard-key {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--bg);
+}
+
+.keyboard-key kbd {
+  padding: 2px 2px 2px 7px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.keyboard-key button {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.keyboard-key button:hover {
+  color: var(--ink);
+}
+
+.keyboard-key button:focus-visible {
+  outline: 2px solid var(--ring);
+  border-radius: 4px;
+}
+
+.keyboard-no-key,
+.keyboard-recording {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.keyboard-notice {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.keyboard-notice .form-error {
+  margin: 0;
+}

@@ -4,7 +4,7 @@ import { rootCallsignOf } from '../../shared/agents/callsign'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { AgentId, TrackedFolderView } from '../../shared/desktop/api'
 import { folderIdentity } from './app/folderList'
-import { epicLandingFor, sourceFileLandingFor, threadLandingFor } from './app/landing'
+import { epicLandingFor, settingsLandingFor, sourceFileLandingFor, threadLandingFor } from './app/landing'
 import { findFolder } from './app/selection'
 import type { Selection } from './app/selection'
 import { listFor } from './app/useEpicLists'
@@ -62,6 +62,7 @@ import { SettingsView } from './settings/SettingsView'
 import { AppearanceProvider } from './settings/appearance'
 import { CultPage } from './cults/CultPage'
 import { KeyboardProvider, useCommand } from './keyboard/KeyboardProvider'
+import { ShortcutHelp } from './keyboard/ShortcutHelp'
 import { UntrackDialog } from './sidebar/UntrackDialog'
 
 type EpicView = ComponentType<EpicWorkspaceProps>
@@ -312,7 +313,7 @@ function FolderTabContent({ shell, folder, tab, scheduler, sourceTarget, onProvi
 
 function MainPane(props: PaneProps): JSX.Element | null {
   const view = props.shell.view
-  if (view.kind === 'settings') return <SettingsView />
+  if (view.kind === 'settings') return <SettingsView landing={settingsLandingFor(props.shell.landing)} onLanded={props.shell.actions.landed} />
   if (view.kind === 'cult') {
     return <CultPage cultId={view.cultId} agentName={agentName('omp', props.shell.agents.agents)} scheduler={props.scheduler}
       openMember={view.memberChatId === null ? null : { chatId: view.memberChatId }} onOpenEpic={props.shell.actions.selectEpic} />
@@ -633,6 +634,7 @@ function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; Epi
             setPending(null)
           }} />}
           <EpicCleanupHost shell={shell} scheduler={scheduler} />
+          <ShortcutHelp onOpenKeyboardSettings={() => actions.openSettingsSection('keyboard')} />
         </div>
       </AgentMailContext.Provider>
     </SignInContext.Provider>
