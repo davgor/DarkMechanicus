@@ -40,7 +40,8 @@ const AGENT_ONLY_COMMANDS = [
   'claimKanbanCard',
   'heartbeatKanbanCard',
   'submitKanbanCard',
-  'failKanbanCard'
+  'failKanbanCard',
+  'notifyHuman'
 ]
 
 const NOT_TRACKED = 'That folder is not tracked by Dark Mechanicus.'

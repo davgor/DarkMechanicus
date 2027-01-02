@@ -271,14 +271,18 @@ function lenientArbitration(stored: unknown): NotificationSettings['arbitration'
   return { enabled: false, alwaysAsk, autoHandleNotes: notes.success ? notes.data : '' }
 }
 
-/** The Appearance settings before themes: read as version 2 with the new defaults. */
-const appearanceV1Schema = z.strictObject({ version: z.literal(1), backdrop: appearanceSettingsSchema.shape.backdrop })
+/** The Appearance settings before themes, with or without the usage unit: read as version 2 with the new defaults. */
+const appearanceV1Schema = z.strictObject({
+  version: z.literal(1),
+  backdrop: appearanceSettingsSchema.shape.backdrop,
+  usageUnit: appearanceSettingsSchema.shape.usageUnit
+})
 
 /**
  * The stored Appearance settings, read leniently like the notification settings: nothing stored (a profile from before
- * the Appearance settings) or text that is not a JSON object gives the defaults, a version 1 value keeps its backdrop,
- * and each missing or invalid part of any other value takes its default. An own theme that no longer derives without a
- * fault is left out and named in the warning, so every theme read here can be painted and saved again.
+ * the Appearance settings) or text that is not a JSON object gives the defaults, a version 1 value keeps its backdrop and
+ * its usage unit, and each missing or invalid part of any other value takes its default. An own theme that no longer
+ * derives without a fault is left out and named in the warning, so every theme read here can be painted and saved again.
  */
 function readStoredAppearance(deps: AppSettingsDeps): AppearanceSettings {
   const row = deps.db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', APPEARANCE_KEY)
@@ -291,7 +295,7 @@ function readStoredAppearance(deps: AppSettingsDeps): AppearanceSettings {
     return DEFAULT_APPEARANCE_SETTINGS
   }
   const v1 = appearanceV1Schema.safeParse(stored)
-  if (v1.success) return { ...DEFAULT_APPEARANCE_SETTINGS, backdrop: v1.data.backdrop }
+  if (v1.success) return { ...DEFAULT_APPEARANCE_SETTINGS, backdrop: v1.data.backdrop, usageUnit: v1.data.usageUnit }
   const strict = appearanceSettingsSchema.safeParse(stored)
   if (strict.success && strict.data.ownThemes.every(isUsable)) return strict.data
   const read = lenientAppearance(stored)
@@ -324,7 +328,7 @@ function isUsable(theme: OwnTheme): boolean {
 
 function lenientAppearance(stored: Record<string, unknown>): AppearanceSettings {
   const defaults = DEFAULT_APPEARANCE_SETTINGS
-  const { backdrop, theme, privateDetails } = appearanceSettingsSchema.shape
+  const { backdrop, theme, privateDetails, usageUnit } = appearanceSettingsSchema.shape
   const ownThemes = lenientOwnThemes(stored.ownThemes)
   const chosen = theme.safeParse(stored.theme).data ?? defaults.theme
   return {
@@ -332,7 +336,8 @@ function lenientAppearance(stored: Record<string, unknown>): AppearanceSettings 
     backdrop: backdrop.safeParse(stored.backdrop).data ?? defaults.backdrop,
     theme: isKnownTheme(chosen, ownThemes) ? chosen : defaults.theme,
     ownThemes,
-    privateDetails: privateDetails.safeParse(stored.privateDetails).data ?? defaults.privateDetails
+    privateDetails: privateDetails.safeParse(stored.privateDetails).data ?? defaults.privateDetails,
+    usageUnit: usageUnit.safeParse(stored.usageUnit).data ?? defaults.usageUnit
   }
 }
 

@@ -233,6 +233,22 @@ describe('the light theme over the Antics scene, and its ratios in the doc', () 
   })
 })
 
+describe('the allowance meters in Settings → Usage', () => {
+  const figures = ['--ink', '--accent', '--st-failed'].map((fg) => ({ fg, bg: ['--panel'], min: 4.5 }))
+  const bars = ['--tone-ok', '--accent'].map((fg) => ({ fg, bg: ['--panel-3'], min: 3 }))
+
+  it('has every figure and bar color among the pairs each theme is held to', () => {
+    expect(PALETTE_CHECKS).toEqual(expect.arrayContaining([...figures, ...bars]))
+  })
+
+  it('dims neither the figure nor the bar, whose pairs are measured at full strength', () => {
+    const css = readFileSync(join(RENDERER_DIR, 'settings', 'settings.css'), 'utf8').replace(COMMENT, '')
+    const rules = [...css.matchAll(/([^{}]*)\{([^}]*)\}/g)].filter(([, selector]) => /\.usage-(meter|left|track|fill)(?![\w-])[^ ]*\s*$/.test(selector!))
+    expect(rules.length).toBeGreaterThan(4)
+    expect(rules.filter(([, , body]) => /opacity|filter/.test(body!)).map(([rule]) => rule)).toEqual([])
+  })
+})
+
 describe('the contrast guard', () => {
   const tokens = rootTokens(STYLES)
 
@@ -270,7 +286,8 @@ describe('the contrast guard', () => {
     const withoutLens = Object.fromEntries(Object.entries(tokens).filter(([name]) => name !== '--lens'))
     expect(contrastFailures(withoutLens, PALETTE_CHECKS)).toEqual(['--lens on --sidebar: --lens is not a color token'])
     expect(contrastFailures({ ...tokens, '--tone-ok': 'var(--st-accepted)' }, PALETTE_CHECKS)).toEqual([
-      '--tone-ok on --panel: --tone-ok is not a color token'
+      '--tone-ok on --panel: --tone-ok is not a color token',
+      '--tone-ok on --panel-3: --tone-ok is not a color token'
     ])
     expect(contrastFailures({ ...tokens, '--sidebar': 'rgba(28, 24, 22, 0.5)' }, PALETTE_CHECKS)).toContain(
       '--lens on --sidebar: --sidebar is translucent; name the surface under it'

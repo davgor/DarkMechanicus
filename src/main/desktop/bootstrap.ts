@@ -39,6 +39,7 @@ import { DomainError } from '../../core/errors'
 import { nodeFs } from '../../core/repo/nodeFs'
 import { resolveHomeDir } from '../../core/repo/storageMode'
 import { startTelegram } from '../telegram'
+import { startAttentionFeed } from '../notify/attentionFeed'
 import { boundForgeRoot, currentForgeTransfer } from '../../core/repo/forgeBinding'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { AgentDownloadProgress, AgentId, AgentView, BuiltInAgentKind, McpConfigView } from '../../shared/desktop/api'
@@ -103,7 +104,8 @@ import { DesktopOverlay } from '../desktopControl/overlayWindows'
 import { confirmUnlessLocked, type VoiceLock } from '../desktopControl/lockClassification'
 import { setBeforeInstall } from '../autoUpdate'
 import { createWorktreeRoots } from '../magos/worktreeRoots'
-import { getAgentAuthStatus, getCurrentAgentAuthStatus } from './agentAuth'
+import { getAgentAuthStatus, getCurrentAgentAuthStatus, readOmpUsageDocument } from './agentAuth'
+import { createAllowances, type Allowances } from '../usage/allowances'
 import {
   createAgentInstaller,
   installDialogOptions,
@@ -121,6 +123,10 @@ import { inspectExecutable, runProcess } from './agentProbeNode'
 import { currentCodexPath, locateCodex, locateCodexDesktop } from './codexLocator'
 import { locateAgent, type AgentLocatorDeps } from './agentLocator'
 import { openAppDatabase } from './appDatabase'
+import { createUsageLedger, type UsageLedger } from '../usage/usageLedger'
+import { createUsageReport } from '../usage/usageReport'
+import { type ChatUsageDeps, startChatUsage } from '../usage/chatUsage'
+import { openSessionSamplesLane } from '../usage/sessionSamplesLane'
 import { createAppSettings, type AppSettings } from './appSettings'
 import { createFirstLaunch, registerFirstLaunchIpc } from './firstLaunch'
 import { createAgentRegistry, type AgentRegistry } from './agentRegistry'
@@ -182,6 +188,7 @@ import { openUtilityWorkspace } from './utilityWorkspace'
 import { createChatGamedevGuidance } from '../gamedev/chatGamedevGuidance'
 import { createPrivacyContext } from './privacyContext'
 import { createSettingsHandlers, registerSettingsIpc } from './settingsIpc'
+import { createUsageHandlers, registerUsageIpc, startUsageChangedPush } from './usageIpc'
 import { createNotifier, type NotificationEvent } from '../notify/notifier'
 import { createNotifyHandlers, registerNotifyIpc } from '../notify/notifyIpc'
 import type { ProjectWorkspace } from './workspaceClient'
@@ -394,6 +401,8 @@ interface DesktopBridge {
   chats: { busy: () => boolean; dispose: () => Promise<void> }
   close: () => Promise<void>
   github: GithubBridge
+  /** The app-wide usage ledger: the one recorder of every token and cost row. */
+  usage: UsageLedger
   /** True while desktop control is on in this or any other Dark Mechanicus window: the IPC guard's lock (D §5.6). */
   locked: () => boolean
   /** Resolves once `locked` rests on a check; the guard waits for it before refusing a locked call at startup. */
@@ -409,6 +418,11 @@ function desktopWorkspace(folders: Pick<FolderRegistry, 'resolve'>, workspaces: 
     throw new DomainError('unauthorized', 'That folder is not tracked by Dark Mechanicus.')
   }
   return background ? workspaces.background(tracked) : workspaces.get(tracked)
+}
+
+/** Looks an attempt's ticket key up in the desktop workspace of a chat's folder. */
+function attemptTicketKeys(folders: Pick<FolderRegistry, 'resolve'>, workspaces: Pick<WorkspacePool, 'get' | 'background'>): (folder: string, attemptId: string) => Promise<string | null> {
+  return (folder, attemptId) => ticketKeyOfAttempt(desktopWorkspace(folders, workspaces, folder), attemptId)
 }
 
 /** The agent chats: their records, and the terminals (one PTY per chat) over the same store and one set of grants. */
@@ -525,6 +539,10 @@ interface ChatProcessOptions {
   chatImages: ChatImages
   /** The sender-guarded registrar (`guardIpc`) the browser panel's `browser:*` channels are registered on. */
   ipc: Pick<IpcMain, 'handle'>
+  /** The plan allowance store: the `omp usage` report and the CLIs' own streams. */
+  allowances: Allowances
+  /** The app-wide usage ledger, which the GUI chats record into. */
+  usage: UsageLedger
 }
 interface ChatQuitOptions {
   grants: ChatGrants
@@ -598,7 +616,7 @@ function createChatBrowser(
     images: chatImages,
     chatFor: (ref) => late.store().getChat({ folder: ref.folder, id: ref.chatId }),
     bindings: activity,
-    ticketKeyOfAttempt: (folder, attemptId) => ticketKeyOfAttempt(desktopWorkspace(folders, workspaces, folder), attemptId),
+    ticketKeyOfAttempt: attemptTicketKeys(folders, workspaces),
     push: createBrowserPush(() => BrowserWindow.getAllWindows()),
     onSitePrompt: (event) => late.owners().sitePrompt(event),
     log: (line) => logger.warn(line)
@@ -622,7 +640,7 @@ function desktopChatGamedev(folders: ChatProcessOptions['folders'], workspaces: 
  * terminals and the sign-in terminals load node-pty at the first start, so an app where it cannot run still opens.
  * Deleting a chat forgets the bindings old chats stored (`activity`).
  */
-function createChatProcesses({ folders, sanctums, agents, workspaces, activity, settings, notify, sourceCheckouts, assertForgeSetupLaunch, chatImages, ipc }: ChatProcessOptions): ChatProcesses {
+function createChatProcesses({ folders, sanctums, agents, workspaces, activity, settings, notify, sourceCheckouts, assertForgeSetupLaunch, chatImages, ipc, allowances, usage }: ChatProcessOptions): ChatProcesses {
   const yoloRuntime = createYoloDesktopRuntime(join(app.getPath('userData'), 'yolo-desktop-instance.json'))
   const browser = createChatBrowser({ folders, workspaces, activity, chatImages, ipc }, { store: () => store, grants: () => grants, owners: () => owners })
   // One store for all: it keeps each folder's index in memory, so two would write over each other's records.
@@ -654,7 +672,7 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
     folders: { trackedFolder: (path) => folders.resolve(path) }, gamedevFor, reachFolders, forgeResolverFolders, agents,
     assertRecoveryLaunch: chat => recovery.assertLaunch(chat), assertForgeSetupLaunch
   }, push, { claims: guiClaims(folders, workspaces), arbiter: arbiterWiring(folders, workspaces, activity, settings), attention: chatAttention(store, notify), chatImages,
-    holdsDesktopControl: chatId => desktopControl?.holds(chatId) ?? false, desktopControlOwner: () => desktopControl?.owner() ?? null, endDesktopControl: (reason, selects) => desktopControl?.endDesktopControl(reason, selects) ?? Promise.resolve() })
+    holdsDesktopControl: chatId => desktopControl?.holds(chatId) ?? false, desktopControlOwner: () => desktopControl?.owner() ?? null, endDesktopControl: (reason, selects) => desktopControl?.endDesktopControl(reason, selects) ?? Promise.resolve(), allowances, usage })
   desktopControl = startDesktopControl(store, agents, owners.agentChats, event => owners.desktopControl(event))
   recovery = startToolingRecovery(ipc, folders, {
     source: { requireAvailable: sourceCheckouts.requireRecoveryCheckout }, store, agents, terminals, agentChats: owners.agentChats,
@@ -698,7 +716,7 @@ interface ChatOwners extends ContextTerminals {
 /** The terminals first, with a lazy GUI liveness check, then the one GUI session manager over their ownership. */
 function createChatOwners(
   store: ChatStore, options: Omit<TerminalDeps, 'beforeContextPaste' | 'agentChatLive'>, push: ReturnType<typeof createChatPush>,
-  gui: { claims: GuiClaimDeps; arbiter: ArbiterWiring; attention: AgentChatAttention; chatImages: ChatImages; desktopControlOwner: () => DesktopControlHolder | null } & Pick<AgentChatSessionsDeps, 'holdsDesktopControl' | 'endDesktopControl'>
+  gui: { claims: GuiClaimDeps; arbiter: ArbiterWiring; attention: AgentChatAttention; chatImages: ChatImages; desktopControlOwner: () => DesktopControlHolder | null } & Pick<AgentChatSessionsDeps, 'holdsDesktopControl' | 'endDesktopControl'> & { allowances: Allowances; usage: UsageLedger }
 ): ChatOwners {
   let context: ContextTerminals | undefined
   let agentChats: AgentChatSessions | undefined
@@ -710,7 +728,7 @@ function createChatOwners(
       })
       return context.terminals
     },
-    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, gamedevFor: options.gamedevFor, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch }, owned, { ...gui.claims, chatImages: gui.chatImages, holdsDesktopControl: gui.holdsDesktopControl, endDesktopControl: gui.endDesktopControl }),
+    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, gamedevFor: options.gamedevFor, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch }, owned, { ...gui.claims, chatImages: gui.chatImages, holdsDesktopControl: gui.holdsDesktopControl, endDesktopControl: gui.endDesktopControl, allowances: gui.allowances, usage: gui.usage }),
     push,
     arbiter: gui.arbiter,
     attention: gui.attention,
@@ -755,7 +773,7 @@ function createGuiChats(
   deps: Pick<TerminalDeps, 'grants' | 'folders' | 'gamedevFor' | 'reachFolders' | 'agents' | 'assertRecoveryLaunch'>,
   owned: AgentChatOwnerDeps,
   /** The thread claim checks, the one chat image store (`startDesktopBridge`) and desktop control's hold on a chat and its kill. */
-  gui: GuiClaimDeps & Pick<AgentChatSessionsDeps, 'chatImages' | 'holdsDesktopControl' | 'endDesktopControl'>
+  gui: GuiClaimDeps & Pick<AgentChatSessionsDeps, 'chatImages' | 'holdsDesktopControl' | 'endDesktopControl'> & { allowances: Allowances; usage: UsageLedger }
 ): AgentChatSessions {
   const awake = createKeepAwake(powerSaveBlocker)
   return createAgentChatSessions({
@@ -763,6 +781,7 @@ function createGuiChats(
     ...owned,
     ...gui,
     store,
+    log: message => { logger.warn(message) },
     agentFor: (id) => deps.agents.get(id),
     assertRecoveryLaunch: deps.assertRecoveryLaunch,
     folders: deps.folders,
@@ -1409,6 +1428,12 @@ function createChatMail(services: {
   })
 }
 
+/** The quit with chat usage collected until it begins, on this process's environment and the built session reader. */
+function collectingUsage(deps: Omit<ChatUsageDeps, 'userData' | 'env' | 'platform' | 'reader' | 'now' | 'log'>, quit: DesktopBridge['chats']): DesktopBridge['chats'] {
+  const reader = openSessionSamplesLane(join(__dirname, 'sessionSamplesWorker.js'))
+  return startChatUsage({ ...deps, userData: app.getPath('userData'), env: process.env, platform: process.platform, reader, now: Date.now, log: logger }, quit)
+}
+
 /** The bridge's quit and close with the mail monitors stopped first: before the chats are disposed and before any workspace closes. */
 function stoppingMailFirst(mail: AgentMailDesktop, chats: DesktopBridge['chats'], close: () => Promise<void>): Pick<DesktopBridge, 'chats' | 'close'> {
   return {
@@ -1587,11 +1612,14 @@ function openFolderRegistry(): FolderRegistry {
  * background heartbeat/shutdown for open workspaces.
  */
 function telegramLifecycle(ipc: Pick<IpcMain, 'handle'>, registry: FolderRegistry, pool: WorkspacePool, appDb: Db) {
-  const stopTelegram = startTelegram(ipc,
-    () => registry.list().filter(folder => folder.initialized && folder.available).map(folder => folder.path),
-    folder => desktopWorkspace(registry, pool, folder), darkMechanicusHome())
+  const stopTelegram = startTelegram(ipc, darkMechanicusHome())
+  // Polls as background work, so it never takes a workspace process from the screen.
+  const stopAttentionFeed = startAttentionFeed({
+    folders: () => registry.list().filter(folder => folder.initialized && folder.available).map(folder => folder.path),
+    workspace: folder => desktopWorkspace(registry, pool, folder, true), home: darkMechanicusHome()
+  })
   const closeStores = runLifecycle(pool, appDb)
-  return async () => { stopTelegram(); await closeStores() }
+  return async () => { stopAttentionFeed(); stopTelegram(); await closeStores() }
 }
 
 type ForgeBridgeOptions = Pick<ChatProcesses, 'chats' | 'store' | 'terminals' | 'agentChats' | 'contextDelivery' | 'suspendChatMail'> & {
@@ -1769,25 +1797,51 @@ function desktopLock(): { locked: () => boolean; settled: () => Promise<void>; b
   }
 }
 
+/** Keeps the OMP usage allowance readings in the app database and refreshes them once at start. */
+function startAllowances(db: Db, agents: AgentRegistry): Allowances {
+  const allowances = createAllowances({
+    db,
+    readOmpUsage: async () => {
+      const executablePath = agents.list().find(agent => agent.kind === 'omp')?.executablePath ?? null
+      return executablePath === null ? null : readOmpUsageDocument(executablePath, agentRunDeps())
+    },
+    log: message => { logger.warn(message) }
+  })
+  void allowances.refresh()
+  return allowances
+}
+
+/** The `usage:*` channels over the one usage ledger and the allowances, and their change push until the returned stop. */
+function startUsage(ipc: Pick<IpcMain, 'handle'>, { ledger, allowances, agents, folders, pool }: {
+  ledger: UsageLedger; allowances: Allowances; agents: Pick<AgentRegistry, 'list'>; folders: Pick<FolderRegistry, 'resolve' | 'list'>; pool: WorkspacePool
+}): () => void {
+  const report = createUsageReport({ ledger, agents, folders, listEpics: async folder => desktopWorkspace(folders, pool, folder).listEpics() })
+  registerUsageIpc(ipc, createUsageHandlers({
+    report, allowances,
+    onUnexpectedError: (error) => {
+      logger.error('Usage request failed:', error)
+    }
+  }))
+  return startUsageChangedPush({ ledger, allowances, windows: () => BrowserWindow.getAllWindows() })
+}
+
 export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick<IpcMain, 'handle'>): DesktopBridge {
-  const appDb = openAppDatabase(app.getPath('userData'))
+  const appDb = openAppDatabase(app.getPath('userData')), usage = createUsageLedger({ db: appDb, log: logger })
   const registry = openFolderRegistry()
   // Cult sanctums pass the untracked-folder gates through `gates.resolve`; Folders, reach and forge lists stay registry-only.
   // The cult launcher (`startCults`) prepares and starts runs over these same sanctums.
   const sanctums = createSanctumRegistry({ userData: app.getPath('userData') }), gates = withSanctums(registry, sanctums)
-  const agents = openAgentRegistry(appDb)
-  const lock = desktopLock()
-  const installer = createInstaller(agents, lock.locked)
+  const agents = openAgentRegistry(appDb), allowances = startAllowances(appDb, agents)
+  const lock = desktopLock(), installer = createInstaller(agents, lock.locked)
   const pool = openDesktopPool(), folderDefaults = createFolderAgentDefaults({ db: appDb })
   // Which threads of old chats acted on which runs and attempts, as they stored it next to the chats.
   const activity = createActivityBindings({ file: join(app.getPath('userData'), 'agents', 'activity-bindings.jsonl') })
   const sourceCheckouts = startSourceCheckout(ipc, registry)
-  const settings = createAppSettings({ db: appDb, confirm: confirmUnlessLocked(lock.locked, confirmNotificationSettings), logger })
-  const notifier = startNotifications(ipc, registry, pool, settings)
+  const settings = createAppSettings({ db: appDb, confirm: confirmUnlessLocked(lock.locked, confirmNotificationSettings), logger }), notifier = startNotifications(ipc, registry, pool, settings)
   let verifySetup: TerminalSessionsDeps['assertForgeSetupLaunch']
   const chatImages = createChatImages({ root: join(app.getPath('userData'), 'agents', 'chat-images') })
   const { chats, quit, store, terminals, agentChats, desktopControl, logins, mail, mailboxes, grants, deliveries, contextDelivery, resumeChat, recovery, releaseFolder, endAgent, suspendChatMail, setCultDispatcher, setCultWake } = createChatProcesses({
-    folders: gates, sanctums, agents, workspaces: pool, activity, settings, notify: event => notifier.notify(event), sourceCheckouts, chatImages, ipc,
+    folders: gates, sanctums, agents, workspaces: pool, activity, settings, notify: event => notifier.notify(event), sourceCheckouts, chatImages, ipc, allowances, usage,
     assertForgeSetupLaunch: (chat, authorization) => {
       if (verifySetup === undefined) throw new Error('Forge setup launch authority is unavailable.')
       return verifySetup(chat, authorization)
@@ -1803,6 +1857,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   const handlers = bridgeHandlers({ registry: gates, pool, releaseFolder: releasing, endAgent, mail, agents, folderDefaults, forge, installer, logins, skills, locked: lock.locked })
   registerDesktopIpc(ipc, handlers)
   startSettings(ipc, settings, { db: appDb, folders: registry, agents })
+  const stopUsagePush = startUsage(ipc, { ledger: usage, allowances, agents, folders: gates, pool })
   registerYoloIpc(ipc, createYoloHandlers({ registry, grants, confirm: confirmUnlessLocked(lock.locked, confirmYolo) }))
   startCrossRepoCorrections(ipc, registry, pool, sourceCheckouts)
   startKnowledge(ipc, registry)
@@ -1816,6 +1871,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startAgentChats(ipc, gates, agentChats, { models: chatModels, store, workspaces: pool, chatImages, agents, desktopControl })
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, mailboxes, setCultDispatcher, setCultWake } })
-  const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
-  return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github, locked: lock.locked, lockSettled: lock.settled, appearance: settings }
+  const stores = async (): Promise<void> => { notifier.dispose(); stopUsagePush(); await approvals.dispose(); await forge.stop(); await close() }
+  const ending = collectingUsage({ ledger: usage, folders: registry, sanctums, agents, store, terminals, agentChats, ticketKeyOfAttempt: attemptTicketKeys(gates, pool) }, drainingApprovals(endingCults(quit, cults), approvals))
+  return { ...stoppingMailFirst(mail, ending, stores), github, usage, locked: lock.locked, lockSettled: lock.settled, appearance: settings }
 }

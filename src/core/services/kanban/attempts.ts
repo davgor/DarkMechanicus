@@ -77,7 +77,7 @@ const REPORTING: KanbanPacket['reporting'] = {
 function reportingOf(branch: string | null, kickedBack: boolean, definitionOfDone: boolean, workflow?: 'default' | 'custom'): KanbanPacket['reporting'] {
   const legacy = branch === null ? 'Work on the checked-out branch.' : `Work on the checked-out branch ${branch}; cards get no branch of their own.`
   const workflowGuidance = {
-    default: 'Use a task branch for the PR, verify its checks, merge to main and record the PR, branch, commit and checks URL in evidence.merge.',
+    default: 'Use a task branch for the PR, verify its checks, merge to main and record the PR, branch, commit and checks URL in evidence.merge. Submission needs every check recorded in evidence.checks to have passed.',
     custom: 'Follow the Ticket standards pinned to this card for testing, branch, review and integration. Record how they were verified in evidence.notes.'
   }
   const lines = [workflow ? workflowGuidance[workflow] : legacy, REPORTING.instructions]

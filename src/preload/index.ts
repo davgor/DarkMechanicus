@@ -12,12 +12,13 @@ import { AGENT_CHAT_CHANNELS, agentChatEventSchema, type AgentChatApi, type Agen
 import { RECOVERY_CHANNELS, recoveryEventSchema, type RecoveryApi } from '../shared/agents/toolingRecovery'
 import type { AutoUpdateState } from '../shared/autoUpdate/types'
 import { BROWSER_CHANNELS, browserStateSchema, type BrowserApi } from '../shared/browser/browserApi'
-import type { AgentDownloadProgress, DmApi } from '../shared/desktop/api'
+import type { AgentDownloadProgress, CommandResult, DmApi } from '../shared/desktop/api'
 import type { CrossRepoCorrectionsApi } from '../shared/desktop/crossRepoCorrections'
 import { SETTINGS_CHANNELS, type SettingsApi } from '../shared/desktop/notificationSettings'
 import { FIRST_LAUNCH_CHANNELS, type FirstLaunchApi } from '../shared/desktop/firstLaunch'
 import { NOTIFICATION_CHANNELS, navigateTargetSchema, type NotificationsApi } from '../shared/desktop/notifications'
 import type { SourceCheckoutApi } from '../shared/desktop/sourceCheckout'
+import { USAGE_CHANGED_CHANNEL, USAGE_CHANNELS, type UsageApi } from '../shared/desktop/usage'
 import { GIT_PROGRESS_CHANNEL, type GitApi, type GitProgressEvent } from '../shared/git/api'
 import { GITHUB_ACCOUNT_CHANGED_CHANNEL, type GithubAccountView, type GithubApi } from '../shared/github/api'
 import { createTerminalsApi } from './terminals'
@@ -240,6 +241,18 @@ const firstLaunch: FirstLaunchApi = {
   finish: (state) => ipcRenderer.invoke(FIRST_LAUNCH_CHANNELS.finish, state)
 }
 
+/** Usage summaries and plan allowances; the change push carries no payload, so none reaches the listener. */
+const usage: UsageApi = {
+  summary: (request) => ipcRenderer.invoke(USAGE_CHANNELS.summary, request),
+  allowances: () => ipcRenderer.invoke(USAGE_CHANNELS.allowances),
+  refreshAllowances: () => ipcRenderer.invoke(USAGE_CHANNELS.refreshAllowances),
+  onChanged: (listener) => {
+    const handler = (): void => listener()
+    ipcRenderer.on(USAGE_CHANGED_CHANNEL, handler)
+    return () => ipcRenderer.removeListener(USAGE_CHANGED_CHANNEL, handler)
+  }
+}
+
 /** OS notifications: `raise` sends ids only (main reads every title); a navigate push that is not a valid target is dropped. */
 const notifications: NotificationsApi = {
   raise: (request) => ipcRenderer.invoke(NOTIFICATION_CHANNELS.raise, request),
@@ -290,6 +303,11 @@ const dm: DmApi = {
   },
   setTelegramEnabled: (enabled) => ipcRenderer.invoke('telegram:setEnabled', enabled),
   telegramStatus: () => ipcRenderer.invoke('telegram:status'),
+  setTelegramOptions: async (options) => {
+    // The handler answers nothing; the guard's refusal (desktop control, sender) resolves, so it must reject here.
+    const refused: CommandResult<never> | undefined = await ipcRenderer.invoke('telegram:setOptions', options)
+    if (refused?.ok === false) throw new Error(refused.error.message)
+  },
   pairTelegram: () => ipcRenderer.invoke('telegram:pair'),
   chats,
   cults,
@@ -298,6 +316,7 @@ const dm: DmApi = {
   crossRepoCorrections,
   settings,
   firstLaunch,
+  usage,
   listFolders: () => ipcRenderer.invoke('dm:listFolders'),
   onFoldersChanged: (receive) => {
     const handler = (): void => receive()

@@ -30,10 +30,12 @@ import type { DesktopHandlers } from '../main/desktop/handlers'
 import type { KnowledgeHandlers } from '../main/desktop/knowledgeHandlers'
 import { registerSourceCheckoutIpc, type SourceCheckoutHandlers } from '../main/desktop/sourceCheckoutIpc'
 import { registerSettingsIpc, type SettingsHandlers } from '../main/desktop/settingsIpc'
+import { registerUsageIpc, type UsageHandlers } from '../main/desktop/usageIpc'
 import { registerNotifyIpc, type NotifyHandlers } from '../main/notify/notifyIpc'
 import { DEFAULT_APPEARANCE_SETTINGS } from '../shared/desktop/appearanceSettings'
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../shared/desktop/notificationSettings'
 import { NOTIFICATION_CHANNELS, type NotificationsApi } from '../shared/desktop/notifications'
+import { USAGE_CHANGED_CHANNEL } from '../shared/desktop/usage'
 import { type LearningApprovalHandlers, registerLearningApprovalIpc } from '../main/desktop/learningApprovalIpc'
 import { type AttachmentOpenHandlers, registerAttachmentOpenIpc } from '../main/desktop/attachmentOpenIpc'
 import { registerGitIpc } from '../main/git/ipc'
@@ -136,6 +138,9 @@ const PUSH_PAYLOADS: Record<string, unknown> = {
   'dm.recovery.onEvent': { type: 'repairs_changed', folder: '/repo' }
 }
 
+/** Folder and usage changes invalidate what the screen read, without forwarding any payload. */
+const PAYLOADLESS = new Set(['dm.onFoldersChanged', 'dm.usage.onChanged'])
+
 async function recordForgeChannels(): Promise<void> {
   const deps = recordingHandlers<Parameters<typeof startForge>[1]>()
   const setup = recordingHandlers<NonNullable<typeof deps.setup>>()
@@ -167,6 +172,7 @@ beforeAll(async () => {
   registerSettingsIpc(recorder(true), recordingHandlers<SettingsHandlers>())
   registered.set('firstLaunch:get', () => 'result:get')
   registered.set('firstLaunch:finish', () => 'result:finish')
+  registerUsageIpc(recorder(true), recordingHandlers<UsageHandlers>())
   registerNotifyIpc(recorder(true), recordingHandlers<NotifyHandlers>())
   registerCrossRepoCorrectionIpc(recorder(true), recordingHandlers<CrossRepoCorrectionHandlers>())
   registerKnowledgeIpc(recorder(true), recordingHandlers<KnowledgeHandlers>())
@@ -178,13 +184,32 @@ beforeAll(async () => {
   registerBrowserIpc(recorder(true), recordingHandlers<BrowserIpcHandlers>())
   registerRecoveryIpc(recorder(true), recordingHandlers<RecoveryIpcHandlers>())
   registerCultIpc(recorder(true), recordingHandlers<CultHandlers>())
-  registerTelegramIpc(recorder(false), () => ({}), async () => 'code', () => {})
+  registerTelegramIpc(recorder(false), { status: () => ({}), pair: async () => 'code', setEnabled: () => {}, setOptions: () => {} })
   registerAutoUpdateHandlers(recorder(false))
   // Terminal handlers take the sender's frame, not the event, so these are checked by channel and payload only.
   registerTerminalIpc(recorder(false), recordingHandlers<TerminalHandlers>())
   // Registered inline in src/main/index.ts (app bootstrap, not importable without launching the app).
   registered.set('app:getVersion', () => 'result:app:getVersion')
 
+})
+
+describe('preload Telegram bridge', () => {
+  it('invokes telegram:setOptions with the options', async () => {
+    const dm = bridge.exposed.get('dm') as unknown as { setTelegramOptions(options: unknown): Promise<unknown> }
+    const options = { preview: 'generic', events: { blocking: true, agent: false } }
+    bridge.calls.length = 0
+    await dm.setTelegramOptions(options)
+    expect(bridge.calls).toEqual([['telegram:setOptions', options]])
+  })
+
+  it('rejects when the main guard answers telegram:setOptions with a refusal', async () => {
+    const dm = bridge.exposed.get('dm') as unknown as { setTelegramOptions(options: unknown): Promise<unknown> }
+    const handler = registered.get('telegram:setOptions')!
+    registered.set('telegram:setOptions', () => ({ ok: false, error: { code: 'desktop_control_active', message: 'Locked.' } }))
+    try {
+      await expect(dm.setTelegramOptions({ preview: 'masked', events: { blocking: true, agent: true } })).rejects.toThrow('Locked.')
+    } finally { registered.set('telegram:setOptions', handler) }
+  })
 })
 
 describe('preload bridge', () => {
@@ -283,6 +308,20 @@ describe('preload bridge settings', () => {
   })
 })
 
+describe('preload bridge usage', () => {
+  it('invokes exactly the three usage channels, forwarding only the summary request', async () => {
+    const dm = bridge.exposed.get('dm') as { usage: Record<string, Listener> }
+    const request = { period: '30d', folder: '/repo' }
+
+    expect(Object.keys(dm.usage).sort()).toEqual(['allowances', 'onChanged', 'refreshAllowances', 'summary'])
+    bridge.calls.length = 0
+    await expect(dm.usage.summary(request)).resolves.toBe('result:summary')
+    await expect(dm.usage.allowances()).resolves.toBe('result:allowances')
+    await expect(dm.usage.refreshAllowances()).resolves.toBe('result:refreshAllowances')
+    expect(bridge.calls).toEqual([['usage:summary', request], ['usage:allowances'], ['usage:refreshAllowances']])
+  })
+})
+
 describe('preload bridge subscriptions', () => {
   it('subscribes each on* method to its push channel and unsubscribes the same handler', () => {
     const expected: Record<string, string> = {
@@ -295,6 +334,7 @@ describe('preload bridge subscriptions', () => {
       'dm.recovery.onEvent': RECOVERY_CHANNELS.event,
       'dm.onAgentDownloadProgress': 'agents:downloadProgress',
       'dm.onFoldersChanged': 'forge:foldersChanged',
+      'dm.usage.onChanged': USAGE_CHANGED_CHANNEL,
       'git.onProgress': GIT_PROGRESS_CHANNEL,
       'github.onAccountChanged': GITHUB_ACCOUNT_CHANGED_CHANNEL,
       'dm.notifications.onNavigate': NOTIFICATION_CHANNELS.navigate
@@ -309,8 +349,7 @@ describe('preload bridge subscriptions', () => {
       expect(listeners?.size, path).toBe(1)
       const payload = PUSH_PAYLOADS[path] ?? { payload: path }
       for (const listener of listeners ?? []) listener(fakeEvent, payload)
-      // Folder changes invalidate the registry without forwarding any payload.
-      const expectedArgs = path === 'dm.onFoldersChanged' ? [] : [payload]
+      const expectedArgs = PAYLOADLESS.has(path) ? [] : [payload]
       expect(received, path).toEqual([expectedArgs])
       unsubscribe()
       expect(listeners?.size, path).toBe(0)

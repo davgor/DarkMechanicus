@@ -34,7 +34,7 @@ Fill every field from evidence:
 - `failed`: one line per failed ticket with the reason and how many attempts were used.
 - `blocked`: one line per blocked ticket with the cause (a failed prerequisite, a missing decision, lost access).
 - `changes`: the `files` and `commits` from accepted attempts, and the commit of the sprint's increment.
-- `checks`: the real checks and their results (`name`, `passed` / `failed` / `skipped`, `detail`): the row checks, and each Definition of Done check as the acceptance node reported it.
+- `checks`: the real checks and their results (`name`, `passed` / `failed` / `skipped`, `detail`): the row checks, and each Definition of Done check as the acceptance node reported it. Under the default Sprint standards the report is refused unless every entry passed: get a failed or skipped check resolved first, never drop or relabel it.
 - `risks`: unresolved risks, open decisions, and shortcuts taken.
 - `followUps`: proposals (`title`, `body`) for new tickets or replanning. They are proposals only; nothing is created from them. The `discoveries` of the retro are what the redraft acts on.
 - `exitCriteria`: one entry per sprint exit criterion (`criterionId`, `met`, `note`). An unmet exit criterion blocks advancing. Report it as unmet with the reason instead of marking it met.

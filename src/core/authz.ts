@@ -6,7 +6,7 @@ export const CAPABILITIES = [
   'read',
   // Driving a GUI chat's in-app browser over the desktop's browser pipe (`DM_BROWSER_PIPE`); the person never needs it.
   'browser.drive',
-  'chat.name', 'human.ask',
+  'chat.name', 'human.ask', 'human.notify',
   'repo.init',
   'repo.flush',
   'repo.reconcile',
@@ -138,7 +138,7 @@ export const HUMAN_ONLY_CAPABILITIES: readonly Capability[] = [
 const PLANNER_SHARED: Capability[] = [
   'tooling.recover',
   'read',
-  'chat.name', 'human.ask',
+  'chat.name', 'human.ask', 'human.notify',
   'repo.init',
   'repo.flush',
   'repo.reconcile',
@@ -203,6 +203,8 @@ const ORCHESTRATOR: Capability[] = [
 
 /** What the desktop never holds: claiming and reporting on work belong to the agents that execute it. */
 const AGENT_ONLY: readonly Capability[] = [
+  // A one-way notice to the person through the shared notice queue; the desktop never sends one.
+  'human.notify',
   'attempt.claim',
   'attempt.heartbeat',
   'attempt.submit',

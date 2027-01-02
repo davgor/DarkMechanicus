@@ -418,7 +418,7 @@ The closest pair improves from 0.064 (failed/blocked) to 0.096 (review/ready, wh
 
 Values are rounded to two decimals, and bold marks a failing value. The smallest margins in 5.1–5.5 are `--st-waiting` inside its pill (4.66 against 4.5) and `--faint` on `--panel-2` (3.29 against 3).
 
-**Thresholds:** 4.5:1 for body text and state labels; 3:1 for `--faint` (decorative) and for non-text indicators (`--ring`, edges).
+**Thresholds:** 4.5:1 for body text and state labels; 3:1 for `--faint` (decorative) and for non-text indicators (`--ring`, edges, allowance bars).
 
 `theme.contrast.test.ts` enforces every pair in 5.1–5.5 on both themes, and holds the light ratios in 5.7 to what it computes. The pair list and the math are in `src/shared/desktop/contrast.ts`, which `deriveTheme` shares. The pairs in 5.6 are recommended checks.
 
@@ -478,6 +478,10 @@ The ticket's pair is "on `--panel`". The other two columns are where the labels 
 | `--tone-ok` on `--panel` | 10.00 |
 | `--accent` on `--accent-soft` over `--panel` (search hit) | 5.49 |
 | `--lens` on `--sidebar` | 8.14 |
+| `--accent-hover` on `--panel` (link under the pointer) | 9.31 |
+| `--ink` on `--panel-3` (allowance reset) | 11.63 |
+| `--tone-ok` on `--panel-3` (allowance bar, min 3) | 8.49 |
+| `--accent` on `--panel-3` (allowance bar, min 3) | 5.95 |
 
 ### 5.6 Recommended checks
 
@@ -587,6 +591,10 @@ The light values of section 3 measured by the same method, as the guard computes
 | `--tone-ok` on `--panel` | 4.5 | 6.07 |
 | `--accent` on `--accent-soft` over `--panel` | 4.5 | 4.63 |
 | `--lens` on `--sidebar` | 4.5 | 5.12 |
+| `--accent-hover` on `--panel` | 4.5 | 7.76 |
+| `--ink` on `--panel-3` | 4.5 | 13.38 |
+| `--tone-ok` on `--panel-3` | 3 | 4.96 |
+| `--accent` on `--panel-3` | 3 | 4.58 |
 
 **Diff view**
 

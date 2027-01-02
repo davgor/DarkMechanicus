@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_APPEARANCE_SETTINGS } from '../../../shared/desktop/appearanceSettings'
 import { FakeDm } from '../__mocks__/fakeDm'
@@ -56,7 +56,7 @@ async function mount(): Promise<HTMLElement> {
   render(
     <ToastProvider scheduler={new ManualScheduler()}>
       <AppearanceProvider>
-        <KeyboardProvider><SettingsView /></KeyboardProvider>
+        <KeyboardProvider><SettingsView onOpenEpic={() => undefined} /></KeyboardProvider>
         <AgentChat folder="/work/dm" chatId="chat_1" agentLabel="Magos" api={dm.agentChat} scheduler={new ManualScheduler()} />
       </AppearanceProvider>
     </ToastProvider>
@@ -70,8 +70,9 @@ const radio = (name: RegExp): HTMLInputElement => screen.getByRole('radio', { na
 describe('Settings → Appearance: the backdrop choice', () => {
   it('shows the Appearance section first, with Antics chosen by default on a fresh profile', async () => {
     const chat = await mount()
-    const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)
-    expect(headings.slice(0, 2)).toEqual(['Appearance', 'Notifications & approvals'])
+    const settings = within(screen.getByRole('region', { name: 'Settings' }))
+    const headings = settings.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)
+    expect(headings).toEqual(['Appearance', 'Notifications & approvals', 'Keyboard', 'Usage'])
     expect(screen.getByRole('radiogroup', { name: 'Backdrop behind agent chats' })).toBeTruthy()
     expect(radio(/^Antics/).checked).toBe(true)
     expect(radio(/^Gradient/).checked).toBe(false)
@@ -162,7 +163,7 @@ async function mountPrivate(): Promise<HTMLInputElement> {
         <KeyboardProvider>
           <PrivateDetails />
           <PrivateBadge />
-          <SettingsView />
+          <SettingsView onOpenEpic={() => undefined} />
         </KeyboardProvider>
       </AppearanceProvider>
     </ToastProvider>
@@ -177,7 +178,9 @@ const HIDDEN = { ...DEFAULT_APPEARANCE_SETTINGS, privateDetails: true }
 describe('Settings → Appearance: private details', () => {
   it('saves the switch, says what is not covered, and shows the badge while on', async () => {
     const box = await mountPrivate()
-    expect(screen.getByText(/Text inside images and web pages in the Browser panel is not covered\./)).toBeTruthy()
+    expect(screen.getByText(/Text inside images and web pages in the Browser panel is not covered\./).textContent).toContain(
+      'Messages sent to Telegram are not hidden by this mode: choose Generic only under Notifications in the sidebar to keep their content out.'
+    )
     expect([box.checked, badge()]).toEqual([false, null])
     fireEvent.click(box)
     await settle()

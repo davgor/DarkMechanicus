@@ -180,7 +180,7 @@ describe('settings IPC answers', () => {
 describe('settings IPC appearance', () => {
   it('reads Antics on by default, saves a valid choice and answers it, never asking to confirm', async () => {
     const { settings, confirm, invoke } = rig()
-    const gradient = { ...DEFAULT_APPEARANCE_SETTINGS, backdrop: 'gradient' }
+    const gradient = { ...DEFAULT_APPEARANCE_SETTINGS, backdrop: 'gradient', usageUnit: 'tokens' }
     expect(await invoke('settings:getAppearance', TRUSTED, gradient)).toEqual({ ok: true, data: DEFAULT_APPEARANCE_SETTINGS })
     expect(await invoke('settings:setAppearance', TRUSTED, gradient, DEFAULT_APPEARANCE_SETTINGS)).toEqual({ ok: true, data: gradient })
     expect(settings.appearance()).toEqual(gradient)

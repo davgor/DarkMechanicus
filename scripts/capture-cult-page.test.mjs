@@ -82,7 +82,7 @@ describe('capturePlan', () => {
 })
 
 describe('captureFailures', () => {
-  const good = { ready: true, bytes: 100, empty: false, rects: { room: RECT, viewscreen: RECT, petitions: null }, errors: [] }
+  const good = { ready: true, bytes: 100, empty: false, size: { width: 1280, height: 800 }, rects: { room: RECT, viewscreen: RECT, petitions: null }, errors: [] }
 
   it('passes a ready capture with room and viewscreen rects', () => {
     expect(captureFailures(entry, good)).toEqual([])
@@ -93,6 +93,10 @@ describe('captureFailures', () => {
       .toEqual(['idle @ 1280x800: #root[data-ready] never appeared (not ready within 20000 ms)'])
     expect(captureFailures(entry, { ready: false })).toEqual(['idle @ 1280x800: #root[data-ready] never appeared'])
     expect(captureFailures(entry, undefined)).toEqual(['idle @ 1280x800: Electron reported nothing for this capture'])
+  })
+
+  it('fails an image of another size than the viewport', () => {
+    expect(captureFailures(entry, { ...good, size: { width: 1024, height: 720 } })).toEqual(['idle @ 1280x800: the image is 1024x720, not 1280x800'])
   })
 
   it('fails an empty image, a missing rect and a page error', () => {
@@ -106,11 +110,11 @@ describe('captureFailures', () => {
 describe('buildManifest', () => {
   it('lists every planned capture with its rects, null where none was reported', () => {
     const plan = capturePlan(['idle'], [{ width: 1280, height: 800 }, { width: 1920, height: 1080 }])
-    const records = { 'idle@1280x800.png': { ready: true, ms: 5, rects: { room: RECT, viewscreen: RECT, petitions: RECT } } }
+    const records = { 'idle@1280x800.png': { ready: true, ms: 5, size: { width: 1280, height: 800 }, rects: { room: RECT, viewscreen: RECT, petitions: RECT } } }
     expect(buildManifest(plan, records, ['x'])).toEqual({
       captures: [
-        { state: 'idle', viewport: { width: 1280, height: 800 }, file: 'idle@1280x800.png', ready: true, ms: 5, rects: { room: RECT, viewscreen: RECT, petitions: RECT } },
-        { state: 'idle', viewport: { width: 1920, height: 1080 }, file: 'idle@1920x1080.png', ready: false, ms: null, rects: { room: null, viewscreen: null, petitions: null } }
+        { state: 'idle', viewport: { width: 1280, height: 800 }, file: 'idle@1280x800.png', ready: true, ms: 5, size: { width: 1280, height: 800 }, rects: { room: RECT, viewscreen: RECT, petitions: RECT } },
+        { state: 'idle', viewport: { width: 1920, height: 1080 }, file: 'idle@1920x1080.png', ready: false, ms: null, size: null, rects: { room: null, viewscreen: null, petitions: null } }
       ],
       failures: ['x']
     })

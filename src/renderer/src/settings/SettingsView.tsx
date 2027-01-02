@@ -3,20 +3,22 @@ import type { SettingsLanding } from '../app/landing'
 import { AppearanceSettings } from './AppearanceSettings'
 import { KeyboardSettings } from './KeyboardSettings'
 import { NotificationSettings } from './NotificationSettings'
+import { UsageSettings, type UsageSettingsProps } from './UsageSettings'
 import './settings.css'
 
-/** One section of the Settings screen: its heading and the form that edits it. */
+/** One section of the Settings screen: its heading and what it shows; only Usage takes the navigation. */
 interface SettingsSection {
   id: string
   title: string
-  Component: ComponentType
+  Component: ComponentType<UsageSettingsProps>
 }
 
 /** The sections, in screen order; each one reads and writes its settings through validated IPC. */
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: 'appearance', title: 'Appearance', Component: AppearanceSettings },
   { id: 'notifications', title: 'Notifications & approvals', Component: NotificationSettings },
-  { id: 'keyboard', title: 'Keyboard', Component: KeyboardSettings }
+  { id: 'keyboard', title: 'Keyboard', Component: KeyboardSettings },
+  { id: 'usage', title: 'Usage', Component: UsageSettings }
 ]
 
 const headingId = (section: string): string => `settings-${section}`
@@ -41,14 +43,14 @@ function holdSection(screen: HTMLElement, section: string): () => void {
   return release
 }
 
-interface SettingsViewProps {
+interface SettingsViewProps extends UsageSettingsProps {
   /** The section a command or link asked for; `onLanded` tells the shell it was taken. */
   landing?: SettingsLanding | null
   onLanded?(): void
 }
 
 /** The app-wide Settings screen, opened from the sidebar footer. */
-export function SettingsView({ landing = null, onLanded }: SettingsViewProps): JSX.Element {
+export function SettingsView({ landing = null, onLanded, onOpenEpic }: SettingsViewProps): JSX.Element {
   const screen = useRef<HTMLElement>(null)
   const release = useRef<() => void>()
   useEffect(() => {
@@ -68,7 +70,7 @@ export function SettingsView({ landing = null, onLanded }: SettingsViewProps): J
           <h2 id={headingId(id)} className="settings-heading" tabIndex={-1}>
             {title}
           </h2>
-          <Component />
+          <Component onOpenEpic={onOpenEpic} />
         </section>
       ))}
     </section>

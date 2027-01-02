@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_APPEARANCE_SETTINGS } from '../../shared/desktop/appearanceSettings'
 import { AppHarness } from './__mocks__/appHarness'
 import { folderView } from './__mocks__/fixtures'
+import { usageAmount } from './__mocks__/idleUsage'
 import { settle } from './__mocks__/settle'
 import { covered, installHighlights, press } from './privacy/__mocks__/fakeHighlights'
 
@@ -71,6 +72,39 @@ describe('private details and the palette', () => {
       expect(screen.queryByText('Private') !== null).toBe(on)
       expect(highlights.has('dm-private')).toBe(on)
     }
+  })
+})
+
+describe('private details in Settings → Usage', () => {
+  it('covers the paths, names and emails of its rows and tooltips, and no amount, plan or day', async () => {
+    const amount = usageAmount({ estimateUsd: 1234.5, tokens: { total: 192168 } })
+    h.dm.usage.summary = async ({ period }) => ({
+      ok: true,
+      data: {
+        period, firstDay: '2027-01-02', lastDay: '2027-01-02', total: amount, byDay: [{ day: '2027-01-02', amount }], unavailableHosts: [],
+        byFolder: [
+          { folder: '/Users/sam/alpha', name: 'sam', amount, byEpic: [{ epicId: 'ep_1', title: 'Mail jo@ex.com', amount }] },
+          { folder: '/Users/sam/old', name: '/Users/sam/old', amount, byEpic: [] }
+        ],
+        byModel: [{ host: 'claude', model: 'claude-opus', amount }]
+      }
+    })
+    h.dm.usage.allowances = async () => ({
+      ok: true,
+      data: [{
+        provider: 'claude', account: 'Account 1', plan: 'max', source: 'omp_usage', status: 'ok', measuredAt: 0,
+        windows: [{ id: 'anthropic:5h', label: 'Claude 5 Hour', usedFraction: 0.5, measuredAt: 0 }]
+      }]
+    })
+    await start()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    await settle()
+    const usage = screen.getByRole('region', { name: 'Usage' })
+    const inUsage = new Map([...highlights].map(([name, ranges]) => [name, new Set([...ranges].filter(({ startContainer }) => usage.contains(startContainer)))]))
+    expect(covered(inUsage)).toEqual(['sam', 'jo@ex.com', '/Users/sam/old'])
+    expect([...usage.querySelectorAll<HTMLElement>('summary[title]')].map(({ title }) => title)).toEqual(['[hidden path]', '[hidden path]'])
+    expect(usage.querySelector<HTMLElement>('.usage-day')!.title).toBe('Jan 2: $1,234.50')
+    expect(usage.textContent).toContain('Plan: max')
   })
 })
 

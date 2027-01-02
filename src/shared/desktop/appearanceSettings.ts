@@ -1,8 +1,8 @@
 /**
  * The "Appearance" settings: the app's theme and the person's own themes, what the Agent surfaces (folder GUI chats, the
- * epic Agent tab) draw behind their glass, and whether private details are hidden. Main owns them like the notification
- * settings: it stores them in the app database under their own key, and the renderer reads and edits them only through
- * the `settings:*Appearance` channels, which validate strictly.
+ * epic Agent tab) draw behind their glass, whether private details are hidden, and the unit Settings → Usage shows its
+ * amounts in. Main owns them like the notification settings: it stores them in the app database under their own key, and
+ * the renderer reads and edits them only through the `settings:*Appearance` channels, which validate strictly.
  */
 import { z } from 'zod'
 import type { ThemeBase } from './baseTokens'
@@ -12,6 +12,9 @@ import { ownThemeSchema, type OwnTheme } from './themeDerivation'
 const BACKDROPS = ['antics', 'gradient'] as const
 
 export type Backdrop = (typeof BACKDROPS)[number]
+
+/** `usd`: estimated dollars (the default). A value stored before the Usage screen has no unit and reads as the default. */
+const USAGE_UNITS = ['usd', 'tokens'] as const
 
 /** The most own themes a person can keep. */
 export const OWN_THEME_LIMIT = 12
@@ -34,19 +37,21 @@ export const appearanceSettingsSchema = z
       .max(OWN_THEME_LIMIT)
       .refine((themes) => new Set(themes.map(({ id }) => id)).size === themes.length, 'Two own themes have the same id'),
     /** Hides emails, keys, home paths and the person's name until they are revealed. */
-    privateDetails: z.boolean()
+    privateDetails: z.boolean(),
+    usageUnit: z.enum(USAGE_UNITS).default('usd')
   })
   .refine(({ theme, ownThemes }) => isKnownTheme(theme, ownThemes), { path: ['theme'], message: 'There is no own theme with this id' })
 
 export type AppearanceSettings = z.infer<typeof appearanceSettingsSchema>
 
-/** Mechanicus with Antics on, and nothing hidden. */
+/** Mechanicus with Antics on, nothing hidden, and usage in estimated dollars. */
 export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
   version: 2,
   backdrop: 'antics',
   theme: 'mechanicus',
   ownThemes: [],
-  privateDetails: false
+  privateDetails: false,
+  usageUnit: 'usd'
 }
 
 /** The own theme the settings wear, if any, and the base it or the built-in theme paints on. */

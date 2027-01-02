@@ -25,6 +25,7 @@ export const PER_CALL_COMMANDS: Readonly<Partial<Record<SessionRole, readonly Co
 export const COMMAND_CAPABILITIES: Readonly<Record<CommandName, Capability>> = {
   askHuman: 'human.ask',
   getHumanAnswer: 'human.ask',
+  notifyHuman: 'human.notify',
   nameChat: 'chat.name',
   recoverTooling: 'tooling.recover',
   browserStatus: 'browser.drive',

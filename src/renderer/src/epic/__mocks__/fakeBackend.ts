@@ -30,6 +30,8 @@ import type {
   KnowledgeChooseResult,
   KnowledgeStatusView,
   McpConfigView,
+  TelegramOptions,
+  TelegramStatus,
   TrackedFolderView,
   YoloStatus
 } from '../../../../shared/desktop/api'
@@ -61,6 +63,7 @@ import { idleCrossRepoCorrections } from '../../__mocks__/idleCrossRepoCorrectio
 import { idleSourceCheckout } from '../../__mocks__/idleSourceCheckout'
 import { idleRecovery } from '../../__mocks__/idleRecovery'
 import { idleTerminals } from '../../__mocks__/idleTerminals'
+import { idleUsage } from '../../__mocks__/idleUsage'
 import { idleCults } from '../../__mocks__/idleCults'
 import type { Runner } from '../runner'
 import {
@@ -161,7 +164,10 @@ export function deliveryScenario(stage: 'draft' | 'run' | 'checkpoint'): Scenari
 
 export class FakeBackend implements DmApi {
   async setTelegramEnabled(_enabled: boolean) {}
-  async telegramStatus() { return { enabled: false, configured: false, paired: false, issue: '' } }
+  async telegramStatus(): Promise<TelegramStatus> {
+    return { enabled: false, configured: false, paired: false, issue: '', preview: 'masked', events: { blocking: true, agent: true } }
+  }
+  async setTelegramOptions(_options: TelegramOptions) {}
   async pairTelegram() { return 'pair-code' }
   /** Chat calls use the in-memory fake; tests can seed routes or replace it. */
   chats: ChatsApi
@@ -174,6 +180,7 @@ export class FakeBackend implements DmApi {
   crossRepoCorrections = idleCrossRepoCorrections()
   settings = new FakeSettings()
   firstLaunch = new FakeFirstLaunch()
+  usage = idleUsage()
   notifications = new FakeNotifications()
   yolo(): Promise<YoloStatus> {
     return Promise.resolve({ live: false, expiresAt: null, audit: [] })
