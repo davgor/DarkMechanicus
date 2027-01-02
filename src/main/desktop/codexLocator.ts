@@ -8,25 +8,12 @@
  * The package is asked of Windows PowerShell, started by its absolute path (a bare name would be looked up in the
  * working folder first) with a fixed command and no input from the renderer, and stopped after 5 s.
  */
-import { posix, win32 } from 'node:path'
+import { win32 } from 'node:path'
 import type { AgentView } from '../../shared/desktop/api'
-import { resolveRecipe, type InstallEnvironment } from './agentInstallRecipes'
-import type { FileCheck, ProbeLaunch, ProcessRunner } from './agentProbe'
+import type { InstallEnvironment } from './agentInstallRecipes'
+import { locateAgent, type AgentLocation, type AgentLocatorDeps } from './agentLocator'
+import type { ProbeLaunch } from './agentProbe'
 import type { AgentRegistry } from './agentRegistry'
-
-export interface CodexLocation {
-  path: string
-  source: 'path' | 'msix' | 'recipe'
-}
-
-export interface CodexLocatorDeps {
-  /** This machine: its platform, `%SystemRoot%` (for PowerShell) and the folders the install recipe names. */
-  environment: InstallEnvironment
-  /** Main's own environment, for `PATH`. */
-  env: Readonly<Record<string, string | undefined>>
-  run: ProcessRunner
-  inspect: (path: string) => FileCheck
-}
 
 /** Observed warm at 551 to 681 ms; past this the Desktop app counts as not found. */
 export const APPX_QUERY_TIMEOUT_MS = 5_000
@@ -49,28 +36,6 @@ function appxQueryLaunch(environment: Pick<InstallEnvironment, 'systemRoot'>): P
   }
 }
 
-function pathFolders(deps: CodexLocatorDeps): string[] {
-  const windows = deps.environment.platform === 'win32'
-  const value = Object.entries(deps.env).find(([key]) => (windows ? key.toUpperCase() === 'PATH' : key === 'PATH'))?.[1] ?? ''
-  const path = windows ? win32 : posix
-  // A relative folder would be read against main's own folder, so only absolute ones are searched.
-  return value
-    .split(path.delimiter)
-    .map((folder) => folder.replaceAll('"', ''))
-    .filter((folder) => folder !== '' && path.isAbsolute(folder))
-}
-
-function onPath(deps: CodexLocatorDeps): string | null {
-  const windows = deps.environment.platform === 'win32'
-  const names = windows ? ['codex.exe', 'codex.cmd'] : ['codex']
-  const join = windows ? win32.join : posix.join
-  for (const folder of pathFolders(deps)) {
-    const found = names.map((name) => join(folder, name)).find((candidate) => deps.inspect(candidate) === 'ok')
-    if (found !== undefined) return found
-  }
-  return null
-}
-
 function packageVersion(installLocation: string): number[] {
   const match = PACKAGE_VERSION.exec(win32.basename(installLocation))
   return match === null ? [] : match[1]!.split('.').map(Number)
@@ -90,7 +55,7 @@ function newerFirst(a: string, b: string): number {
  * The Codex Desktop app's bundled CLI, from the newest installed package that has one; null when there is none, the
  * query fails or runs past its time, and always (without starting anything) on any platform but Windows.
  */
-export async function locateCodexDesktop(deps: CodexLocatorDeps): Promise<string | null> {
+export async function locateCodexDesktop(deps: AgentLocatorDeps): Promise<string | null> {
   if (deps.environment.platform !== 'win32') return null
   const outcome = await deps.run(appxQueryLaunch(deps.environment), APPX_QUERY_TIMEOUT_MS, APPX_OUTPUT_CHARS)
   if (outcome.kind !== 'exited' || outcome.exitCode !== 0) return null
@@ -103,19 +68,9 @@ export async function locateCodexDesktop(deps: CodexLocatorDeps): Promise<string
   return executables.find((path) => deps.inspect(path) === 'ok') ?? null
 }
 
-function fromRecipe(deps: CodexLocatorDeps): string | null {
-  const recipe = resolveRecipe('codex', deps.environment)
-  return recipe?.layout(deps.environment).executables.find((path) => deps.inspect(path) === 'ok') ?? null
-}
-
 /** Codex on `PATH`, else the Desktop app's bundled CLI (Windows), else where the install recipe puts it; null when none. */
-export async function locateCodex(deps: CodexLocatorDeps): Promise<CodexLocation | null> {
-  const path = onPath(deps)
-  if (path !== null) return { path, source: 'path' }
-  const desktop = await locateCodexDesktop(deps)
-  if (desktop !== null) return { path: desktop, source: 'msix' }
-  const recipe = fromRecipe(deps)
-  return recipe === null ? null : { path: recipe, source: 'recipe' }
+export function locateCodex(deps: AgentLocatorDeps): Promise<AgentLocation | null> {
+  return locateAgent('codex', deps, locateCodexDesktop)
 }
 
 interface CurrentCodexPathDeps {
