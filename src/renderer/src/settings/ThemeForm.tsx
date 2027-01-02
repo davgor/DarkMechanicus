@@ -1,8 +1,8 @@
 import { useId, useMemo, useState, type CSSProperties, type FormEvent } from 'react'
-import type { AppearanceSettings } from '../../../shared/desktop/appearanceSettings'
 import { BASE_TOKENS, type ThemeBase } from '../../../shared/desktop/baseTokens'
 import { deriveTheme, type DerivedTheme, type OwnTheme } from '../../../shared/desktop/themeDerivation'
 import { Button } from '../components/Button'
+import type { AppearanceUpdate } from './appearance'
 
 type Colors = OwnTheme['colors']
 
@@ -35,15 +35,14 @@ function themeId(name: string, ownThemes: readonly OwnTheme[]): string {
 }
 
 interface ThemeFormProps {
-  settings: AppearanceSettings
   saving: boolean
-  /** Saves and applies `next`; answers main's refusal in its words, or null once saved. */
-  save(next: AppearanceSettings): Promise<string | null>
+  /** Saves and applies `update` of the latest settings; answers main's refusal in its words, or null once saved. */
+  save(update: AppearanceUpdate): Promise<string | null>
   close(): void
 }
 
 /** "Make your own": a name, a base and four colors, with the theme they give shown as they change. Saving wears it. */
-export function ThemeForm({ settings, saving, save, close }: ThemeFormProps): JSX.Element {
+export function ThemeForm({ saving, save, close }: ThemeFormProps): JSX.Element {
   const id = useId()
   const [name, setName] = useState('')
   const [base, setBase] = useState<ThemeBase>('dark')
@@ -59,8 +58,10 @@ export function ThemeForm({ settings, saving, save, close }: ThemeFormProps): JS
   }
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault()
-    const theme: OwnTheme = { id: themeId(name, settings.ownThemes), name: name.trim(), base, colors }
-    const fault = await save({ ...settings, theme: theme.id, ownThemes: [...settings.ownThemes, theme] })
+    const fault = await save((current) => {
+      const theme: OwnTheme = { id: themeId(name, current.ownThemes), name: name.trim(), base, colors }
+      return { ...current, theme: theme.id, ownThemes: [...current.ownThemes, theme] }
+    })
     setRefusal(fault)
     if (fault === null) close()
   }

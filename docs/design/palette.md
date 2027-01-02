@@ -257,7 +257,7 @@ The light red of desktop control: the Skitarii chat header's "Desktop control on
 The light theme (`:root[data-theme='light']` in `styles.css`) overrides every color token above with the values below. The roles of section 2 and the rules of section 4 stay the same, and its contrast is held to the same pairs as the dark theme (section 5.7). The Mechanicus values above are unchanged.
 
 - **Danger keeps its polarity:** the destructive button is dark ink on a pale rose (`--danger`), beside the light-on-deep-crimson primary button. That rose is too pale to read as text on paper, so error text uses `--danger-text`.
-- **Antics:** the scene's art is the same in both themes, so the light pane tint (`--glass-bg-pane-antics`) and the light menu tint (`--glass-bg-strong`) are `--bg` at 94%, the lowest two-decimal alpha that keeps `--ink`, `--muted` and `--accent` at 4.5:1 even over solid black. The speech bubble (`--antics-bubble`) is warm paper. Text that Mechanicus leaves straight on the scene gets a plate in that pane tint (`--antics-plate`), because dark ink on the dark art does not read.
+- **Antics:** the scene's art is the same in both themes, so the light pane tint (`--glass-bg-pane-antics`) and the light menu tint (`--glass-bg-strong`) are `--bg` at 94%, the lowest two-decimal alpha that keeps `--ink`, `--muted` and `--accent` at 4.5:1 even over solid black. The speech bubble (`--antics-bubble`) is warm paper. Text that Mechanicus leaves straight on the scene gets a plate in that pane tint (`--antics-plate`), because dark ink on the dark art does not read. The plate is held to every text color painted on it: `--ink`, `--ink-2` (the epic's no-agents note), `--muted`, `--accent`, `--danger-text` and `--st-failed`.
 - **Chat terminals:** every ANSI color, white and bright white included, reads at 4.5:1 or more on the light `--code-bg`, because a CLI prints them as text on the terminal's own background. So that text on a colored ANSI background reads too, a terminal on a light `--code-bg` lifts each cell's text to 4.5:1 against the cell it sits on (xterm's `minimumContrastRatio`). Dark themes, and a Skitarii chat in OMP's own colors, print every color as it is.
 - The Cult chamber and Shrine tokens keep one value in both themes: they light a scene or back a published page, and carry no text on an app surface.
 
@@ -623,6 +623,7 @@ The light values of section 3 measured by the same method, as the guard computes
 | `--muted` on `--glass-bg-strong` over `--black-art` | 4.5 | 4.72 |
 | `--accent` on `--glass-bg-strong` over `--black-art` | 4.5 | 4.55 |
 | `--ink` on `--antics-plate` over `--black-art` | 4.5 | 13.30 |
+| `--ink-2` on `--antics-plate` over `--black-art` | 4.5 | 9.38 |
 | `--muted` on `--antics-plate` over `--black-art` | 4.5 | 4.72 |
 | `--accent` on `--antics-plate` over `--black-art` | 4.5 | 4.55 |
 | `--danger-text` on `--antics-plate` over `--black-art` | 4.5 | 5.44 |

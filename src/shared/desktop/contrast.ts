@@ -155,9 +155,12 @@ const overArt = (art: keyof typeof ART_TOKENS): ContrastCheck[] =>
     ['--ink', '--muted', '--accent'].map((fg) => ({ fg, bg: [art, tint], min: BODY }))
   )
 
-/** Text over the scene with no glass of its own: the to-do card, chat details, notices and the epic's terminal notes. */
+/**
+ * Text over the scene with no glass of its own: the to-do card, chat details, notices and the epic's terminal notes.
+ * `--ink-2` is the epic's no-agents note (`.ew-empty`).
+ */
 const onPlate = (art: keyof typeof ART_TOKENS): ContrastCheck[] =>
-  ['--ink', '--muted', '--accent', '--danger-text', '--st-failed'].map((fg) => ({ fg, bg: [art, '--antics-plate'], min: BODY }))
+  ['--ink', '--ink-2', '--muted', '--accent', '--danger-text', '--st-failed'].map((fg) => ({ fg, bg: [art, '--antics-plate'], min: BODY }))
 
 /** A glass tint where both glows of the gradient backdrop overlap at full strength. */
 const overGlows = (tint: string): string[] => ['--bg', '--glow-crimson', '--glow-brass', tint]

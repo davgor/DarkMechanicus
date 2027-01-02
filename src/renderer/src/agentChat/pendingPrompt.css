@@ -364,8 +364,10 @@
 }
 
 /* An answered card's line stands on the Antics scene itself: the text plate of agentChat.css, whose padding comes out of
-   the margin so the line keeps its place. In the question layer the line has its own glass, above. */
-[data-backdrop='antics'] .agent-prompt-notice {
+   the margin so the line keeps its place. In the question layer the line has its own glass, above. Only in the chat's
+   main column: the Browser rail's site prompt has the same line on the rail's own glass (browserPanel.css). `:where`
+   adds no specificity, so the question layer's rule still wins. */
+[data-backdrop='antics'] :where(.agent-chat-main) .agent-prompt-notice {
   margin: 6px 8px;
   padding: 2px 8px;
   background: var(--antics-plate);

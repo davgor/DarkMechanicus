@@ -8,10 +8,12 @@
  * are captured in Mechanicus, Light and an own theme made through Make your own. The themes are walked with Next theme
  * while each screen stays open, so a capture also shows the switch is live; nothing is opened again between them.
  *
- * `<out>/manifest.json` records, per capture, what main gave the native side (`themeSource`, the window's background) and
- * the page's own `--bg`. The app is then started again with Light saved, and the manifest lists the colors the window
- * showed from its creation to its first painted page (`restart`). Any page error, a Content-Security-Policy refusal
- * included, fails the run.
+ * Before each capture the run checks the state it is about to show, and fails on a difference: the saved theme, the
+ * page's `--bg` and `data-theme`, and what main gave the native side (`nativeTheme.themeSource` and the window's
+ * background). `<out>/<platform>-manifest.json` records those values per capture. The app is then started again with
+ * Light saved, and the colors the window showed from its creation to its first painted page (`restart`) must start at
+ * the Light background and hold no Mechanicus surface, which is what a dark flash would show. Any page error, a
+ * Content-Security-Policy refusal included, fails the run.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -32,6 +34,17 @@ const SIZE = { width: 1280, height: 800 }
 /** Every wait is on a condition; this only bounds one that never comes. */
 const STEP_LIMIT_MS = 30_000
 const OWN = { name: 'Forge green', colors: { Background: '#0b1a0b', Text: '#33ff66', Accent: '#ffb000', Primary: '#2a8f3a' } }
+/**
+ * What each captured theme must show: the saved id, the page's `--bg` (`src/shared/desktop/baseTokens.ts` for the two
+ * built in; an own theme keeps its background as picked), `data-theme`, and the native theme main sets for its base.
+ */
+const THEMES = {
+  mechanicus: { id: 'mechanicus', background: '#151211', dataTheme: null, themeSource: 'dark' },
+  light: { id: 'light', background: '#f4f0e8', dataTheme: 'light', themeSource: 'light' },
+  own: { id: 'own-forge-green', background: OWN.colors.Background, dataTheme: null, themeSource: 'dark' }
+}
+/** Mechanicus's opaque surfaces (`--bg`, `--bg-canvas`, the panels, `--sidebar`, `--code-bg`): a window that shows one of them while it starts in Light has flashed dark. */
+const MECHANICUS_SURFACES = ['#151211', '#181412', '#211b18', '#28211d', '#302823', '#1c1816', '#100d0c']
 /** What a person could pick whose primary the floors darken a lot. */
 const PALE = { name: 'Hazard', colors: { Background: '#14161c', Text: '#e8e8f0', Accent: '#ffe600', Primary: '#ffe600' } }
 
@@ -239,6 +252,42 @@ async function fillTheme(session, { name, colors }) {
   for (const [index, color] of Object.values(colors).entries()) await type(session, `.theme-color:nth-child(${index + 1}) input`, color)
 }
 
+/** What the window wears now: the saved theme, the page's own tokens and what main gave the native side. */
+async function wornState(session) {
+  const page = await inPage(session, async () => {
+    const saved = await window.dm.settings.getAppearance()
+    const root = document.documentElement
+    return { id: saved.data?.theme ?? null, background: getComputedStyle(root).getPropertyValue('--bg').trim(), dataTheme: root.dataset.theme ?? null }
+  })
+  const { native } = await askMain(session, 'native')
+  return { ...page, themeSource: native.themeSource, windowBackground: native.background.toLowerCase() }
+}
+
+/** Fails unless the window wears `theme` in every part, so a capture of a wrong state is never written. */
+async function assertWorn(session, theme, name) {
+  const { id, background, dataTheme, themeSource } = THEMES[theme]
+  const expected = { id, background, dataTheme, themeSource, windowBackground: background }
+  const actual = await wornState(session)
+  const wrong = Object.keys(expected).filter((key) => actual[key] !== expected[key])
+  if (wrong.length > 0) {
+    throw new Error(`${name}: the window does not wear ${theme}. ${wrong.map((key) => `${key} is ${JSON.stringify(actual[key])}, expected ${JSON.stringify(expected[key])}`).join('; ')}`)
+  }
+  return actual
+}
+
+/** How far a channel of a sampled pixel may sit from its token: the compositor's copy of the window rounds (#f4f0e8 reads back as #f3f0e9). */
+const SAMPLE_TOLERANCE = 2
+const channels = (color) => [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16))
+const near = (sampled, token) => channels(sampled).every((channel, index) => Math.abs(channel - channels(token)[index]) <= SAMPLE_TOLERANCE)
+
+/** Fails unless a window started with Light saved showed the Light background first and no Mechanicus surface after. */
+function assertNoDarkFlash(shown) {
+  const dark = shown.filter((color) => MECHANICUS_SURFACES.some((surface) => near(color, surface)))
+  if (shown.length === 0 || !near(shown[0], THEMES.light.background) || dark.length > 0) {
+    throw new Error(`The window restarted in Light showed ${JSON.stringify(shown)}: expected ${THEMES.light.background} first and no Mechanicus surface.`)
+  }
+}
+
 const wornBackground = (session) => inPage(session, () => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim())
 
 /** Presses Next theme (Ctrl+F8, which this profile binds) with no terminal focused, and waits for the page to wear it. */
@@ -249,21 +298,22 @@ async function nextTheme(session) {
   await until(async () => await wornBackground(session) !== before)
 }
 
-async function capture(session, name) {
+/** Writes the shown screen as `<platform>-<name>.png`, once it is checked to wear `theme`. */
+async function capture(session, name, theme) {
+  const worn = await assertWorn(session, theme, name)
   // Two frames, so the terminal's canvas has painted the look it was just given.
   await inPage(session, () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))
   const { data } = await session.page.call('Page.captureScreenshot', { format: 'png' })
   const file = `${process.platform}-${name}.png`
   writeFileSync(join(session.out, file), Buffer.from(data, 'base64'))
-  const { native } = await askMain(session, 'native')
-  session.captures.push({ file, viewport: `${SIZE.width}x${SIZE.height}`, pageBackground: await wornBackground(session), native })
+  session.captures.push({ file, viewport: `${SIZE.width}x${SIZE.height}`, theme, ...worn })
   console.log(file)
 }
 
 /** The shown screen in Mechanicus, Light and the own theme, walked with Next theme; ends on Mechanicus again. */
 async function captureThemes(session, screen) {
   for (const theme of ['mechanicus', 'light', 'own']) {
-    await capture(session, `${screen}-${theme}`)
+    await capture(session, `${screen}-${theme}`, theme)
     await nextTheme(session)
   }
 }
@@ -290,7 +340,7 @@ async function captureSettings(session) {
   await fillTheme(session, PALE)
   await shows(session, '.theme-moves')
   await inPage(session, () => document.querySelector('.theme-form').scrollIntoView({ block: 'start' }))
-  await capture(session, 'make-your-own-form')
+  await capture(session, 'make-your-own-form', 'mechanicus')
   await click(session, '.theme-form button', 'Cancel')
   await fillTheme(session, OWN)
   await click(session, '.theme-form button', 'Save theme')
@@ -342,12 +392,13 @@ async function restartInLight(session) {
   await nextTheme(session)
   await quit(session)
   await launch(session)
-  const shown = await askMain(session, 'shown')
+  const { shown } = await askMain(session, 'shown')
+  assertNoDarkFlash(shown)
   await fixViewport(session)
   // The epic comes back on its Graph view.
   await click(session, 'button.ew-toggle-agent')
   await shows(session, '.eap-terminal')
-  await capture(session, 'restarted-in-light')
+  await capture(session, 'restarted-in-light', 'light')
   return shown
 }
 
@@ -363,7 +414,7 @@ async function main() {
     await captureSettings(session)
     await captureScreens(session)
     await captureEpic(session)
-    const { shown } = await restartInLight(session)
+    const shown = await restartInLight(session)
     writeFileSync(join(out, `${process.platform}-manifest.json`), `${JSON.stringify({ captures: session.captures, restart: shown, errors: session.errors }, null, 2)}\n`)
     if (session.errors.length > 0) throw new Error(`The page reported errors:\n${session.errors.join('\n')}`)
   } catch (error) {
