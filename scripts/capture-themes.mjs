@@ -218,13 +218,18 @@ function type(session, selector, value) {
 
 const shows = (session, selector) => until(() => inPage(session, (wanted) => document.querySelector(wanted) !== null, selector))
 
-/** A new folder chat from the popup, once its first turn is over. */
+/** A new folder chat from the popup, once its first turn is over and it has its name. */
 async function newChat(session, text) {
   await click(session, `button[aria-label="New chat in ${FOLDER}"]`)
   await type(session, '.dialog[role="dialog"] textarea', text)
   await click(session, '.dialog[role="dialog"] .dialog-actions button', 'Start')
   await until(() => inPage(session, () => document.querySelector('section.agent-chat .agent-chat-status')?.textContent === 'idle' &&
     document.querySelector('.chat-transcript :is(.chat-msg-assistant, .chat-work-toggle)') !== null))
+  // The CLI names the chat beside its first turn; switching to Terminal before that would end the process that names it.
+  await until(() => inPage(session, async () => {
+    const chats = await window.dm.chats.list((await window.dm.listFolders())[0].path)
+    return chats.data.every((chat) => chat.titleStatus !== 'pending')
+  }))
 }
 
 /** Fills Make your own in Settings, which must be shown. */
@@ -306,10 +311,6 @@ async function captureScreens(session) {
   await click(session, '.agent-chat-header button', 'Terminal')
   await shows(session, '.xterm canvas')
   await until(() => inPage(session, () => document.querySelector('.chat-live-dot') !== null))
-  await until(() => inPage(session, async () => {
-    const chats = await window.dm.chats.list((await window.dm.listFolders())[0].path)
-    return chats.data.every((chat) => chat.title !== 'Naming chat…')
-  }))
   await captureThemes(session, 'terminal-chat')
 }
 
@@ -335,6 +336,8 @@ async function restartInLight(session) {
   await launch(session)
   const shown = await askMain(session, 'shown')
   await fixViewport(session)
+  // The epic comes back on its Graph view.
+  await click(session, 'button.ew-toggle-agent')
   await shows(session, '.eap-terminal')
   await capture(session, 'restarted-in-light')
   return shown
