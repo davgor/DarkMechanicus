@@ -6,9 +6,14 @@ const USAGE_HOSTS = ['claude', 'codex', 'omp', 'cursor', 'autonomous', 'custom']
 
 const tokenCount = z.number().int().nonnegative().safe().nullable()
 
+/** A UTC time in the one form `toISOString` writes, so that times compare as text in their true order. */
+const instant = z.iso.datetime().transform((at) => new Date(at).toISOString())
+
+const usageFolder = z.string().min(1).nullable()
+
 export const usageRecordInputSchema = z.object({
-  at: z.iso.datetime(),
-  folder: z.string().min(1).nullable(),
+  at: instant,
+  folder: usageFolder,
   chatId: z.string().min(1).nullable(),
   epicId: z.string().min(1).nullable(),
   runId: z.string().min(1).nullable(),
@@ -31,6 +36,21 @@ export const usageRecordInputSchema = z.object({
 })
 
 export type UsageRecordInput = z.infer<typeof usageRecordInputSchema>
+
+/** One stored usage row: what was recorded, and when this app recorded it. */
+export interface UsageRow extends UsageRecordInput {
+  id: number
+  recordedAt: string
+}
+
+/** Which rows to read: `at` from `since` on and before `until`; a null folder means rows without one, an absent one all. */
+export const usageRowsQuerySchema = z.object({
+  since: instant.optional(),
+  until: instant.optional(),
+  folder: usageFolder.optional()
+})
+
+export type UsageRowsQuery = z.infer<typeof usageRowsQuerySchema>
 
 /** The token and cost fields of one usage row, taken from a host's parsed usage. */
 type UsageFields = Pick<

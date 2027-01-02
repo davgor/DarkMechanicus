@@ -1,13 +1,17 @@
-import type { Db } from '../../core/db/database'
+import type { Db, SqlValue } from '../../core/db/database'
 import { fail } from '../../core/errors'
+import { parseInput } from '../../core/schemas'
 import { textProblem } from '../../core/space/ledger'
-import { type UsageRecordInput, usageRecordInputSchema } from '../../shared/usage/usage'
+import { holdsSecretText } from '../../core/storedSecrets'
+import { type UsageRecordInput, usageRecordInputSchema, type UsageRow, type UsageRowsQuery, usageRowsQuerySchema } from '../../shared/usage/usage'
 
 type UsageRecordedListener = (row: UsageRecordInput) => void
 
-export interface UsageLedgerOptions {
+interface UsageLedgerOptions {
   db: Db
   log: { error: (...args: unknown[]) => void }
+  /** The time a row is recorded, as `toISOString` writes it. Default: the system clock. */
+  now?: () => string
 }
 
 export interface UsageLedger {
@@ -15,15 +19,21 @@ export interface UsageLedger {
   record: (input: UsageRecordInput) => { recorded: boolean }
   /** Calls `listener` after each row this ledger stores. Returns the function that removes it. */
   onRecorded: (listener: UsageRecordedListener) => () => void
+  /** The stored rows the query takes, ordered by `at`, then by recording. */
+  rows: (query: UsageRowsQuery) => UsageRow[]
 }
 
-/** Refuses free text that must not be stored: claim or grant tokens, credentials, local paths, or more than one line. */
+/**
+ * Refuses free text that must not be stored: claim or grant tokens, credentials, local paths, or more than one line.
+ * The folder is a local path by definition, so it is screened for tokens only.
+ */
 function screen(input: UsageRecordInput): void {
   const texts = [input.chatId, input.epicId, input.runId, input.attemptId, input.ticketKey, input.cardId, input.model, input.source, input.dedupeKey]
   for (const text of texts) {
     const problem = text === null ? null : textProblem(text)
     if (problem !== null) fail('invalid_input', `A usage field ${problem}.`)
   }
+  if (input.folder !== null && holdsSecretText(input.folder)) fail('invalid_input', 'The usage folder holds a claim or grant token.')
 }
 
 /** Inserts one row unless its (host, dedupe_key) is stored already; true when this call inserted it. */
@@ -60,9 +70,32 @@ function insertRow(db: Db, input: UsageRecordInput, recordedAt: string): boolean
   return result.changes === 1
 }
 
-/** The one recorder of the app-wide usage ledger: validates, screens free text, then stores. Folder is a path, not screened. */
+function selectRows(db: Db, query: UsageRowsQuery): UsageRow[] {
+  const conditions: string[] = []
+  const params: SqlValue[] = []
+  const where = (condition: string, value: SqlValue | undefined): void => {
+    if (value === undefined) return
+    conditions.push(condition)
+    params.push(value)
+  }
+  where('at >= ?', query.since)
+  where('at < ?', query.until)
+  where('folder IS ?', query.folder)
+  return db.all<UsageRow>(
+    `SELECT id, at, recorded_at AS recordedAt, folder, chat_id AS chatId, epic_id AS epicId, run_id AS runId, attempt_id AS attemptId,
+       ticket_key AS ticketKey, card_id AS cardId, host, source, model, input_tokens AS inputTokens,
+       cached_input_tokens AS cachedInputTokens, cache_write_tokens AS cacheWriteTokens, output_tokens AS outputTokens,
+       reasoning_tokens AS reasoningTokens, total_tokens AS totalTokens, cost_usd AS costUsd, cost_source AS costSource,
+       billing, dedupe_key AS dedupeKey
+     FROM usage_events ${conditions.length === 0 ? '' : `WHERE ${conditions.join(' AND ')}`}
+     ORDER BY at, id`,
+    ...params
+  )
+}
+
+/** The one recorder of the app-wide usage ledger: validates, screens free text, then stores. */
 export function createUsageLedger(options: UsageLedgerOptions): UsageLedger {
-  const { db, log } = options
+  const { db, log, now = () => new Date().toISOString() } = options
   const listeners = new Set<UsageRecordedListener>()
 
   function notify(row: UsageRecordInput): void {
@@ -77,15 +110,18 @@ export function createUsageLedger(options: UsageLedgerOptions): UsageLedger {
 
   return {
     record(raw) {
-      const input = usageRecordInputSchema.parse(raw)
+      const input = parseInput(usageRecordInputSchema, raw, 'usage record')
       screen(input)
-      const recorded = insertRow(db, input, new Date().toISOString())
+      const recorded = insertRow(db, input, now())
       if (recorded) notify(input)
       return { recorded }
     },
     onRecorded(listener) {
       listeners.add(listener)
       return () => void listeners.delete(listener)
+    },
+    rows(query) {
+      return selectRows(db, parseInput(usageRowsQuerySchema, query, 'usage query'))
     }
   }
 }

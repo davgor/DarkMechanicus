@@ -544,3 +544,59 @@ describe('the job board tables (DM-1129)', () => {
     expect(db.all('SELECT id FROM cult_job_resumes')).toEqual([])
   })
 })
+
+/** Writes `<dir>/app.sqlite` at v11, as the release before the usage ledger left it, with one agent in it. */
+function writeV11(dir: string): void {
+  const raw = openDatabase(join(dir, 'app.sqlite'))
+  migrate(raw, APP_MIGRATIONS.filter((migration) => migration.version <= 11))
+  insertAgent(raw, 'omp', 'omp')
+  expect(raw.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(11)
+  expect(columnsOf(raw, 'usage_events')).toEqual([])
+  raw.close()
+}
+
+const USAGE_EVENT = "INSERT INTO usage_events (at, recorded_at, host, source, billing, dedupe_key) VALUES ('t', 't', ?, 'chat_stream', 'unknown', ?)"
+
+describe.each([
+  { from: 'an empty folder', prepare: () => undefined, agents: [] },
+  { from: 'a v11 file', prepare: writeV11, agents: [{ id: 'omp' }] }
+])('the usage ledger table, opened from $from (DM-1380)', ({ prepare, agents }) => {
+  function opened(): { dir: string; db: Db } {
+    const dir = tempDir()
+    prepare(dir)
+    return { dir, db: open(dir) }
+  }
+
+  it('arrives at user_version 12 and keeps the rows already there', () => {
+    const { db } = opened()
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(12)
+    expect(columnsOf(db, 'usage_events')).toEqual(['id', 'at', 'recorded_at', 'folder', 'chat_id', 'epic_id', 'run_id', 'attempt_id', 'ticket_key', 'card_id', 'host', 'source', 'model', 'input_tokens', 'cached_input_tokens', 'cache_write_tokens', 'output_tokens', 'reasoning_tokens', 'total_tokens', 'cost_usd', 'cost_source', 'billing', 'dedupe_key'])
+    expect(db.all('SELECT id FROM agents')).toEqual(agents)
+  })
+
+  it('refuses a second row of one host and dedupe key, and takes the same key from another host', () => {
+    const { db } = opened()
+    db.run(USAGE_EVENT, 'claude', 'k1')
+    expect(String(thrownBy(() => db.run(USAGE_EVENT, 'claude', 'k1')))).toContain('UNIQUE constraint failed: usage_events.host, usage_events.dedupe_key')
+    db.run(USAGE_EVENT, 'codex', 'k1')
+    expect(db.all('SELECT host, dedupe_key FROM usage_events ORDER BY id')).toEqual([{ host: 'claude', dedupe_key: 'k1' }, { host: 'codex', dedupe_key: 'k1' }])
+  })
+
+  it('is indexed on at and on folder with at', () => {
+    const { db } = opened()
+    const columns = (index: string) => db.all<{ name: string }>(`SELECT name FROM pragma_index_info('${index}') ORDER BY seqno`).map((column) => column.name)
+    expect(db.all("SELECT name FROM pragma_index_list('usage_events') WHERE origin = 'c' ORDER BY name")).toEqual([{ name: 'usage_events_at' }, { name: 'usage_events_folder_at' }])
+    expect(columns('usage_events_at')).toEqual(['at'])
+    expect(columns('usage_events_folder_at')).toEqual(['folder', 'at'])
+  })
+
+  it('applies nothing on reopening and keeps the recorded usage', () => {
+    const { dir, db } = opened()
+    db.run(USAGE_EVENT, 'claude', 'k1')
+    db.close()
+    openDbs.length = 0
+    const again = open(dir)
+    expect(migrate(again, APP_MIGRATIONS)).toEqual({ from: 12, to: 12 })
+    expect(again.all('SELECT dedupe_key FROM usage_events')).toEqual([{ dedupe_key: 'k1' }])
+  })
+})
